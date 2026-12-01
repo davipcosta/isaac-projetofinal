@@ -1,0 +1,74 @@
+# 03 — Arquitetura
+
+**Objetivo do documento:** mostrar o caminho dos dados, das fontes oficiais até o notebook da Gold, e a
+responsabilidade de cada camada e de cada componente do pipeline.
+
+## Fluxo de dados
+
+```mermaid
+flowchart LR
+    subgraph Fontes["Fontes oficiais"]
+        F1["IBGE — API de Localidades<br/>municípios do PA"]
+        F2["IBGE — SIDRA 6803 / 6805<br/>Censo 2022: água e esgoto"]
+        F3["IBGE — SIDRA 2654 / 2612<br/>Registro Civil 2021–2023: óbitos e nascidos vivos"]
+        F4["Ministério das Cidades — SINISA 2023<br/>zip com indicadores de água"]
+    end
+
+    B["Bronze<br/>data/bronze/&lt;fonte&gt;/<br/>arquivos brutos + manifest.json"]
+    S["Silver<br/>DuckDB — schema silver<br/>tabelas limpas em 3FN"]
+    G["Gold<br/>DuckDB — schema gold<br/>tabelas analíticas por município"]
+    N["notebooks/gold.ipynb<br/>leitura da Gold por hipótese"]
+
+    F1 --> B
+    F2 --> B
+    F3 --> B
+    F4 --> B
+    B --> S
+    S --> G
+    G --> N
+```
+
+O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config.yaml`) com os schemas `silver` e `gold`.
+
+## Camadas
+
+| Camada | Responsabilidade | Onde fica | Reexecução |
+|---|---|---|---|
+| **Bronze** | Guardar cada arquivo **byte a byte** como veio da fonte, com manifesto (URL, data/hora de coleta em UTC, sha256, tamanho, formato). | `data/bronze/` | Não duplica: arquivo já coletado é pulado; `--refresh` força a recoleta. |
+| **Silver** | Limpar, tipar e modelar em 3FN: toda tabela com PRIMARY KEY, todo relacionamento com FOREIGN KEY declarada, índices nas FKs, código IBGE `VARCHAR(7)`, percentuais/taxas `DECIMAL`, contagens `INTEGER`. | DuckDB, schema `silver` | Reconstrução completa e determinística a cada execução. |
+| **Gold** | Só as tabelas usadas no notebook e mapeadas a uma hipótese em `08_resultados_gold.md`, no grão município. | DuckDB, schema `gold` | Reconstrução completa e determinística a cada execução. |
+| **Notebook** | Ler a Gold e mostrar, por hipótese, o que ela permite ver e qual análise viria em seguida. | `notebooks/gold.ipynb` | Executado a partir da Gold. |
+
+## Orquestração
+
+- Comando único: `make run` (= `python -m src.pipeline`), que executa as camadas sempre na ordem canônica
+  Bronze → Silver → Gold. `--camadas` escolhe um subconjunto (mantida a ordem canônica); `--refresh` é repassado às
+  camadas em `RunOptions` (usado pela Bronze); `--config` aponta outro arquivo de configuração.
+- Cada camada é um pacote `src/<camada>/` com o ponto de entrada `run(config, options)`; as changes seguintes
+  acrescentam etapas dentro das camadas sem mexer no orquestrador.
+- Configuração única em `config.yaml`, carregada e validada por `src/config.py` antes de qualquer camada (chave
+  obrigatória ausente → erro que nomeia a chave e código de saída ≠ 0).
+- Uma exceção em qualquer camada interrompe as seguintes, é registrada no log com o nome da camada e o processo termina
+  com código ≠ 0.
+- Logging (`src/utils/logging_setup.py`) no console e em `data/logs/pipeline.log`, no formato
+  `data/hora | nível | módulo | mensagem`, com linha de início e de fim (com tempo decorrido) de cada camada.
+
+## Componentes por camada
+
+### Bronze (change `ingestao-bronze`)
+
+| Componente | Responsabilidade |
+|---|---|
+| `src/bronze/__init__.py` | `run(config, options)`: planeja, coleta e termina com erro listando os arquivos que falharam. |
+| `src/bronze/plan.py` | `plan_downloads(config)`: expande `sources` (e cada `{ano}`) em `DownloadTask` imutáveis, ordenadas por (fonte, arquivo). |
+| `src/bronze/collect.py` | Coleta paralela (`ThreadPoolExecutor`), pulo de arquivos íntegros, gravação atômica, montagem do manifesto na thread principal, log por arquivo e resumo. |
+| `src/bronze/checks.py` | Checagens estruturais `sidra_json`, `json` e `zip` (membro esperado em NFC), sem alterar bytes nem extrair o zip. |
+| `src/bronze/manifest.py` | Leitura tolerante e gravação atômica e ordenada de `data/bronze/manifest.json`. |
+| `src/bronze/preview.py` | Volume e prévia de cada arquivo bruto, só para exibição no notebook. |
+| `src/bronze/benchmark.py` | `python -m src.bronze.benchmark`: mede 1 worker × N workers e grava `data/benchmarks/bronze_download.json`. |
+| `src/utils/http.py` | GET com retry/backoff exponencial (`Retry-After` no 429), uma sessão `requests` por thread. |
+| `src/utils/files.py` | sha256 de bytes/arquivo e escrita atômica (`.part` + `os.replace`). |
+| `src/utils/notebooks.py` | `make notebooks`: executa `notebooks.camadas` com `nbclient` (kernel do próprio Python do `.venv`, cwd na raiz) e salva com as saídas; para no primeiro erro. |
+| `notebooks/01_bronze.ipynb` | Vitrine da Bronze: fontes × hipóteses, execução da camada, manifesto, volume/prévia de cada arquivo, benchmark. |
+
+_Silver e Gold: a preencher pelas changes `limpeza-silver` e `agregacao-gold`._

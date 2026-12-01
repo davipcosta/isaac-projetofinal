@@ -1,0 +1,33 @@
+[project]
+name = "saneamento-mortalidade-para"
+version = "0.1.0"
+description = "Pipeline Bronze/Silver/Gold: saneamento (Censo 2022, SINISA 2023) e mortalidade pós-neonatal (Registro Civil 2021-2023) nos 144 municípios do Pará."
+readme = "lauda/README.md"
+requires-python = ">=3.12,<3.13"
+# Dependências diretas. As versões exatas (inclusive transitivas) ficam em requirements.txt,
+# gerado com: uv pip compile pyproject.toml --extra dev --python-version 3.12 -o requirements.txt
+dependencies = [
+    "duckdb",
+    "pandas",
+    "openpyxl",
+    "requests",
+    "pyyaml",
+    "matplotlib",
+    "nbformat",
+    "nbclient",
+    "ipykernel",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-cov",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers"
+markers = [
+    "integration: testes que acessam a rede ou dados reais (excluídos de `make test`, incluídos em `make test-all`)",
+]

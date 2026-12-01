@@ -1,0 +1,107 @@
+# Configuração única do pipeline. Caminhos relativos são resolvidos contra o diretório deste arquivo
+# (raiz do projeto). Nada de URLs, caminhos ou parâmetros fixos no código: tudo vem daqui.
+
+project:
+  name: saneamento-mortalidade-para
+  description: >-
+    Saneamento (Censo 2022, SINISA 2023) e mortalidade pós-neonatal (Registro Civil 2021-2023)
+    nos 144 municípios do Pará.
+
+paths:
+  data: data
+  bronze: data/bronze
+  logs: data/logs
+  warehouse: data/warehouse.duckdb
+  benchmarks: data/benchmarks   # o Makefile (BENCH_DIR) usa o mesmo caminho
+
+logging:
+  level: INFO
+  filename: pipeline.log
+
+http:
+  timeout: 60          # segundos por requisição (conexão e leitura)
+  max_workers: 6       # threads do download paralelo (10 arquivos na Bronze)
+  max_retries: 3       # novas tentativas após a primeira falha transitória (no máximo 1 + max_retries)
+  backoff_base: 1.0    # segundos; espera = min(backoff_max, backoff_base * 2 ** (tentativa - 1))
+  backoff_max: 30.0    # segundos; teto de qualquer espera, inclusive o Retry-After de um HTTP 429
+  user_agent: bronze-downloader/1.0 (pipeline academico de dados abertos)
+
+benchmark:
+  repetitions: 3       # repetições de cada configuração (1 worker × max_workers); reporta a mediana
+
+notebooks:
+  # Notebooks de camada executados por `make notebooks` (python -m src.utils.notebooks), nesta ordem.
+  # Cada um é executado com o Python do .venv, diretório de trabalho na raiz, e salvo com as saídas.
+  camadas:
+    - notebooks/01_bronze.ipynb
+  timeout: 900         # segundos por célula (a célula da Bronze pode baixar ~21 MB se faltar algum arquivo)
+
+# Fontes de dados (camada Bronze). Cada fonte vira um ou mais arquivos em data/bronze/<id>/<filename>.
+# Fontes com `years` geram um arquivo por ano: `{ano}` é substituído na URL e no nome do arquivo.
+# Formatos: sidra_json (API SIDRA: lista JSON, linha 0 = cabeçalho), json (lista JSON), zip.
+sources:
+  ibge_municipios:
+    agency: IBGE — Instituto Brasileiro de Geografia e Estatística
+    description: API de Localidades — lista dos municípios do Pará (UF 15), com código IBGE de 7 dígitos.
+    url: https://servicodados.ibge.gov.br/api/v1/localidades/estados/15/municipios
+    format: json
+    filename: ibge_municipios.json
+    license: Informação pública (Lei 12.527/2011); o IBGE permite a reprodução e o reuso com citação da fonte.
+    page: https://servicodados.ibge.gov.br/api/docs/localidades
+
+  censo2022_agua:
+    agency: IBGE — Instituto Brasileiro de Geografia e Estatística
+    description: >-
+      SIDRA tabela 6803 (Censo 2022) — domicílios particulares permanentes ocupados (v381) por existência de
+      ligação à rede geral e principal forma de abastecimento de água (c1821, todas as categorias), municípios do PA.
+    url: https://apisidra.ibge.gov.br/values/t/6803/n6/in%20n3%2015/v/381/p/all/c1821/all
+    format: sidra_json
+    filename: censo2022_agua.json
+    license: Informação pública (Lei 12.527/2011); o IBGE permite a reprodução e o reuso com citação da fonte.
+    page: https://sidra.ibge.gov.br/tabela/6803
+
+  censo2022_esgoto:
+    agency: IBGE — Instituto Brasileiro de Geografia e Estatística
+    description: >-
+      SIDRA tabela 6805 (Censo 2022) — domicílios particulares permanentes ocupados (v381) por tipo de
+      esgotamento sanitário (c11558, todas as categorias), municípios do PA.
+    url: https://apisidra.ibge.gov.br/values/t/6805/n6/in%20n3%2015/v/381/p/all/c11558/all
+    format: sidra_json
+    filename: censo2022_esgoto.json
+    license: Informação pública (Lei 12.527/2011); o IBGE permite a reprodução e o reuso com citação da fonte.
+    page: https://sidra.ibge.gov.br/tabela/6805
+
+  rc_obitos:
+    agency: IBGE — Instituto Brasileiro de Geografia e Estatística
+    description: >-
+      SIDRA tabela 2654 (Estatísticas do Registro Civil) — óbitos ocorridos no ano (v343) por idade (c260: <1 ano,
+      <7 dias, 7 a 27 dias, 28 a 364 dias) e lugar de residência do falecido, municípios do PA; um arquivo por ano.
+    url: https://apisidra.ibge.gov.br/values/t/2654/n6/in%20n3%2015/v/343/p/{ano}/c244/0/c1836/0/c2/0/c260/5922,5923,5931,5935/c257/0
+    years: [2021, 2022, 2023]
+    format: sidra_json
+    filename: rc_obitos_{ano}.json
+    license: Informação pública (Lei 12.527/2011); o IBGE permite a reprodução e o reuso com citação da fonte.
+    page: https://sidra.ibge.gov.br/tabela/2654
+
+  rc_nascidos:
+    agency: IBGE — Instituto Brasileiro de Geografia e Estatística
+    description: >-
+      SIDRA tabela 2612 (Estatísticas do Registro Civil) — nascidos vivos ocorridos no ano (v218) por lugar de
+      residência da mãe, municípios do PA; um arquivo por ano.
+    url: https://apisidra.ibge.gov.br/values/t/2612/n6/in%20n3%2015/v/218/p/{ano}/c235/0/c2/0/c237/0/c238/0/c240/0
+    years: [2021, 2022, 2023]
+    format: sidra_json
+    filename: rc_nascidos_{ano}.json
+    license: Informação pública (Lei 12.527/2011); o IBGE permite a reprodução e o reuso com citação da fonte.
+    page: https://sidra.ibge.gov.br/tabela/2612
+
+  sinisa2023:
+    agency: Ministério das Cidades — Secretaria Nacional de Saneamento Ambiental (SINISA)
+    description: >-
+      SINISA, Resultados do ano de referência 2023 (zip). Usado só o membro de indicadores de água por município.
+    url: https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa/arquivos/SINISA_Resultados_Ref2023.zip
+    format: zip
+    filename: SINISA_Resultados_Ref2023.zip
+    expected_member: "SINISA_Resultados_Ref2023/Água - Base Municipal/SINISA_AGUA_Indicadores_Base Municipal_2023.xlsx"
+    license: Informação pública do Governo Federal (Lei 12.527/2011; Decreto 8.777/2016, Política de Dados Abertos); reuso livre com citação da fonte.
+    page: https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa

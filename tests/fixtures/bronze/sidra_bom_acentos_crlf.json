@@ -1,0 +1,5 @@
+﻿[{"NC": "Nível Territorial (Código)", "D1C": "Município (Código)", "D1N": "Município", "MN": "Unidade de Medida", "D4N": "Tipo de esgotamento sanitário", "V": "Valor"},
+{"NC": "6", "D1C": "1500107", "D1N": "Abaetetuba - PA", "MN": "Domicílios", "D4N": "Fossa rudimentar ou buraco", "V": "1234"},
+{"NC": "6", "D1C": "1501402", "D1N": "Belém - PA", "MN": "Domicílios", "D4N": "Fossa rudimentar ou buraco", "V": "-"},
+{"NC": "6", "D1C": "1506807", "D1N": "Santarém - PA", "MN": "Domicílios", "D4N": "Fossa rudimentar ou buraco", "V": ".."},
+{"NC": "6", "D1C": "1507300", "D1N": "São Félix do Xingu - PA", "MN": "Domicílios", "D4N": "Fossa rudimentar ou buraco", "V": "X"}]

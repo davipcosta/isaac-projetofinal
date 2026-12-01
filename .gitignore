@@ -1,0 +1,11 @@
+# Dados gerados (Bronze, banco DuckDB, logs, benchmarks) — nunca versionados
+data/
+
+# Ambiente e caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
