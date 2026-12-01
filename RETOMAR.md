@@ -8,9 +8,9 @@ Estado em 2026-12-01 (sessão na web, claude.ai/code; branch `claude/bronze-inge
 |---|---|
 | `setup-projeto` | ✅ auditada e **arquivada** (`openspec/changes/archive/2026-12-01-setup-projeto/`) |
 | `ingestao-bronze` | ✅ re-auditada e **arquivada** (`openspec/changes/archive/2026-12-01-ingestao-bronze/`). Bronze recoletada na web em 2026-12-01 19:04Z (bytes iguais aos auditados) e **versionada** em `data/bronze/` (`.gitattributes` com `-text`). Ressalvas abertas (⚠️, sem bloqueio): R1 ganho do benchmark como faixa 1,3–1,6×; R2 teste `git check-attr` do `.gitattributes`; R3 testes de log (ANSI, `quiet_jupyter_logs`, `KERNEL_ARGUMENTS`, `display_path`); R4 5 logs de erro com caminho absoluto — ver `lauda/auditoria/AUDITORIA_ingestao-bronze.md` |
-| `limpeza-silver` | spec aprovada pelo reviewer (com ressalvas já incorporadas) — falta implementar |
+| `limpeza-silver` | implementada na web (commit 8388a30); tester e reviewer auditando — se `lauda/auditoria/AUDITORIA_limpeza-silver.md` não tiver veredito, rodar a auditoria de novo |
 | `agregacao-gold` | spec aprovada pelo reviewer (com ressalvas já incorporadas) — falta implementar |
-| `testes-e-auditoria-final` | spec aprovada pelo reviewer (com ressalvas já incorporadas) — falta implementar |
+| `testes-e-auditoria-final` | spec revisada de novo na web (2ª rodada, ⚠️ C1–C14 aplicadas: `lauda/auditoria/REVISAO_SPEC_testes-e-auditoria-final.md`) — falta implementar |
 
 Decisões já tomadas (não reabrir): tema 3, pergunta e hipóteses em `lauda/01_objetivo_e_recorte.md`; nada de DATASUS;
 DuckDB; **um notebook por camada** (`01_bronze`, `02_silver`, `03_gold`) chamando o código de `src/`.
@@ -26,8 +26,9 @@ tar --exclude='isaac-projetofinal/.venv' --exclude='*/__pycache__' --exclude='*/
     -czf isaac-projetofinal.tar.gz isaac-projetofinal
 ```
 
-(`tar` preserva os links simbólicos de `.claude/skills/`.) Alternativa: repositório **privado** no GitHub — lembre que
-`data/` está no `.gitignore`, então `data/bronze/` vai à parte ou é recoletado com `make run`.
+(`tar` preserva os links simbólicos de `.claude/skills/`.) Alternativa (a usada agora): repositório **privado** no GitHub
+(`davipcosta/isaac-projetofinal`). `data/bronze/` é versionado (só banco, logs, benchmarks e relatórios ficam fora),
+então um clone já traz a Bronze; no PC do trabalho basta `git pull`.
 
 Opcional: a memória do Claude fica em `~/.claude/projects/-home-davipcosta-Documentos-isaac-projetofinal/memory/`
 (só é reaproveitada se o projeto ficar no mesmo caminho; o essencial já está no `CLAUDE.md`).
