@@ -210,3 +210,4 @@ silver:
     prefixo_nao_calculado: "Não Calc."    # texto do SINISA para indicador não calculado → percentual NULL
     status_calculado: calculado           # status gravado quando o indicador é numérico
     limiar_nomes_parecidos: 0.85          # alerta: pares de prestadores regionais com similaridade >= limiar
+    max_bytes_membro: 52428800            # teto (50 MiB) do tamanho descompactado do membro lido do zip (o real tem ~3,2 MB)

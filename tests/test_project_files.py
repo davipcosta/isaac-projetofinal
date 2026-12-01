@@ -261,7 +261,7 @@ def test_paths_do_config_ficam_dentro_de_data() -> None:
 
     assert config.paths.data == data
     for caminho in (config.paths.bronze, config.paths.logs, config.paths.warehouse, config.paths.benchmarks,
-                    config.log_file):
+                    config.paths.reports, config.log_file, config.silver_report_file):
         assert data in caminho.parents, caminho
 
 
@@ -269,8 +269,10 @@ def test_makefile_clean_remove_banco_logs_e_benchmarks() -> None:
     makefile = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
     clean_block = makefile.split("\nclean:", 1)[1]
 
-    for alvo in ["$(WAREHOUSE)", "$(LOGS_DIR)", "$(BENCH_DIR)"]:
+    for alvo in ["$(WAREHOUSE)", "$(LOGS_DIR)", "$(BENCH_DIR)", "$(REPORTS_DIR)"]:
         assert alvo in clean_block, alvo
+    # o relatório da Silver (paths.reports) é apagado por `make clean`, a Bronze nunca
+    assert re.search(r"rm -rf [^\n]*\$\(REPORTS_DIR\)", clean_block)
 
 
 def _makefile_variaveis() -> dict[str, str]:
@@ -281,7 +283,7 @@ def _makefile_variaveis() -> dict[str, str]:
 
 
 def test_makefile_caminhos_espelham_config_yaml() -> None:
-    """WAREHOUSE, LOGS_DIR e BENCH_DIR do Makefile apontam para os mesmos caminhos de `paths` do config.yaml."""
+    """WAREHOUSE, LOGS_DIR, BENCH_DIR e REPORTS_DIR do Makefile apontam para os mesmos caminhos de `paths` do config.yaml."""
     from src.config import load_config
 
     paths = load_config(PROJECT_ROOT / "config.yaml").paths
@@ -292,6 +294,8 @@ def test_makefile_caminhos_espelham_config_yaml() -> None:
     assert Path(variaveis["WAREHOUSE"]).as_posix() == paths.warehouse.relative_to(PROJECT_ROOT).as_posix()
     assert Path(variaveis["LOGS_DIR"]).as_posix() == paths.logs.relative_to(PROJECT_ROOT).as_posix()
     assert Path(variaveis["BENCH_DIR"]).as_posix() == paths.benchmarks.relative_to(PROJECT_ROOT).as_posix()
+    # ressalva R5 da auditoria da limpeza-silver: REPORTS_DIR também espelha paths.reports
+    assert Path(variaveis["REPORTS_DIR"]).as_posix() == paths.reports.relative_to(PROJECT_ROOT).as_posix()
 
 
 _IGNORAR_NA_COPIA = (".venv", "data", "__pycache__", ".pytest_cache", ".coverage", "htmlcov", ".ipynb_checkpoints")

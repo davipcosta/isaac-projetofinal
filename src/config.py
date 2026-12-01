@@ -299,6 +299,7 @@ class SinisaConfig:
         prefixo_nao_calculado: Início do texto que o SINISA usa para indicador não calculado.
         status_calculado: Status gravado quando o indicador é numérico.
         limiar_nomes_parecidos: Similaridade (0–1) a partir da qual dois prestadores regionais entram no alerta.
+        max_bytes_membro: Teto do tamanho descompactado do membro lido do zip (defesa contra zip bomb).
     """
 
     fonte: str
@@ -311,6 +312,7 @@ class SinisaConfig:
     prefixo_nao_calculado: str
     status_calculado: str
     limiar_nomes_parecidos: float
+    max_bytes_membro: int
 
 
 @dataclass(frozen=True)
@@ -860,4 +862,5 @@ def _parse_sinisa(section: Mapping[str, Any], prefix: str, sources: tuple[Source
         prefixo_nao_calculado=_str(section, "prefixo_nao_calculado", prefix),
         status_calculado=_str(section, "status_calculado", prefix),
         limiar_nomes_parecidos=limiar,
+        max_bytes_membro=_int(section, "max_bytes_membro", prefix, minimum=1),
     )

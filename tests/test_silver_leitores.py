@@ -507,3 +507,36 @@ def test_read_member_ausente_ou_zip_invalido(tmp_path: Path) -> None:
     ruim.write_bytes(b"<html>")
     with pytest.raises(SinisaFormatError, match="zip ilegível"):
         read_member(ruim, SINISA_MEMBER, label="z")
+
+
+def test_read_member_teto_de_tamanho_descompactado(tmp_path: Path) -> None:
+    """`silver.sinisa.max_bytes_membro`: o tamanho declarado é conferido antes de descompactar (zip bomb)."""
+    conteudo = b"x" * 1000
+    path = tmp_path / "bomba.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(SINISA_MEMBER, conteudo)
+
+    assert read_member(path, SINISA_MEMBER, label="z", max_bytes=1000) == conteudo
+    assert read_member(path, SINISA_MEMBER, label="z", max_bytes=None) == conteudo
+    with pytest.raises(SinisaFormatError, match=r"1000 bytes descompactados, acima do teto .*= 999"):
+        read_member(path, SINISA_MEMBER, label="z", max_bytes=999)
+
+
+def test_read_member_tamanho_declarado_mentiroso_nao_passa(tmp_path: Path) -> None:
+    """Cabeçalho do zip declarando menos bytes que o real: a leitura não devolve conteúdo truncado como válido."""
+    conteudo = b"y" * 5000
+    path = tmp_path / "mentiroso.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(SINISA_MEMBER, conteudo)
+    data = bytearray(path.read_bytes())
+    declarado = (5000).to_bytes(4, "little")
+    falso = (100).to_bytes(4, "little")
+    assert data.count(declarado) == 2  # cabeçalho local e diretório central
+    path.write_bytes(bytes(data).replace(declarado, falso))
+
+    with pytest.raises(SinisaFormatError):
+        read_member(path, SINISA_MEMBER, label="z", max_bytes=1000)
+
+
+def test_config_do_repositorio_limita_o_membro_do_sinisa() -> None:
+    assert 3_200_000 < SILVER.sinisa.max_bytes_membro <= 100 * 1024 * 1024

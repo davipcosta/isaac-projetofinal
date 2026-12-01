@@ -121,8 +121,8 @@ def test_silver_roda_sobre_a_bronze_sintetica_e_grava_as_12_tabelas(config: Conf
 
     dump = _dump(config)
     assert {t: len(rows) for t, rows in dump.items()} == CONTAGENS_MINI
-    assert config.paths.warehouse.parent == config.root / "data"  # dentro de tmp_path
-    assert str(config.root).startswith(str(config.paths.warehouse.parent.parent))
+    for gerado in (config.paths.warehouse, config.silver_report_file):  # tudo em tmp_path, nunca em data/ do projeto
+        assert gerado.is_file() and gerado.is_relative_to(config.root) and not gerado.is_relative_to(PROJECT_ROOT)
 
 
 def test_limpeza_silver__duas_execucoes_seguidas(config: Config) -> None:
@@ -579,9 +579,25 @@ def test_violacao_de_restricao_na_carga_desfaz_a_transacao(config: Config, monke
 
     _adultera(monkeypatch, negativo)
 
-    with pytest.raises(duckdb.ConstraintException):
+    with pytest.raises(duckdb.Error) as info:
         _run(config)
+    cadeia = [info.value, info.value.__cause__, info.value.__context__]
+    assert any(isinstance(e, duckdb.ConstraintException) and "nascidos_vivos" in str(e) for e in cadeia)
     assert _dump(config) == antes
+
+
+def test_violacao_de_restricao_na_carga_e_o_erro_levantado(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    """O erro que sai da camada (e vai para a última linha do log) deve ser a violação de restrição, não um erro
+    secundário de transação abortada que esconde a causa (falha ruidosa e clara, design "Goals")."""
+    def negativo(data: SilverInput) -> SilverInput:
+        nascidos = data.nascidos.copy()
+        nascidos.loc[nascidos.index[-1], "nascidos_vivos"] = -1
+        return dataclasses.replace(data, nascidos=nascidos)
+
+    _adultera(monkeypatch, negativo)
+
+    with pytest.raises(duckdb.ConstraintException, match="nascidos_vivos"):
+        _run(config)
 
 
 def test_pipeline_cli_termina_com_erro_e_nomeia_a_validacao(config: Config) -> None:
@@ -691,8 +707,8 @@ def test_limpeza_silver__sem_logica_de_limpeza_duplicada() -> None:
                      r"CREATE\s+(OR\s+REPLACE\s+)?(VIEW|SCHEMA|INDEX)"):
         assert not re.search(proibido, code, flags=re.IGNORECASE), proibido
     assert "src.silver.run(" in code
-    assert "read_only=True" in code  # o notebook só consulta o banco
-    assert re.search(r"duckdb\.connect\([^)]*read_only=True", code)
+    conexoes = re.findall(r"duckdb\.connect\(.*", code)
+    assert conexoes and all("read_only=True" in c for c in conexoes), conexoes  # o notebook só consulta o banco
 
 
 def test_notebook_da_silver_vem_depois_do_da_bronze() -> None:

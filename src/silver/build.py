@@ -90,7 +90,9 @@ def build_input(config: Config, files: list[BronzeFile]) -> SilverInput:
 
     sinisa_file = files_of(files, silver.sinisa.fonte)[0]
     member = sinisa_file.expected_member or ""
-    content = read_member(sinisa_file.path, member, label=sinisa_file.relative_path)
+    content = read_member(
+        sinisa_file.path, member, label=sinisa_file.relative_path, max_bytes=silver.sinisa.max_bytes_membro
+    )
     sinisa_label = f"{sinisa_file.relative_path} › {member.rsplit('/', 1)[-1]} › {silver.sinisa.aba}"
     sinisa_raw = read_atendimento(content, silver.sinisa, uf_sigla=silver.uf_sigla, label=sinisa_label)
 

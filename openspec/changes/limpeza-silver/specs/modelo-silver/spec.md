@@ -41,7 +41,7 @@ O código do município SHALL ser `VARCHAR(7)` com 7 dígitos, começando por `1
 - **THEN** a Silver o grava como o texto de 7 dígitos `1500107`
 
 #### Scenario: Linhas técnicas abaixo do cabeçalho do SINISA
-- **WHEN** a aba tem, logo após o cabeçalho, uma linha vazia e uma linha de rótulos técnicos (`cod_IBGE`)
+- **WHEN** a aba tem, logo após o cabeçalho, uma linha de unidades (código e UF vazios, "Percentual" nas colunas de indicador) e uma linha de rótulos técnicos (`cod_IBGE`)
 - **THEN** essas linhas não entram na Silver e não causam erro de conversão do código
 
 #### Scenario: Município fora do PA no SINISA

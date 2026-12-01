@@ -11,7 +11,7 @@ primárias e estrangeiras, restrições (NOT NULL, CHECK), índices e tipos — 
 |---|---|---|
 | Banco | Um arquivo DuckDB (`paths.warehouse` = `data/warehouse.duckdb`), schemas `silver` e `gold`. | Banco embutido, sem servidor; SQL completo com PK/FK/CHECK. |
 | Nomes | `snake_case`, em português, sem acento; tabela no singular (`municipio`, `obito_infantil`). | Legível e sem aspas no SQL. |
-| Código do município | `cod_municipio VARCHAR(7)` com `CHECK (regexp_full_match(cod_municipio, '15[0-9]{5}'))` em **todas** as tabelas. | É a chave que liga as três fontes. O DuckDB **não** impõe o comprimento de `VARCHAR(n)` (o catálogo mostra só `VARCHAR`); quem garante os 7 dígitos e a UF 15 é o `CHECK`. |
+| Código do município | `cod_municipio VARCHAR(7)` em todas as tabelas. O formato é garantido por `CHECK (regexp_full_match(cod_municipio, '15[0-9]{5}'))` em `municipio`; nas demais tabelas (incluindo `prestador_agua.cod_municipio_sede`), pela FK para `municipio`. | É a chave que liga as três fontes. O DuckDB **não** impõe o comprimento de `VARCHAR(n)` (o catálogo mostra só `VARCHAR`); quem garante os 7 dígitos e a UF 15 é o `CHECK` de `municipio`, herdado pelas demais via FK. Outros `CHECK` do DDL: contagens `>= 0` (`censo_domicilio_agua`, `censo_domicilio_esgoto`, `obito_infantil`, `nascido_vivo`); `ano BETWEEN 2021 AND 2023` (`obito_infantil`, `nascido_vivo`); `ano_referencia = 2023` (`municipio_prestador_agua`, `sinisa_atendimento_agua`); `pct_dom_atendidos BETWEEN 0 AND 100`; `componente IN (…)` e `idade_min_dias <= idade_max_dias` (`faixa_idade_obito`). |
 | Contagens | `INTEGER NOT NULL CHECK (>= 0)`. | Domicílios, óbitos e nascidos são inteiros não negativos. |
 | Anos | `SMALLINT` com `CHECK` do intervalo (`BETWEEN 2021 AND 2023` no Registro Civil; `= 2023` no SINISA). | O ano faz parte da chave dos fatos anuais. |
 | Percentuais | `DECIMAL(5,2) CHECK (BETWEEN 0 AND 100)`. | Valor exato com 2 casas, como publicado. |
@@ -96,7 +96,7 @@ Convenções). "PK"/"FK" indicam a participação da coluna na chave.
 | `forma_abastecimento_agua` | `cod_forma` | INTEGER | PK | NOT NULL | Código da categoria-folha na classificação 1821 da SIDRA 6803. |
 | `forma_abastecimento_agua` | `descricao` | VARCHAR | — | NOT NULL; UNIQUE | Rótulo oficial da categoria (conferido com o arquivo). |
 | `forma_abastecimento_agua` | `rede_geral_principal` | BOOLEAN | — | NOT NULL | `true` só para 72144 ("Possui ligação à rede geral e a utiliza como forma principal"); define a medida de H1. |
-| `censo_domicilio_agua` | `cod_municipio` | VARCHAR(7) | PK, FK → `municipio` | NOT NULL; CHECK `15[0-9]{5}` (via FK) | Município. |
+| `censo_domicilio_agua` | `cod_municipio` | VARCHAR(7) | PK, FK → `municipio` | NOT NULL; formato garantido pela FK (CHECK em `municipio`) | Município. |
 | `censo_domicilio_agua` | `cod_forma` | INTEGER | PK, FK → `forma_abastecimento_agua` | NOT NULL | Forma de abastecimento (só folhas). |
 | `censo_domicilio_agua` | `domicilios` | INTEGER | — | NOT NULL; CHECK `>= 0` | Domicílios particulares permanentes ocupados (v381), Censo 2022. `-` do SIDRA = 0. |
 | `tipo_esgotamento` | `cod_tipo` | INTEGER | PK | NOT NULL | Código da categoria-folha na classificação 11558 da SIDRA 6805. |

@@ -49,7 +49,7 @@ A Silver (`src/silver/`, executada por `make run` ou `python -m src.pipeline --c
 arquivos da Bronze no modelo relacional do esquema `silver` (12 tabelas em 3FN; ver `04_modelagem_dados.md`). Lê
 **só** a Bronze local, nunca a rede. Toda regra está na seção `silver` do `config.yaml` (códigos de categoria, rótulos,
 marcações, símbolos, colunas do SINISA); o código não tem nenhum desses valores fixo. Cada regra tem a hipótese e a
-verificação registradas em `09_registro_decisoes.md` (decisões 15–31).
+verificação registradas em `09_registro_decisoes.md` (decisões 15–33).
 
 ### Passo a passo
 
@@ -103,14 +103,16 @@ total". Município = lugar de residência (decisão 1).
 residência da mãe (decisão 2).
 
 **SINISA 2023 — planilha de água por município.** O zip da Bronze **não é extraído**: o membro esperado é lido para a
-memória com `zipfile` e aberto com `openpyxl` em modo somente leitura e `data_only=True` (valores; nada do arquivo é
+memória com `zipfile` (no máximo `silver.sinisa.max_bytes_membro` = 50 MiB descompactados, conferidos antes de
+descompactar; decisão 32) e aberto com `openpyxl` em modo somente leitura e `data_only=True` (valores; nada do arquivo é
 executado). Aba `Atendimento`; nomes das colunas na linha 8 (`silver.sinisa.linha_cabecalho`), localizadas pelo nome
 (falta de coluna interrompe a camada). As linhas 9 (unidades: "Percentual", com o código vazio) e 10 (rótulos técnicos:
 `cod_IBGE`, `CAD0002`, `IAG0004`…) e as de outras UFs são descartadas pelo filtro `UF = PA`; o código só é convertido
 **depois** do filtro. Restam 116 linhas (116 municípios).
 - *Prestadores múltiplos:* natureza, nome e sigla são separados por `;` (`silver.sinisa.separador_prestadores`),
   normalizados e alinhados pela posição. Número de partes diferente entre nome e natureza (ou sigla não vazia com outro
-  número de partes) interrompe a camada, nomeando a linha e o município. Sigla vazia vira NULL.
+  número de partes) interrompe a camada, nomeando a linha e o município. Sigla vazia vira NULL; natureza ou nome
+  vazio interrompe a camada nomeando o município (decisão 33).
 - *Chave do prestador:* natureza Município ou Autarquia (`silver.sinisa.naturezas_locais`) → prestador local,
   chave = (nome normalizado, município atendido = `cod_municipio_sede`); demais naturezas → chave = nome normalizado,
   sede NULL. "Normalizado" = NFC, `strip`, espaços internos colapsados; caixa e acentos preservados. O mesmo prestador

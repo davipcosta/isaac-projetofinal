@@ -81,6 +81,6 @@ O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config
 | `src/silver/load.py` | Executa o DDL e insere as tabelas em ordem de dependência; ids substitutos por `ROW_NUMBER()` sobre a chave natural. |
 | `src/silver/quality.py` | Validações declaradas (11 bloqueantes, 4 alertas) e relatório `data/reports/silver_qualidade.json`. |
 | `src/silver/db.py` | Comandos e consultas ao DuckDB que sempre consomem o resultado (exigência do DuckDB 2.x). |
-| `notebooks/02_silver.ipynb` | Vitrine da Silver: DER, execução da camada, catálogo de chaves, contagem e amostra de cada tabela, relatório de qualidade e evidência de cada hipótese operacional (decisões 15–31). |
+| `notebooks/02_silver.ipynb` | Vitrine da Silver: DER, execução da camada, catálogo de chaves, contagem e amostra de cada tabela, relatório de qualidade e evidência de cada hipótese operacional (decisões 15–33). |
 
 _Gold: a preencher pela change `agregacao-gold`._

@@ -114,10 +114,10 @@ def load_tables(con: duckdb.DuckDBPyConnection, data: SilverInput, *, ano_refere
 def _insert(con: duckdb.DuckDBPyConnection, table: str, frame: pd.DataFrame, select: str) -> int:
     """Insere `select` (sobre a visão `src` = `frame`) em `silver.<table>` e confere o número de linhas."""
     con.register("src", frame)
-    try:
-        execute(con, f"INSERT INTO silver.{table} {select}")
-    finally:
-        con.unregister("src")
+    # Sem `finally`: se o INSERT violar uma restrição, a transação fica abortada e um `unregister` levantaria
+    # TransactionException, escondendo a causa. A visão some com a conexão, que o chamador fecha.
+    execute(con, f"INSERT INTO silver.{table} {select}")
+    con.unregister("src")
     inserted = scalar(con, f"SELECT COUNT(*) FROM silver.{table}")
     if inserted != len(frame):
         raise SilverLoadError(f"silver.{table}: {inserted} linhas gravadas, {len(frame)} preparadas")

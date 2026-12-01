@@ -36,26 +36,43 @@ class SinisaFormatError(ValueError):
     """Zip, membro, aba, cabeçalho ou célula do SINISA fora do esperado."""
 
 
-def read_member(zip_path: Path, member: str, *, label: str) -> bytes:
+def read_member(zip_path: Path, member: str, *, label: str, max_bytes: int | None = None) -> bytes:
     """Lê para a memória os bytes de um membro do zip, sem extrair nada para o disco.
 
     Args:
         zip_path: Zip da Bronze.
         member: Caminho completo do membro (comparado em NFC).
         label: Identificação para mensagens.
+        max_bytes: Teto do tamanho descompactado declarado do membro (`silver.sinisa.max_bytes_membro`); `None`
+            não limita. O tamanho é conferido **antes** de descompactar, e a leitura também é interrompida se os
+            bytes descompactados passarem do teto (cabeçalho do zip mentindo).
 
     Returns:
         Os bytes descompactados do membro.
 
     Raises:
-        SinisaFormatError: Se o zip for inválido ou não contiver o membro.
+        SinisaFormatError: Se o zip for inválido, não contiver o membro ou o membro passar do teto.
     """
     try:
         with zipfile.ZipFile(zip_path) as archive:
             info = member_names(archive).get(nfc(member))
             if info is None:
                 raise SinisaFormatError(f"{label}: o zip não contém o membro {member!r}")
-            return archive.read(info)
+            if max_bytes is None:
+                return archive.read(info)
+            if info.file_size > max_bytes:
+                raise SinisaFormatError(
+                    f"{label}: o membro {member!r} tem {info.file_size} bytes descompactados, acima do teto "
+                    f"silver.sinisa.max_bytes_membro = {max_bytes}"
+                )
+            with archive.open(info) as handle:
+                content = handle.read(max_bytes + 1)
+            if len(content) > max_bytes:
+                raise SinisaFormatError(
+                    f"{label}: o membro {member!r} passou do teto silver.sinisa.max_bytes_membro = {max_bytes} "
+                    "ao ser descompactado"
+                )
+            return content
     except (zipfile.BadZipFile, OSError) as exc:
         raise SinisaFormatError(f"{label}: zip ilegível ({exc})") from exc
 
@@ -93,7 +110,9 @@ def read_atendimento(content: bytes, config: SinisaConfig, *, uf_sigla: str, lab
         ]
     finally:
         workbook.close()
-    frame = pd.DataFrame.from_records(records, columns=list(SINISA_COLUMNS))
+    # dtype=object: no pandas 3 as colunas de texto viriam como StringDtype(na_value=nan) e a célula vazia (None)
+    # viraria nan (float); com object, o vazio continua None e as regras de "sigla vazia → NULL" se aplicam.
+    frame = pd.DataFrame(records, columns=list(SINISA_COLUMNS), dtype=object)
     repeated = sorted(set(frame.loc[frame["cod_municipio"].duplicated(), "cod_municipio"]))
     if repeated:
         raise SinisaFormatError(f"{label}: municípios repetidos na UF {uf_sigla}: {repeated}")

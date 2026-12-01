@@ -254,10 +254,12 @@ def sinisa_tables(frame: pd.DataFrame, config: SinisaConfig, *, label: str, know
     return SinisaTables(naturezas, prestadores, _sorted(vinculos), _sorted(atendimento), _sorted(municipios))
 
 
-def _split(text: str | None, separator: str) -> list[str]:
-    """Partes de uma célula separadas por `separator`, normalizadas (vazio → lista vazia)."""
-    if text is None:
+def _split(text: Any, separator: str) -> list[str]:
+    """Partes de uma célula separadas por `separator`, normalizadas (vazio, `None` ou `nan` → lista vazia)."""
+    if text is None or (not isinstance(text, str) and pd.isna(text)):
         return []
+    if not isinstance(text, str):
+        text = str(text)
     return [normalize_text(part) for part in text.split(separator)]
 
 
