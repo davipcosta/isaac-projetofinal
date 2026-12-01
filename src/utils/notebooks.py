@@ -33,7 +33,7 @@ from nbclient import NotebookClient
 from nbclient.exceptions import CellExecutionError, CellTimeoutError, DeadKernelError
 
 from src.config import Config, ConfigError, load_config
-from src.utils.files import atomic_write_bytes
+from src.utils.files import atomic_write_bytes, display_path
 from src.utils.logging_setup import setup_logging
 
 logger = logging.getLogger(__spec__.name if __spec__ is not None else __name__)
@@ -62,10 +62,12 @@ class NotebookExecutionError(RuntimeError):
 
     Attributes:
         notebook: Caminho do notebook que falhou.
+        reason: Motivo da falha (sem o caminho).
     """
 
     def __init__(self, notebook: Path, reason: str) -> None:
         self.notebook = notebook
+        self.reason = reason
         super().__init__(f"Notebook {notebook} falhou: {reason}")
 
 
@@ -189,7 +191,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         execute_all(config)
     except NotebookExecutionError as exc:
-        logger.error("%s", exc)
+        logger.error("Notebook %s falhou: %s", display_path(exc.notebook, config.root), exc.reason)
         return EXIT_FAILURE
     return EXIT_OK
 

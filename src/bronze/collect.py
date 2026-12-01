@@ -237,7 +237,9 @@ def _file_matches(path: Path, sha256: str) -> bool:
     try:
         return path.is_file() and sha256_file(path) == sha256
     except OSError as exc:
-        logger.warning("Não foi possível ler %s para conferir o sha256: %s", path, exc)
+        logger.warning(
+            "Não foi possível ler %s para conferir o sha256: %s", Path(path.parent.name, path.name).as_posix(), exc
+        )
         return False
 
 

@@ -85,10 +85,10 @@ def load_manifest(path: Path) -> dict[ManifestKey, ManifestEntry]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        logger.warning("Manifesto %s ilegível (%s); tratado como vazio", path, exc)
+        logger.warning("Manifesto %s ilegível (%s); tratado como vazio", path.name, exc)
         return {}
     if not isinstance(raw, list):
-        logger.warning("Manifesto %s não é uma lista; tratado como vazio", path)
+        logger.warning("Manifesto %s não é uma lista; tratado como vazio", path.name)
         return {}
     entries: dict[ManifestKey, ManifestEntry] = {}
     repeated: set[ManifestKey] = set()

@@ -123,4 +123,4 @@ def _remove_quietly(path: Path) -> None:
     try:
         path.unlink(missing_ok=True)
     except OSError as exc:
-        logger.warning("Não foi possível remover o arquivo temporário %s: %s", path, exc)
+        logger.warning("Não foi possível remover o arquivo temporário %s: %s", path.name, exc)
