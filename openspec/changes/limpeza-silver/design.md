@@ -70,9 +70,12 @@ de valores ausentes.
 5. **Leitores por fonte** (`src/silver/readers/`): SIDRA JSON → DataFrame longo (ignora a linha 0 de cabeçalho, mapeia
    símbolos conforme `config.silver.sidra_simbolos`, falha em símbolo desconhecido); Localidades JSON → municípios;
    SINISA: abre o membro do zip direto da Bronze com `zipfile` + `openpyxl` (modo somente leitura, sem extrair para
-   disco), aba `Atendimento`, cabeçalho na linha 8. Logo abaixo do cabeçalho há uma linha vazia e uma linha de rótulos
-   técnicos (`cod_IBGE` …), e a coluna de código mistura int, float e str. O filtro UF = PA descarta essas linhas, e
-   o código é normalizado (`str(int(float(x)))` → 7 dígitos) só depois do filtro. O conteúdo nunca é executado.
+   disco), aba `Atendimento`, cabeçalho na linha 8. Logo abaixo do cabeçalho há uma linha de unidades (código, UF e
+   demais colunas vazias; "Percentual" nas colunas de indicador — não é totalmente vazia, ao contrário do que supúnhamos)
+   e uma linha de rótulos técnicos (`cod_IBGE` …); na coluna de código há inteiros, um vazio e um texto (nenhum float
+   no arquivo de 2026-12-01, mas o conversor aceita int, float integral e texto). O filtro UF = PA descarta essas
+   linhas, e o código é normalizado (→ texto de 7 dígitos, sem preencher zeros) só depois do filtro. O conteúdo nunca
+   é executado.
 6. **Prestadores múltiplos**: `split(';')` em natureza, nome e sigla, com `strip`; se o número de partes divergir entre
    nome e natureza, falha (a sigla pode faltar; nesse caso fica NULL).
 7. **Validações** (`src/silver/quality.py`), declaradas como lista de (nome, severidade, função SQL):
@@ -87,6 +90,8 @@ de valores ausentes.
      (n de pares, Spearman, mediana de SINISA − Censo). É estatística descritiva para o registro de decisões, não um
      teste de aceitação.
    Totais de referência do SIDRA (72129, 46292, 5922) são lidos da Bronze só para validar e não são gravados.
+   O relatório vai para `paths.reports` (diretório comum de relatórios do `config.yaml`, `data/reports`) com o nome
+   `silver.relatorio_qualidade` (`silver_qualidade.json`): o mesmo arquivo da proposta (decisão 31 em `lauda/09`).
 8. **Paralelismo**: nenhum na Silver. A carga total leva poucos segundos e é dominada pela leitura de uma planilha.
    A transformação é vetorizada (pandas/SQL do DuckDB). `ProcessPoolExecutor` foi avaliado e descartado: seria
    necessário dividir uma única planilha, e o custo de serializar os dados entre processos supera o ganho. A decisão e a

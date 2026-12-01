@@ -13,7 +13,8 @@ from src.config import load_config
 from src.utils.run_options import RunOptions
 
 
-@pytest.mark.parametrize("camada", ["silver", "gold"])
+# A Silver ganhou etapas na change limpeza-silver (testada em tests/test_silver_*.py); só a Gold segue vazia.
+@pytest.mark.parametrize("camada", ["gold"])
 def test_camada_importa_e_registra_que_nao_tem_etapas(
     camada: str, config_file: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

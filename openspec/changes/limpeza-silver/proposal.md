@@ -36,5 +36,5 @@ comum e com integridade referencial imposta pelo banco. Assim a Gold só precisa
 ## Impact
 
 - Novos módulos em `src/silver/` (DDL, leitores por fonte, carga, validações).
-- `config.yaml` ganha a seção `silver` (categorias-folha, classificação "precário"/"rede principal", faixas etárias, mapeamento de símbolos, filtro de UF).
+- `config.yaml` ganha a seção `silver` (categorias-folha, classificação "precário"/"rede principal", faixas etárias, mapeamento de símbolos, filtro de UF) e o caminho comum de relatórios `paths.reports` (`data/reports`, também limpo por `make clean`).
 - Lê apenas `data/bronze/` (sem rede). Escreve `data/warehouse.duckdb` (schema `silver`) e `data/reports/silver_qualidade.json`.

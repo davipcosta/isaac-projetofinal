@@ -49,6 +49,12 @@ def _source(source_id: str, fmt: str, *, years: list[int] | None = None, member:
     return source
 
 
+def _repository_silver_section() -> dict[str, Any]:
+    """Seção `silver` do config.yaml do repositório (cópia profunda, para os testes poderem alterá-la)."""
+    with (PROJECT_ROOT / "config.yaml").open(encoding="utf-8") as handle:
+        return copy.deepcopy(yaml.safe_load(handle)["silver"])
+
+
 BASE_CONFIG: dict[str, Any] = {
     "project": {"name": "teste"},
     "paths": {
@@ -57,6 +63,7 @@ BASE_CONFIG: dict[str, Any] = {
         "logs": "data/logs",
         "warehouse": "data/warehouse.duckdb",
         "benchmarks": "data/benchmarks",
+        "reports": "data/reports",
     },
     "logging": {"level": "INFO", "filename": "pipeline.log"},
     "http": {
@@ -77,6 +84,8 @@ BASE_CONFIG: dict[str, Any] = {
         "rc_nascidos": _source("rc_nascidos", "sidra_json", years=[2021, 2022, 2023]),
         "sinisa2023": _source("sinisa2023", "zip", member=SINISA_MEMBER),
     },
+    # Regras da Silver: as mesmas do config.yaml do repositório (ids de fonte iguais aos daqui).
+    "silver": _repository_silver_section(),
 }
 
 
@@ -107,6 +116,19 @@ def config_file(write_config: Callable[[dict[str, Any]], Path], base_config: dic
     """
     path = write_config(base_config)
     populate_bronze(load_config(path))
+    return path
+
+
+@pytest.fixture
+def silver_config_file(write_config: Callable[[dict[str, Any]], Path], base_config: dict[str, Any]) -> Path:
+    """`config.yaml` em `tmp_path` com uma Bronze sintética pequena e coerente, em que a Silver roda de ponta a ponta.
+
+    Ver `tests/silver_support.py` (3 municípios; `silver.municipios_esperados` ajustado).
+    """
+    from tests.silver_support import mini_silver_config, populate_silver_bronze
+
+    path = write_config(mini_silver_config(base_config))
+    populate_silver_bronze(load_config(path))
     return path
 
 

@@ -57,11 +57,11 @@ python3.12 -m venv .venv
 | `.venv/bin/python -m src.pipeline --camadas silver gold` | Executa só as camadas pedidas, sempre na ordem canônica. |
 | `.venv/bin/python -m src.pipeline --refresh` | Força a recoleta dos arquivos brutos na Bronze. |
 | `.venv/bin/python -m src.pipeline --config outro.yaml` | Usa outro arquivo de configuração. |
-| `make notebooks` | Executa os notebooks de camada (`notebooks.camadas` do `config.yaml`: hoje `notebooks/01_bronze.ipynb`; as changes seguintes acrescentam `02_silver.ipynb` e `03_gold.ipynb`) e os salva com as saídas. |
+| `make notebooks` | Executa os notebooks de camada (`notebooks.camadas` do `config.yaml`: hoje `notebooks/01_bronze.ipynb` e `notebooks/02_silver.ipynb`; a change `agregacao-gold` acrescenta `03_gold.ipynb`) e os salva com as saídas. |
 | `.venv/bin/python -m src.bronze.benchmark` | Mede a coleta da Bronze com 1 worker × N workers (rede real, ~60 requisições, ~135 MB) e grava `data/benchmarks/bronze_download.json`. |
 | `make test` | Testes unitários (exclui os marcados como `integration`). |
 | `make test-all` | Todos os testes, inclusive os de integração. |
-| `make clean` | Remove o banco DuckDB, `data/logs/` e `data/benchmarks/`; **nunca** apaga `data/bronze/`. |
+| `make clean` | Remove o banco DuckDB, `data/logs/`, `data/benchmarks/` e `data/reports/`; **nunca** apaga `data/bronze/`. |
 
 O processo termina com código 0 em sucesso e diferente de zero em configuração inválida, camada inexistente ou falha
 de qualquer camada (as camadas seguintes não rodam). O log vai para o console e para `data/logs/pipeline.log`.
@@ -91,6 +91,7 @@ data/                 dados gerados
   bronze/             arquivos brutos, byte a byte, e manifest.json — versionados no git (exceto *.part)
   logs/               pipeline.log — fora do versionamento
   benchmarks/         bronze_download.json (benchmark da coleta) — fora do versionamento
+  reports/            silver_qualidade.json (relatório de qualidade da Silver) — fora do versionamento
   warehouse.duckdb    banco com os schemas silver e gold — fora do versionamento
 lauda/                documentação da pesquisa (este diretório)
 openspec/             especificações e changes (OpenSpec)

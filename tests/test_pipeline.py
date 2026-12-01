@@ -55,7 +55,9 @@ def test_execucao_completa(config_file: Path, calls: Calls) -> None:
     assert _names(calls) == ["bronze", "silver", "gold"]
 
 
-def test_execucao_completa_com_camadas_reais(config_file: Path) -> None:
+def test_execucao_completa_com_camadas_reais(silver_config_file: Path) -> None:
+    """Camadas reais sobre a Bronze sintética coerente (a Silver roda de ponta a ponta; change limpeza-silver)."""
+    config_file = silver_config_file
     assert pipeline.main(["--config", str(config_file)]) == 0
     assert "ainda não tem etapas" in _log_text(config_file)
 
@@ -183,7 +185,9 @@ def _run_module(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_cli_execucao_completa(config_file: Path) -> None:
+def test_cli_execucao_completa(silver_config_file: Path) -> None:
+    """Camadas reais sobre a Bronze sintética coerente (a Silver roda de ponta a ponta; change limpeza-silver)."""
+    config_file = silver_config_file
     result = _run_module("--config", str(config_file))
 
     assert result.returncode == 0, result.stderr
@@ -382,7 +386,9 @@ def _run_module_env(*args: str, env_extra: dict[str, str] | None = None) -> subp
     )
 
 
-def test_execucao_pipeline__execucao_completa__subprocesso_ordem_no_log(config_file: Path) -> None:
+def test_execucao_pipeline__execucao_completa__subprocesso_ordem_no_log(silver_config_file: Path) -> None:
+    """Camadas reais sobre a Bronze sintética coerente (a Silver roda de ponta a ponta; change limpeza-silver)."""
+    config_file = silver_config_file
     result = _run_module("--config", str(config_file))
 
     assert result.returncode == 0, result.stderr
@@ -390,7 +396,9 @@ def test_execucao_pipeline__execucao_completa__subprocesso_ordem_no_log(config_f
     assert inicios == ["bronze", "silver", "gold"]
 
 
-def test_execucao_pipeline__execucao_parcial__subprocesso(config_file: Path) -> None:
+def test_execucao_pipeline__execucao_parcial__subprocesso(silver_config_file: Path) -> None:
+    """Camadas reais sobre a Bronze sintética coerente (a Silver roda de ponta a ponta; change limpeza-silver)."""
+    config_file = silver_config_file
     result = _run_module("--config", str(config_file), "--camadas", "gold", "silver")
 
     assert result.returncode == 0, result.stderr

@@ -71,4 +71,16 @@ O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config
 | `src/utils/notebooks.py` | `make notebooks`: executa `notebooks.camadas` com `nbclient` (kernel do próprio Python do `.venv`, cwd na raiz) e salva com as saídas; para no primeiro erro. |
 | `notebooks/01_bronze.ipynb` | Vitrine da Bronze: fontes × hipóteses, execução da camada, manifesto, volume/prévia de cada arquivo, benchmark. |
 
-_Silver e Gold: a preencher pelas changes `limpeza-silver` e `agregacao-gold`._
+| `src/silver/__init__.py` | `run(config, options)`: confere a Bronze, lê e limpa em memória, recria e carrega o esquema `silver` e valida numa única transação; grava o relatório e faz `ROLLBACK` se uma validação bloqueante falhar. |
+| `src/silver/bronze_input.py` | Confere cada arquivo do plano da Bronze (existência + sha256 do manifesto) antes de qualquer leitura. |
+| `src/silver/readers/` | Leitores: `sidra.py` (JSON do SIDRA: cabeçalho, símbolos, tipos), `localidades.py` (municípios), `sinisa.py` (membro do zip em memória + aba da planilha com `openpyxl` somente leitura). |
+| `src/silver/codes.py` | Código do município → texto de 7 dígitos; normalização de textos (NFC, espaços). |
+| `src/silver/transform.py` | Regras por fonte: folhas do Censo, componentes dos óbitos, nascidos, prestadores múltiplos, chave natural do prestador, indicador do SINISA. |
+| `src/silver/build.py` | Monta, a partir da Bronze, todas as linhas da Silver e as referências de validação (sem tocar no banco). |
+| `src/silver/schema.sql` | DDL das 12 tabelas (PK, FK, NOT NULL, CHECK, índices nas FKs). |
+| `src/silver/load.py` | Executa o DDL e insere as tabelas em ordem de dependência; ids substitutos por `ROW_NUMBER()` sobre a chave natural. |
+| `src/silver/quality.py` | Validações declaradas (11 bloqueantes, 4 alertas) e relatório `data/reports/silver_qualidade.json`. |
+| `src/silver/db.py` | Comandos e consultas ao DuckDB que sempre consomem o resultado (exigência do DuckDB 2.x). |
+| `notebooks/02_silver.ipynb` | Vitrine da Silver: DER, execução da camada, catálogo de chaves, contagem e amostra de cada tabela, relatório de qualidade e evidência de cada hipótese operacional (decisões 15–31). |
+
+_Gold: a preencher pela change `agregacao-gold`._

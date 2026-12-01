@@ -8,7 +8,8 @@ correto (ordem determinística, sem duplicação, erro isolado por tarefa) e qua
 Na **coleta da Bronze** (`src/bronze/collect.py`): os 10 arquivos (API de Localidades, SIDRA 6803 e 6805, SIDRA 2654 e
 2612 para 2021, 2022 e 2023, e o zip do SINISA) são independentes entre si, então cada um vira uma tarefa submetida a um
 `concurrent.futures.ThreadPoolExecutor`. O resto do pipeline (Silver e Gold no DuckDB) é sequencial: os volumes são
-pequenos e o próprio DuckDB já paraleliza as consultas internamente.
+pequenos e o próprio DuckDB já paraleliza as consultas internamente (medição e decisão da Silver em "Silver: sem
+paralelismo", abaixo).
 
 ## Escolha do modelo (threads × processos)
 
@@ -63,7 +64,7 @@ diretório temporário descartável — a Bronze do pipeline não é tocada —,
 cada, alternando sequencial e paralelo a cada repetição para que a variação da rede no tempo afete os dois igualmente.
 Resultado em `data/benchmarks/bronze_download.json`.
 
-**Medição:** 2026-12-01, de 17:33:27 a 17:36:17 UTC, rede doméstica. O JSON fica em `data/benchmarks/`, que não é
+**Medição 1:** 2026-12-01, de 17:33:27 a 17:36:17 UTC, rede doméstica. O JSON fica em `data/benchmarks/`, que não é
 versionado (é apagado por `make clean`); os números abaixo foram copiados dele e conferidos pelo reviewer na auditoria
 da change (`auditoria/AUDITORIA_ingestao-bronze.md`).
 
@@ -121,8 +122,37 @@ Com o zip fixo na sua mediana *Z* = 21,0 s (tabela acima), o **ganho medido do p
 `(Z + 8,30) / (Z + 0,94) = 29,30 / 21,94 =` **1,34×**. Os ~8,3 s que os 9 arquivos do IBGE somam em sequência caem para
 menos de 1 s além do zip quando baixados em paralelo.
 
+### Segunda medição (confirmação, outra rede)
+
+O reviewer repetiu o benchmark na re-auditoria da change `ingestao-bronze` (2026-12-01, de 19:18:17 a 19:21:52 UTC,
+sessão em nuvem, mesmo comando com `paths.*` apontando para um diretório descartável; JSON transcrito abaixo).
+
+| Configuração | Execução 1 | Execução 2 | Execução 3 | **Mediana** |
+|---|---|---|---|---|
+| Sequencial (1 worker) | 41,404 s | 31,695 s | 55,849 s | **41,404 s** |
+| Paralelo (6 workers) | 34,253 s | 25,491 s | 26,176 s | **26,176 s** |
+| Zip na execução sequencial | 23,426 s | 23,756 s | 23,192 s | 23,426 s |
+| Zip na execução paralela | 32,668 s | 23,173 s | 24,434 s | 24,434 s |
+| `T − Z` sequencial | 17,98 s | 7,94 s | 32,66 s | **17,98 s** |
+| `T − Z` paralelo | 1,59 s | 2,32 s | 1,74 s | **1,74 s** |
+
+Bloco `amdahl`: *Z* (mediana do zip nas 6 execuções) = 23,591 s; *S* (mediana da soma dos outros 9 arquivos nas
+sequenciais) = 17,972 s; fração serial 0,568; **teto 1,76**; tempo paralelo ÷ tempo do zip = 1,07. Razão das medianas
+(`speedup`) = 1,58. Ganho medido com o zip fixo na mediana: `(23,59 + 17,98) / (23,59 + 1,74) = 41,57 / 25,33 =`
+**1,64×**. Desta vez o zip foi estável (23,2–32,7 s) e os arquivos do IBGE foram mais lentos e variáveis (o SIDRA 6803
+levou de 0,7 a 20,2 s), por isso o tempo fora do zip pesou mais e o teto subiu.
+
+| Medição | Rede | Ganho medido (`T − Z`, zip fixo) | Teto de Amdahl | Ganho ÷ teto | Razão bruta das medianas |
+|---|---|---|---|---|---|
+| 1 (17:33 UTC) | doméstica | 1,34× | 1,39 | 96% | 2,09 |
+| 2 (19:18 UTC) | nuvem | 1,64× | 1,76 | 93% | 1,58 |
+
 **Leitura:**
 
+0. **O ganho do paralelismo é 1,3–1,6×, conforme a rede, e fica sempre acima de 90% do teto de Amdahl da mesma
+   medição.** O número exato depende de quanto o tempo dos 9 arquivos do IBGE pesa frente ao zip naquela rede; a
+   conclusão (as threads escondem quase todo o tempo do IBGE atrás do zip) é a mesma nas duas medições. Os itens 1–3
+   detalham a medição 1.
 1. **O ganho das threads é 1,34×, perto do teto de 1,39×.** Nas execuções paralelas o tempo total ficou, na mediana, só 6% acima do
    tempo do próprio zip naquela execução (mediana 1,06): os ~8,3 s dos outros 9 arquivos ficam quase inteiramente
    escondidos atrás do download do zip. Com 72% do tempo preso num único fluxo, nenhum paralelismo passa de 1,39×
@@ -134,3 +164,19 @@ menos de 1 s além do zip quando baixados em paralelo.
 3. **Mais workers não ajudariam.** Com 6 workers os 9 arquivos pequenos terminam muito antes do zip; o único jeito de
    ganhar mais seria baixar o zip mais rápido (o que não depende do pipeline) ou não precisar dele. Na reexecução normal
    (`make run` com a Bronze já coletada) nada é baixado: o pulo por sha256 leva ~0,06 s para os 10 arquivos.
+
+## Silver: sem paralelismo
+
+A Silver não usa threads nem processos (decisão 30 em `09_registro_decisoes.md`). Medição em `make run` sobre a
+Bronze de 2026-12-01 (log `data/logs/pipeline.log` e `duracao_s` do relatório `data/reports/silver_qualidade.json`):
+
+| Etapa | Tempo |
+|---|---|
+| Conferência do sha256 dos 10 arquivos + leitura e limpeza das fontes em memória | ~0,4 s (quase todo na planilha do SINISA, ~3 MB descompactados) |
+| DDL + carga das 12 tabelas (5.503 linhas) + 15 validações, numa transação | ~0,2 s |
+| **Camada inteira** | **~0,6 s** (0,9 s com a importação dos módulos, no log do orquestrador) |
+
+Paralelizar não compensa: as leituras do SIDRA levam centésimos de segundo e a planilha é um único arquivo (dividi-la
+entre processos exigiria abri-la em cada um ou serializar as linhas, o que custa mais do que os ~0,3 s da leitura). A
+transformação é vetorizada (pandas e SQL do DuckDB, que já paraleliza internamente as consultas). `ProcessPoolExecutor`
+foi avaliado e descartado por esse motivo.

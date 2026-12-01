@@ -13,6 +13,7 @@ paths:
   logs: data/logs
   warehouse: data/warehouse.duckdb
   benchmarks: data/benchmarks   # o Makefile (BENCH_DIR) usa o mesmo caminho
+  reports: data/reports         # relatórios gerados (qualidade da Silver, Gold); o Makefile (REPORTS_DIR) usa o mesmo
 
 logging:
   level: INFO
@@ -34,6 +35,7 @@ notebooks:
   # Cada um é executado com o Python do .venv, diretório de trabalho na raiz, e salvo com as saídas.
   camadas:
     - notebooks/01_bronze.ipynb
+    - notebooks/02_silver.ipynb
   timeout: 900         # segundos por célula (a célula da Bronze pode baixar ~21 MB se faltar algum arquivo)
 
 # Fontes de dados (camada Bronze). Cada fonte vira um ou mais arquivos em data/bronze/<id>/<filename>.
@@ -105,3 +107,106 @@ sources:
     expected_member: "SINISA_Resultados_Ref2023/Água - Base Municipal/SINISA_AGUA_Indicadores_Base Municipal_2023.xlsx"
     license: Informação pública do Governo Federal (Lei 12.527/2011; Decreto 8.777/2016, Política de Dados Abertos); reuso livre com citação da fonte.
     page: https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa
+
+# Camada Silver (python -m src.pipeline --camadas silver). Lê só a Bronze local (sha256 conferido com o manifesto) e
+# reconstrói o schema `silver` do DuckDB do zero. Toda regra de limpeza está aqui; o código não tem códigos de categoria,
+# rótulos nem nomes de coluna fixos. Hipóteses e verificação de cada regra: lauda/09_registro_decisoes.md.
+silver:
+  relatorio_qualidade: silver_qualidade.json   # gravado em paths.reports
+  uf_codigo: "15"                         # prefixo do código IBGE dos municípios do Pará
+  uf_sigla: PA                            # filtro de UF da planilha do SINISA
+  municipios_esperados: 144               # municípios do PA na API de Localidades (validação bloqueante)
+
+  # Símbolos do SIDRA aceitos e o valor em que viram. Qualquer outro valor não numérico (`..`, `...`, `X`) interrompe
+  # a camada com erro que identifica tabela, município, categoria e símbolo (nenhum ocorre na Bronze de 2026-12-01).
+  sidra_simbolos:
+    "-": 0                                # zero absoluto
+  # Campos das linhas de dados do JSON do SIDRA (a linha 0 é o cabeçalho e é descartada).
+  sidra_campos:
+    municipio: D1C                        # Município (Código)
+    nome_municipio: D1N                   # Município (nome "Abaetetuba - PA"; só para conferência dos nomes)
+    ano: D3C                              # Ano (Código)
+    valor: V                              # Valor
+
+  # Censo 2022, SIDRA 6803: domicílios por ligação à rede geral e forma principal de abastecimento de água.
+  # Só as 15 categorias-folha são gravadas; o total serve para validar a soma das folhas; os subtotais são descartados.
+  # `rede_geral_principal` define a medida de H1 (lauda/01_objetivo_e_recorte.md). `descricao` = rótulo do SIDRA (conferido).
+  censo_agua:
+    fonte: censo2022_agua
+    tabela_sidra: 6803
+    campo_categoria: D4C
+    campo_rotulo: D4N
+    total: 72129
+    subtotais_descartados: [72145, 72153]
+    categorias:
+      72144: {descricao: "Possui ligação à rede geral e a utiliza como forma principal", rede_geral_principal: true}
+      72146: {descricao: "Possui ligação à rede geral, mas utiliza principalmente outra forma - Poço profundo ou artesiano", rede_geral_principal: false}
+      72147: {descricao: "Possui ligação à rede geral, mas utiliza principalmente outra forma - Poço raso, freático ou cacimba", rede_geral_principal: false}
+      72148: {descricao: "Possui ligação à rede geral, mas utiliza principalmente outra forma - Fonte, nascente ou mina", rede_geral_principal: false}
+      72149: {descricao: "Possui ligação à rede geral, mas utiliza principalmente outra forma - Carro-pipa", rede_geral_principal: false}
+      72150: {descricao: "Possui ligação à rede geral, mas utiliza principalmente outra forma - Água da chuva armazenada", rede_geral_principal: false}
+      72151: {descricao: "Possui ligação à rede geral, mas utiliza principalmente outra forma - Rios, açudes, córregos, lagos e igarapés", rede_geral_principal: false}
+      72152: {descricao: "Possui ligação à rede geral, mas utiliza principalmente outra forma - Outra", rede_geral_principal: false}
+      72154: {descricao: "Não possui ligação com a rede geral - Poço profundo ou artesiano", rede_geral_principal: false}
+      72155: {descricao: "Não possui ligação com a rede geral - Poço raso, freático ou cacimba", rede_geral_principal: false}
+      72156: {descricao: "Não possui ligação com a rede geral - Fonte, nascente ou mina", rede_geral_principal: false}
+      72157: {descricao: "Não possui ligação com a rede geral - Carro-pipa", rede_geral_principal: false}
+      72158: {descricao: "Não possui ligação com a rede geral - Água da chuva armazenada", rede_geral_principal: false}
+      72159: {descricao: "Não possui ligação com a rede geral - Rios, açudes, córregos, lagos e igarapés", rede_geral_principal: false}
+      72160: {descricao: "Não possui ligação com a rede geral - Outra", rede_geral_principal: false}
+
+  # Censo 2022, SIDRA 6805: domicílios por tipo de esgotamento sanitário. 46290 é subtotal de 72110 + 72111.
+  # `precario` define a medida de H2 (lauda/01_objetivo_e_recorte.md).
+  censo_esgoto:
+    fonte: censo2022_esgoto
+    tabela_sidra: 6805
+    campo_categoria: D4C
+    campo_rotulo: D4N
+    total: 46292
+    subtotais_descartados: [46290]
+    categorias:
+      72110: {descricao: "Rede geral ou pluvial", precario: false}
+      72111: {descricao: "Fossa séptica ou fossa filtro ligada à rede", precario: false}
+      72112: {descricao: "Fossa séptica ou fossa filtro não ligada à rede", precario: false}
+      72113: {descricao: "Fossa rudimentar ou buraco", precario: true}
+      92858: {descricao: "Vala", precario: true}
+      72114: {descricao: "Rio, lago, córrego ou mar", precario: true}
+      72115: {descricao: "Outra forma", precario: true}
+      92861: {descricao: "Não tinham banheiro nem sanitário", precario: true}
+
+  # Registro Civil, SIDRA 2654: óbitos de residentes por faixa de idade. "Menos de 1 ano" (total) só valida a soma.
+  obitos:
+    fonte: rc_obitos
+    tabela_sidra: 2654
+    campo_categoria: D7C
+    campo_rotulo: D7N
+    total: 5922
+    faixas:
+      5923: {descricao: "Menos de 7 dias", componente: neonatal_precoce, idade_min_dias: 0, idade_max_dias: 6}
+      5931: {descricao: "7 a 27 dias", componente: neonatal_tardio, idade_min_dias: 7, idade_max_dias: 27}
+      5935: {descricao: "28 a 364 dias", componente: pos_neonatal, idade_min_dias: 28, idade_max_dias: 364}
+
+  # Registro Civil, SIDRA 2612: nascidos vivos por residência da mãe (todas as classificações em Total).
+  nascidos:
+    fonte: rc_nascidos
+    tabela_sidra: 2612
+
+  # SINISA 2023, membro de água por município (sources.sinisa2023.expected_member), lido em memória com zipfile.
+  sinisa:
+    fonte: sinisa2023
+    ano_referencia: 2023
+    aba: Atendimento
+    linha_cabecalho: 8                    # linha (1-based) com os nomes das colunas; as anteriores são o título
+    colunas:                              # nome no cabeçalho da planilha → papel na Silver
+      cod_municipio: Codigo do IBGE
+      uf: UF
+      municipio: Município                # só para conferência dos nomes (o nome gravado vem de silver.municipio)
+      natureza: Natureza Jurídica
+      prestador: Nome do Prestador
+      sigla: Sigla
+      pct_dom_atendidos: Atendimento dos domicílios totais com rede de abastecimento de água   # IAG0004
+    separador_prestadores: ";"
+    naturezas_locais: [Município, Autarquia]   # prestador local: chave natural = (nome, município atendido)
+    prefixo_nao_calculado: "Não Calc."    # texto do SINISA para indicador não calculado → percentual NULL
+    status_calculado: calculado           # status gravado quando o indicador é numérico
+    limiar_nomes_parecidos: 0.85          # alerta: pares de prestadores regionais com similaridade >= limiar

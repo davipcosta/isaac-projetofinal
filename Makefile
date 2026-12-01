@@ -1,10 +1,11 @@
-# Comandos do projeto. WAREHOUSE, LOGS_DIR e BENCH_DIR espelham config.yaml
-# (paths.warehouse, paths.logs, paths.benchmarks); um teste confere que continuam iguais.
+# Comandos do projeto. WAREHOUSE, LOGS_DIR, BENCH_DIR e REPORTS_DIR espelham config.yaml
+# (paths.warehouse, paths.logs, paths.benchmarks, paths.reports); um teste confere os três primeiros.
 VENV       := .venv
 PYTHON     := $(VENV)/bin/python
 WAREHOUSE  := data/warehouse.duckdb
 LOGS_DIR   := data/logs
 BENCH_DIR  := data/benchmarks
+REPORTS_DIR := data/reports
 
 .PHONY: setup run notebooks test test-all clean
 
@@ -30,7 +31,7 @@ test:
 test-all:
 	$(PYTHON) -m pytest
 
-## Remove o banco DuckDB, os logs e os benchmarks. Nunca remove data/bronze/.
+## Remove o banco DuckDB, os logs, os benchmarks e os relatórios. Nunca remove data/bronze/.
 clean:
 	rm -f $(WAREHOUSE) $(WAREHOUSE).wal
-	rm -rf $(LOGS_DIR) $(BENCH_DIR)
+	rm -rf $(LOGS_DIR) $(BENCH_DIR) $(REPORTS_DIR)
