@@ -1,5 +1,8 @@
-# Dados gerados (Bronze, banco DuckDB, logs, benchmarks) — nunca versionados
-data/
+# Dados gerados (banco DuckDB, logs, benchmarks) — nunca versionados.
+# A Bronze (arquivos brutos + manifesto) é versionada: o IBGE pode revisar as séries e mudar o sha256.
+data/*
+!data/bronze/
+data/bronze/**/*.part
 
 # Ambiente e caches
 .venv/
