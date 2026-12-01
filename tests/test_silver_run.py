@@ -727,9 +727,11 @@ def test_notebook_da_silver_mostra_der_e_hipoteses() -> None:
                                                   (PROJECT_ROOT / "lauda" / "09_registro_decisoes.md").read_text(encoding="utf-8"),
                                                   flags=re.MULTILINE)}
     citadas = {int(n) for n in re.findall(r"Decis(?:ão|ões) ([\d e,]+)", markdown) for n in re.findall(r"\d+", n)}
-    assert decisoes_silver == set(range(15, 32))
+    assert min(decisoes_silver) == 15 and decisoes_silver == set(range(15, max(decisoes_silver) + 1))
+    assert set(range(15, 32)) <= decisoes_silver  # as 17 hipóteses da implementação original continuam registradas
     faltando = sorted(decisoes_silver - citadas)
-    assert faltando == [] or set(faltando) <= {30, 31}, faltando  # 30 (paralelismo) e 31 (caminho) não são de dados
+    # 30 (paralelismo), 31 (caminho do relatório) e 32 (teto do zip) são decisões de engenharia, sem consulta a dados
+    assert set(faltando) <= {30, 31, 32}, faltando
 
 
 def test_yaml_da_fixture_silver_tem_os_3_municipios(silver_config_file: Path) -> None:
