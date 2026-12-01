@@ -1,13 +1,13 @@
 # Como retomar o projeto em outro PC
 
-Estado em 2026-12-01 (fim do expediente).
+Estado em 2026-12-01 (sessão na web, claude.ai/code; branch `claude/bronze-ingestion-review-1pzl34`).
 
 ## Onde paramos
 
 | Change OpenSpec | Situação |
 |---|---|
 | `setup-projeto` | ✅ auditada e **arquivada** (`openspec/changes/archive/2026-12-01-setup-projeto/`) |
-| `ingestao-bronze` | implementada pelo coder (10 arquivos coletados em `data/bronze/`, benchmark, `notebooks/01_bronze.ipynb`); **tester e reviewer estavam auditando**. Se `lauda/auditoria/AUDITORIA_ingestao-bronze.md` não existir ou estiver incompleto, rodar a auditoria de novo |
+| `ingestao-bronze` | ✅ re-auditada e **arquivada** (`openspec/changes/archive/2026-12-01-ingestao-bronze/`). Bronze recoletada na web em 2026-12-01 19:04Z (bytes iguais aos auditados) e **versionada** em `data/bronze/` (`.gitattributes` com `-text`). Ressalvas abertas (⚠️, sem bloqueio): R1 ganho do benchmark como faixa 1,3–1,6×; R2 teste `git check-attr` do `.gitattributes`; R3 testes de log (ANSI, `quiet_jupyter_logs`, `KERNEL_ARGUMENTS`, `display_path`); R4 5 logs de erro com caminho absoluto — ver `lauda/auditoria/AUDITORIA_ingestao-bronze.md` |
 | `limpeza-silver` | spec aprovada pelo reviewer (com ressalvas já incorporadas) — falta implementar |
 | `agregacao-gold` | spec aprovada pelo reviewer (com ressalvas já incorporadas) — falta implementar |
 | `testes-e-auditoria-final` | spec aprovada pelo reviewer (com ressalvas já incorporadas) — falta implementar |

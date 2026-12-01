@@ -116,3 +116,84 @@ Taxa pós-neonatal registrada do triênio no PA: 1.087 / 371.017 = 2,93 por mil;
 
 Os itens 1 e 2 bloqueiam o archive. Os do item 3 devem ser resolvidos na mesma rodada, porque são pequenos; se algum
 ficar para depois, registrar o motivo na re-auditoria.
+
+---
+
+## Re-auditoria 1
+
+- **Data:** 2026-12-01, 19:15–19:30 UTC (sessão em nuvem).
+- **Escopo:** commits `5adcb94` (Bronze versionada), `e2cd954` (correções do coder) e `b82b580` (testes e `07`), a partir
+  de `f28b81b`: código novo (`remove_stale_parts`, chave repetida em `load_manifest`, `display_path`, silenciamento dos
+  logs do Jupyter, `src/bronze/__init__.py` sem reexportar `collect`), guarda de rede de `tests/conftest.py`, spec delta
+  nova `specs/execucao-pipeline/spec.md` (RENAMED + MODIFIED) e cenários novos da spec `ingestao-bronze`, `design.md`,
+  `tasks.md`, `.gitignore`, `lauda/02, 03, 06, 07, 09, README`, `CLAUDE.md`, Bronze versionada em `data/bronze/` (só leitura).
+- Scratchpad próprio: `/tmp/claude-0/-home-user-isaac-projetofinal/ab544403-851f-5ca2-b7e0-2be356e84c69/scratchpad/reviewer/`.
+
+### Veredito da re-auditoria
+
+**✅ APROVADO (com ressalvas)** — os 2 bloqueios foram resolvidos (`make test` verde; `07_testes.md` cobre a Bronze) e
+quase todas as ressalvas anteriores foram atendidas. Sobram ressalvas ⚠️ concretas (abaixo), nenhuma bloqueante. A única
+que precisa ser feita **antes** do `openspec archive` é marcar as tasks (`tasks.md` está 0/15).
+
+### Comandos rodados (saída resumida)
+
+| Comando | Resultado |
+|---|---|
+| `openspec validate ingestao-bronze --strict` | `Change 'ingestao-bronze' is valid` (exit 0) |
+| `openspec archive ingestao-bronze --yes` numa **cópia** de `openspec/` no scratchpad | `execucao-pipeline: ~ 1 modified, → 1 renamed`; `ingestao-bronze: + 10 added`; a spec principal passa a ter `Requirement: Dados gerados em data/ com a Bronze versionada` (o delta RENAMED + MODIFIED aplica corretamente). Aviso: `Task status: 0/15 tasks` |
+| `make test` | **exit 0: 340 passed, 2 skipped, 20 deselected** (9,7 s). Pulados: 2 testes de permissão que não se reproduzem como root (o ramo é coberto por `test_erro_de_leitura_ao_conferir_sha256_rebaixa_o_arquivo`) |
+| `make test-all` | **exit 0: 360 passed, 2 skipped** (24 s), inclusive os 20 `integration` (17 de `test_bronze_real.py`, zip coletado, notebook, instalação do zero) |
+| `pytest -m "not integration" --cov=src` | 99% (1.077 instruções, 10 não cobertas); `collect.py` 100%, `benchmark.py` 99%, `notebooks.py` 99%, `manifest.py` 99%, `files.py` 96% — confere com `07` |
+| `make run` | exit 0; 10 × `[pulado] … (sha256 confere com o manifesto)`; `Resumo da coleta Bronze: 0 baixados, 10 pulados, 0 falhos (10 arquivos em 0.025 s; 10 no manifesto)`; destino logado como `data/bronze` (relativo) |
+| `make notebooks` | exit 0; só 2 linhas de log (`início` / `fim em 0.936 s`) — **sem** `TCP without encryption`, `Could not destroy zmq context` nem `Executing notebook with kernel:`; diff do notebook = só timestamps; notebook restaurado com `git checkout` depois |
+| `sha256sum -c` dos 11 arquivos de `data/bronze/` antes/depois de todos os comandos | 11/11 OK (Bronze intacta) |
+| Script próprio (`python -I`) sobre a Bronze versionada | 10 entradas, sha256/tamanho conferem, total 22.464.291 bytes; 144 municípios; pós-neonatal 354/362/371, < 1 ano 1.006/982/1.028, NV 126.664/122.205/122.148; água 2.444.319 domicílios, rede 1.195.348; membro do SINISA presente (3.162.607 bytes); aba `Atendimento`: 5.243 linhas, **116 PA / 116 códigos** — idênticos à auditoria anterior |
+| `git cat-file -p HEAD:<arquivo> \| sha256sum` × disco | 11/11 iguais (blobs = bytes coletados) |
+| `git check-ignore --no-index` | manifesto e brutos **não** ignorados; `data/bronze/rc_obitos/x.json.part`, `data/bronze/x.part`, banco, log, benchmark e `data/other.txt` ignorados — confere com o delta |
+| `tr -cd '\r'` nos JSON da Bronze | os 8 JSON do SIDRA usam **CRLF** (ex.: `censo2022_agua.json`: 38.896 CR = 38.896 LF); não existe `.gitattributes` (ver ressalva) |
+| Mutação própria (17 mutantes, cópia privada) | **13 mortos**: sem limpeza de `.part`; chave repetida valendo a 1ª; valendo a última; pulo sem conferir formato; `remove_stale_parts` sem `is_file`, só no topo (`glob`), sem log, com `OSError` não tratado, com caminho absoluto no log; entrada fora do plano sem conferir; entrada antiga mantida sem conferir após falha; guarda sem `HTTPAdapter.send`; guarda sem limpar variáveis de proxy. **4 sobreviventes**, todos cosméticos de log: ANSI não removido em `_first_line`; `quiet_jupyter_logs` vazio; kernel sem `--IPKernelApp.log_level=ERROR`; `display_path` devolvendo o absoluto |
+| Benchmark independente (`python -m src.bronze.benchmark` com config cópia apontando `paths.*` para o scratchpad; ~135 MB; 19:18–19:21 UTC) | sequencial 41,404 / 31,695 / 55,849 s; paralelo 34,253 / 25,491 / 26,176 s; razão das medianas **1,58**; teto de Amdahl **1,76** (zip 23,6 s, fração serial 0,568); `T − Z`: seq. 17,98 / 7,94 / 32,66 s, par. 1,59 / 2,32 / 1,74 s → ganho fora do zip **1,64×**. JSON em `…/scratchpad/reviewer/bench/data_benchmarks/bronze_download.json` |
+
+### Itens da auditoria anterior
+
+| Item | Status | Evidência | Motivo / ação exigida |
+|---|---|---|---|
+| ❌ `.part` residual (spec "Gravação atômica") | ✅ | `remove_stale_parts` no início de `collect` (thread principal, antes do plano de pulos), `rglob("*.part")`, só arquivos, `WARNING` por arquivo com caminho relativo, `OSError` no `unlink` avisa e segue. Cenário novo "Resíduo de execução interrompida" na spec; `test_ingestao_bronze__residuo_de_execucao_interrompida` (baixado/pulado/falhou) + 3 testes de borda; 6 mutantes mortos. Decisão 13 em `09`; design decisão 4. | — |
+| ❌ `make test` verde | ✅ | exit 0 (340 passed); `make test-all` exit 0 (360 passed). | — |
+| ❌ `lauda/07_testes.md` sem a Bronze | ✅ | Seção `ingestao-bronze` com tabela cenário → testes para os 24 cenários + os 2 novos + o delta de `execucao-pipeline`; descrição da guarda de rede; integração em cópia; resultado (340/360, 99%) e mutação — números conferidos com os meus. | — |
+| ⚠️ Amdahl / speedups preliminares em `06` e `09` | ✅ | 1,48 e 3,50 removidos; 1,34× apresentado como ganho medido (T − Z), 1,39 como teto, 2,09 como medição bruta; tabelas brutas transcritas (execuções, tempo por arquivo, bloco `amdahl`), o que permite recalcular tudo sem o JSON. Conferido: 47,261 − 39,4 ≈ 7,9; 36,536 − 28,238 = 8,30; 25,148 − 13,0 ≈ 12,2; 17,465 − 16,528 = 0,94. | Ver ressalva nova R1 (o número depende da rede). |
+| ⚠️ Evidência do SINISA esgoto (22 municípios) | ✅ | `02` cita URL, tamanho, sha256, membro, aba, `header=7`, filtro e 22/2.756; decisão 11 em `09`. | — |
+| ⚠️ `design.md` / `tasks.md` | ⚠️ (parcial) | `design.md` atualizado (pulo com URL+formato, `ChunkedEncodingError`, benchmark alternado e bloco `amdahl`, `KernelSpecManager(kernel_dirs=[])`, ~135 MB, decisões 10 e 11 novas). **`tasks.md` continua 0/15 marcadas** (o archive avisa `15 incomplete task(s)`). | **Ação (coder/orquestrador), antes do archive:** marcar `[x]` nas 15 tasks (todas estão implementadas e verificadas nesta re-auditoria). |
+| ⚠️ Submódulo `collect` sombreado | ✅ | `__init__` importa `src.bronze.collect as collect_module`; `test_submodulo_collect_nao_e_sombreado_pela_funcao`; design decisão 10. | — |
+| ⚠️ `jupyter-client` não declarado | ✅ | Em `pyproject.toml`; `requirements.txt` mudou só no comentário `# via` (versão 8.10.0 igual). | — |
+| ⚠️ Ruído e caminhos absolutos em logs | ✅ (com R4) | `make notebooks` sem ruído; ANSI removido; benchmark loga `data_benchmarks/bronze_download.json` relativo à raiz da config. | Sobram caminhos absolutos em logs de erro raros (R4). |
+| ⚠️ Sobreviventes da mutação + ramos de CLI | ✅ | Testes novos: entrada fora do plano (`…_so_e_mantida_se_o_arquivo_continua_integro`, `…_com_sha256_que_nao_confere…`), formato/URL (`test_skip_exige_mesmo_formato_e_mesma_url_do_manifesto`), chave repetida nas duas ordens; CLI do benchmark (4 casos) e dos notebooks (2 casos) sem chamar a medição/execução. Meus mutantes M2, M3, M4, M16 mortos. | — |
+| ⚠️ Nome do notebook da Gold | ✅ | `notebooks/03_gold.ipynb` em `CLAUDE.md`, `03_arquitetura.md`, README, design e change `agregacao-gold`; nenhuma menção a `gold.ipynb` fora deste relatório. | — |
+
+### Código novo
+
+| Item | Status | Evidência | Motivo / ação exigida |
+|---|---|---|---|
+| `remove_stale_parts` | ✅ | Pequena, documentada, tipada; `rglob` do Python 3.12 não segue links simbólicos de diretório; `is_file()` evita apagar diretórios `*.part`; arquivos com "part" no meio do nome preservados (testado). | Observação: duas coletas simultâneas no mesmo `data/bronze/` fariam uma apagar o `.part` em curso da outra; a outra falha limpo (o hash do `.part` é conferido antes do `os.replace`). Execução concorrente não é caso de uso; sem ação. |
+| Chave repetida no manifesto | ✅ | Descarta **todas** as entradas da chave, um `WARNING` por chave; arquivo é recoletado e o manifesto final tem 1 entrada. Agora é requisito da spec (cenário "Chave repetida no manifesto"), decisão 14 e design decisão 7 — é mudança de comportamento, mas está especificada, não é "a mais". | — |
+| `display_path` | ✅ | Função pura em `src/utils/files.py`, usada pela camada e pelo benchmark. | Sem teste próprio (mutante M8 sobrevive) — ver R3. |
+| Silenciamento dos logs do Jupyter | ✅ | `traitlets` em `WARNING` + filtro do aviso benigno (idempotente); kernel com `--IPKernelApp.log_level=ERROR`; efeito confirmado no `make notebooks`. Erros reais (`WARNING`+ do `traitlets`, erro de célula) continuam passando. | Sem teste (M5–M7 sobrevivem) — ver R3. |
+| Guarda de rede (`tests/conftest.py`) | ✅ | 3 camadas (limpa variáveis de proxy; `HTTPAdapter.send` recusa host não loopback antes de escolher proxy; `getaddrinfo`/`connect`/`connect_ex`); `NetworkBlockedError` é `requests.ConnectionError` e o teste falha na finalização mesmo se o código engolir a exceção; teste positivo de loopback impede uma guarda que bloqueie tudo; teste com proxy falso em `127.0.0.1` prova que nada chega ao proxy. Mutantes M13 e M14 mortos. Os testes em subprocesso usam a Bronze sintética (tudo pulado), então não acessam a rede. | — |
+| Spec delta `execucao-pipeline` | ✅ | RENAMED + MODIFIED aplicados corretamente no archive simulado; 2 cenários com 4 testes em `test_project_files.py` avaliando o `.gitignore` pelo próprio git; `CLAUDE.md`, proposal, design 11 e decisão 12 coerentes. | — |
+| Bronze versionada | ✅ | 11 arquivos rastreados (22.468.620 bytes com o manifesto); blobs = bytes do manifesto; maior arquivo 19,9 MB (abaixo do limite de aviso de 50 MB do GitHub). | Ver R2 (`.gitattributes`). |
+
+### Ressalvas (⚠️) — não bloqueiam
+
+| # | Item | Evidência | Ação exigida |
+|---|---|---|---|
+| R0 | `tasks.md` 0/15 | `grep -c '\- \[x\]'` = 0; archive simulado avisa `15 incomplete task(s)`. | **Antes do archive** (coder/orquestrador): marcar `[x]` nas 15 tasks. |
+| R1 | Ganho do paralelismo depende da rede | Minha re-medição (19:18–19:21 UTC, nuvem) deu razão das medianas 1,58, teto 1,76 e ganho fora do zip 1,64×, contra 2,09 / 1,39 / 1,34× da medição de 17:33 (rede doméstica). A conclusão de `06` se mantém (ganho perto do teto de Amdahl: 1,34/1,39 = 96%; 1,64/1,76 = 93%), mas o número não. **Não é preciso rodar o benchmark de novo para aprovar:** `06` transcreve todos os dados brutos e a conta é reproduzível a partir deles. | **Ação (coder, opcional):** em `06` (e na decisão 8), acrescentar esta segunda medição como confirmação e apresentar o ganho como "1,3–1,6× conforme a rede, sempre ≥ 90% do teto de Amdahl da mesma medição", e não como valor único. O JSON está no scratchpad do reviewer (caminho acima) se a equipe quiser transcrevê-lo. |
+| R2 | Bronze versionada sem `.gitattributes` | Os 8 JSON do SIDRA têm CRLF e não há `.gitattributes`. Hoje os blobs estão corretos, mas um colega com `core.autocrlf`/`text=auto` global pode normalizar fins de linha num arquivo novo ou recoletado, e aí o sha256 do clone deixa de conferir com o manifesto (o pipeline recoletaria e o diff mostraria o arquivo inteiro). | **Ação (coder):** criar `.gitattributes` com `data/bronze/** -text` (ou `binary`) e um teste em `test_project_files.py` com `git check-attr text` num arquivo da Bronze. |
+| R3 | Código de log sem teste | Mutantes sobreviventes M5 (ANSI), M6 (`quiet_jupyter_logs` vazio), M7 (kernel sem `log_level`), M8 (`display_path` absoluto). | **Ação (tester):** teste unitário de `_first_line` com `\x1b[31mValueError\x1b[39m`; teste de `quiet_jupyter_logs` (nível do logger `traitlets`, filtro descarta "Could not destroy zmq context" e deixa passar outro `WARNING`); `KERNEL_ARGUMENTS` repassado a `NotebookClient`; `display_path` dentro e fora da raiz. |
+| R4 | Caminhos absolutos em logs de erro raros | `manifest.py:88,91` (manifesto ilegível), `collect.py:240` (erro de leitura do sha256), `files.py:126` (falha ao remover `.part`) e `notebooks.py:192` (`Notebook /…/x.ipynb falhou`) logam o caminho absoluto. | **Ação (coder, baixa prioridade):** usar caminho relativo (`task.relative_path`, `display_path`, `path.name`) nesses 5 pontos. |
+| R5 | Notebook da Bronze sem o benchmark | A versão versionada de `01_bronze.ipynb` mostra "Benchmark ainda não executado" (o JSON não é versionado), enquanto `06` traz a medição. | Sem ação obrigatória (o requisito diz "se existir"). Se a equipe quiser a vitrine completa num clone novo, decidir se o JSON do benchmark entra no git (exceção no `.gitignore` + delta de `execucao-pipeline`). |
+
+### Veredito final
+
+**✅ APROVADO** para archive, condicionado apenas à marcação das tasks (R0), que é mecânica. R1–R5 são ressalvas para
+resolver nesta change ou na próxima, sem nova rodada de auditoria.
