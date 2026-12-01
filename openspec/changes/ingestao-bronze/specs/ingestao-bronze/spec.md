@@ -29,6 +29,10 @@ A Bronze SHALL gravar cada arquivo exatamente com os bytes recebidos e SHALL reg
 - **WHEN** o download de um arquivo falha no meio da transferência
 - **THEN** nenhum arquivo parcial permanece no caminho final da Bronze e nenhum arquivo `.part` residual permanece no diretório
 
+#### Scenario: Resíduo de execução interrompida
+- **WHEN** a Bronze é executada e existe um `<arquivo>.part` deixado por uma execução anterior interrompida durante a gravação, qualquer que seja o desfecho desse arquivo nesta execução (baixado, pulado ou falho)
+- **THEN** ao fim da execução nenhum arquivo `.part` permanece no diretório da Bronze, e o log registra a remoção do resíduo
+
 ### Requirement: Checagem estrutural na chegada
 A Bronze SHALL rejeitar arquivos que não tenham a estrutura mínima esperada para o formato, sem alterar os bytes dos que aceitar; uma resposta reprovada na checagem SHALL contar como tentativa falha sujeita a retry.
 
@@ -82,11 +86,15 @@ A Bronze SHALL registrar no log, para cada arquivo, o desfecho (baixado, pulado 
 - **THEN** o log tem uma linha por arquivo com seu desfecho, bytes e duração, e uma linha de resumo com 9 baixados, 1 pulado e 0 falhos
 
 ### Requirement: Manifesto consistente
-O manifesto SHALL ter exatamente uma entrada por arquivo presente e válido na Bronze, SHALL ser escrito apenas pela thread principal ao fim da camada (gravação atômica) e SHALL preservar a versão anterior válida de um arquivo cuja recoleta falhou.
+O manifesto SHALL ter exatamente uma entrada por arquivo presente e válido na Bronze, SHALL ser escrito apenas pela thread principal ao fim da camada (gravação atômica) e SHALL preservar a versão anterior válida de um arquivo cuja recoleta falhou. Uma chave (fonte, arquivo) repetida no manifesto lido SHALL ser tratada como manifesto não confiável para aquele arquivo.
 
 #### Scenario: Arquivo sem entrada no manifesto
 - **WHEN** existe um arquivo em `data/bronze/` sem entrada correspondente no manifesto
 - **THEN** ele é tratado como não coletado: é baixado de novo e passa a ter entrada no manifesto
+
+#### Scenario: Chave repetida no manifesto
+- **WHEN** o manifesto existente tem duas entradas com a mesma chave (fonte, arquivo), qualquer que seja a ordem e mesmo que uma delas tenha o sha256 do arquivo em disco
+- **THEN** nenhuma das duas é usada: o arquivo é baixado de novo e o manifesto gravado tem uma única entrada para ele
 
 #### Scenario: Recoleta falha com versão anterior válida
 - **WHEN** a Bronze roda com `--refresh` e o download de um arquivo que já tinha versão válida falha em todas as tentativas

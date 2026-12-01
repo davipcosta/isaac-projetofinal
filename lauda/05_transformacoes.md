@@ -10,12 +10,16 @@ passo, de modo que alguém de fora consiga refazer o caminho das fontes até a G
 A Bronze (`src/bronze/`, executada por `make run` ou `python -m src.pipeline --camadas bronze`) **não transforma
 dados**: ela coleta, confere e guarda. Passo a passo:
 
+0. **Limpa resíduos**: apaga qualquer `*.part` sob `data/bronze/` deixado por uma execução anterior interrompida no
+   meio da gravação (processo morto, queda de energia), com um aviso no log por arquivo. O caminho final nunca é afetado
+   por um `.part`; a limpeza só garante que a Bronze saia de qualquer execução sem arquivos parciais.
 1. **Planeja** os arquivos a partir de `sources` do `config.yaml` (`plan_downloads`): uma tarefa por fonte e, nas fontes
    anuais (`rc_obitos`, `rc_nascidos`), uma por ano, com `{ano}` substituído na URL e no nome do arquivo. Resultado: 10
    arquivos, ordenados por (fonte, nome do arquivo).
 2. **Pula** o que já está íntegro: arquivo em `data/bronze/<fonte>/<arquivo>` **e** entrada no manifesto com a mesma
    URL, o mesmo formato e o mesmo sha256 do arquivo em disco. Arquivo alterado, sem entrada ou com URL diferente é
-   baixado de novo. `--refresh` baixa tudo.
+   baixado de novo. Entrada malformada é ignorada; chave (fonte, arquivo) **repetida** no manifesto torna-o ambíguo para
+   aquele arquivo, e todas as entradas dessa chave são descartadas (o arquivo é recoletado). `--refresh` baixa tudo.
 3. **Baixa** os demais em paralelo (`ThreadPoolExecutor`, `http.max_workers` threads, só GET, retry com backoff
    exponencial; detalhes em `06_paralelismo.md`).
 4. **Confere a estrutura** na chegada, sem alterar os bytes: JSON do SIDRA = lista cujo item 0 é o cabeçalho (chave `V`)

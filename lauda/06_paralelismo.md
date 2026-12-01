@@ -44,15 +44,17 @@ com o motivo e a espera.
 - **Threads só devolvem resultados:** cada thread baixa, confere e grava **apenas o seu arquivo** (caminhos distintos) e
   devolve um `TaskResult`. Os resultados são coletados com `as_completed` e **reordenados pela ordem do plano**.
 - **Manifesto escrito por uma só thread:** só a thread principal monta o `manifest.json`, ao fim, ordenado por (fonte,
-  arquivo) e gravado de forma atômica; não há duas threads escrevendo o mesmo arquivo. Uma chave repetida no manifesto
-  faz a gravação falhar.
+  arquivo) e gravado de forma atômica; não há duas threads escrevendo o mesmo arquivo. Uma chave repetida faz a
+  gravação falhar; na leitura, uma chave repetida (manifesto ambíguo) descarta as entradas daquele arquivo, que é
+  recoletado.
 - **Paralelo = sequencial:** o teste `test_ingestao_bronze__paralelo_igual_ao_sequencial` roda a coleta com 1 e com 6
   workers sobre as mesmas respostas simuladas e confere os mesmos arquivos (sha256) e o mesmo manifesto, na mesma ordem,
   sem duplicatas.
 - **Erro isolado por tarefa:** uma exceção numa tarefa vira um resultado "falhou" daquela tarefa; as outras continuam, são
   gravadas e entram no manifesto. A camada termina com erro que nomeia **todos** os arquivos que falharam.
 - **Reexecução não duplica:** arquivo íntegro (sha256 confere com o manifesto) é pulado sem requisição; a gravação
-  atômica (`.part` + `os.replace`) nunca deixa arquivo pela metade.
+  atômica (`.part` + `os.replace`) nunca deixa arquivo pela metade, e os `.part` residuais de uma execução anterior
+  interrompida são apagados pela thread principal no início da coleta, antes de qualquer download.
 
 ## Ganho medido
 
@@ -61,14 +63,16 @@ diretório temporário descartável — a Bronze do pipeline não é tocada —,
 cada, alternando sequencial e paralelo a cada repetição para que a variação da rede no tempo afete os dois igualmente.
 Resultado em `data/benchmarks/bronze_download.json`.
 
-**Medição:** 2026-12-01, de 17:33:27 a 17:36:17 UTC, rede doméstica.
+**Medição:** 2026-12-01, de 17:33:27 a 17:36:17 UTC, rede doméstica. O JSON fica em `data/benchmarks/`, que não é
+versionado (é apagado por `make clean`); os números abaixo foram copiados dele e conferidos pelo reviewer na auditoria
+da change (`auditoria/AUDITORIA_ingestao-bronze.md`).
 
 | Configuração | Execução 1 | Execução 2 | Execução 3 | **Mediana** |
 |---|---|---|---|---|
 | Sequencial (1 worker) | 47,261 s | 36,536 s | 25,148 s | **36,536 s** |
 | Paralelo (6 workers) | 17,465 s | 26,380 s | 17,085 s | **17,465 s** |
 
-**Speedup (razão das medianas): 2,09.**
+Razão das medianas (`speedup` no JSON): 2,09 — **não** é o ganho das threads (ver "Leitura", item 2).
 
 Tempo de cada arquivo (mediana das 3 execuções de cada modo, em segundos):
 
@@ -102,19 +106,31 @@ O zip é um único fluxo HTTP: nenhum número de workers o divide, e a coleta pa
 | **Teto do speedup** `(Z + S) / Z` (`theoretical_max_speedup`) | **1,39** |
 | Tempo paralelo ÷ tempo do zip na mesma execução, mediana (`parallel_time_over_slowest_file`) | **1,06** |
 
+### Ganho medido, separado da variação do zip
+
+O zip é baixado pelo mesmo `GET` nos dois modos, mas o seu tempo variou muito entre execuções (de 13,0 a 39,4 s). Para
+medir o ganho das threads sem essa variação, comparamos o tempo **fora do zip** em cada execução, `T − Z` (tempo total
+menos o tempo do zip naquela execução), calculado do mesmo JSON (`runs_s` e o tempo do zip em cada execução):
+
+| Configuração | `T − Z` por execução (s) | **Mediana de `T − Z`** |
+|---|---|---|
+| Sequencial (1 worker) | ≈ 7,9 / 8,30 / ≈ 12,2 | **8,30 s** |
+| Paralelo (6 workers) | 0,94 / ≈ 0,9 / ≈ 1,4 | **0,94 s** |
+
+Com o zip fixo na sua mediana *Z* = 21,0 s (tabela acima), o **ganho medido do paralelismo** é
+`(Z + 8,30) / (Z + 0,94) = 29,30 / 21,94 =` **1,34×**. Os ~8,3 s que os 9 arquivos do IBGE somam em sequência caem para
+menos de 1 s além do zip quando baixados em paralelo.
+
 **Leitura:**
 
-1. **O paralelismo faz o que pode.** Em cada execução paralela o tempo total ficou só 6% acima do tempo do próprio zip
-   naquela execução: os ~8,3 s dos outros 9 arquivos ficam inteiramente escondidos atrás do download do zip. Com 72% do
-   tempo preso num único fluxo, o ganho esperado é de cerca de 1,4× — esse é o número a usar como "ganho do
-   paralelismo" nesta coleta.
-2. **O speedup medido (2,09) passa do teto (1,39), e isso não é mérito das threads.** O zip demorou mais nas execuções
+1. **O ganho das threads é 1,34×, perto do teto de 1,39×.** Nas execuções paralelas o tempo total ficou, na mediana, só 6% acima do
+   tempo do próprio zip naquela execução (mediana 1,06): os ~8,3 s dos outros 9 arquivos ficam quase inteiramente
+   escondidos atrás do download do zip. Com 72% do tempo preso num único fluxo, nenhum paralelismo passa de 1,39×
+   (teto teórico com *Z* constante); o medido, 1,34×, é o número a usar como "ganho do paralelismo" nesta coleta.
+2. **A razão das medianas (2,09) passa do teto, e isso não é mérito das threads.** O zip demorou mais nas execuções
    sequenciais (39,4 / 28,2 / 13,0 s) do que nas paralelas (16,5 / 25,5 / 15,7 s), embora seja exatamente o mesmo `GET`
-   nos dois modos. A razão das medianas mistura, portanto, o ganho real com a variação do servidor do gov.br. Não
-   identificamos a causa dessa diferença; ela apareceu também em duas medições anteriores no mesmo dia (versões
-   preliminares do script, mesmos downloads, resultados sobrescritos), com speedups de 1,48 e 3,50 — o que mostra quanto
-   o número oscila. Por isso o documento trata 2,09 como **medição**, não como garantia, e usa o teto de Amdahl e a
-   razão tempo paralelo ÷ zip (1,06) como a leitura estável.
+   nos dois modos. A razão das medianas mistura, portanto, o ganho real com a variação do servidor do gov.br, cuja causa
+   não identificamos. Por isso 2,09 fica registrado como **medição bruta**, não como ganho.
 3. **Mais workers não ajudariam.** Com 6 workers os 9 arquivos pequenos terminam muito antes do zip; o único jeito de
    ganhar mais seria baixar o zip mais rápido (o que não depende do pipeline) ou não precisar dele. Na reexecução normal
    (`make run` com a Bronze já coletada) nada é baixado: o pulo por sha256 leva ~0,06 s para os 10 arquivos.

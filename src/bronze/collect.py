@@ -2,7 +2,8 @@
 
 Fluxo de `collect`:
 
-1. lê o manifesto existente;
+1. remove os `.part` residuais de execuções anteriores interrompidas (só a thread principal, antes de qualquer
+   download) e lê o manifesto existente;
 2. na thread principal, marca como **pulado** cada arquivo íntegro (existe em disco, tem entrada no manifesto
    com a mesma URL e o mesmo formato, e o sha256 em disco confere), a menos que `refresh` seja pedido;
 3. baixa os demais em paralelo (`max_workers` threads, uma sessão HTTP por thread); cada thread só grava o
@@ -31,7 +32,7 @@ from src.bronze.checks import validate
 from src.bronze.manifest import ManifestEntry, ManifestKey, load_manifest, manifest_path, utc_timestamp, write_manifest
 from src.bronze.plan import DownloadTask
 from src.config import HttpConfig
-from src.utils.files import atomic_write_bytes, sha256_file
+from src.utils.files import PART_SUFFIX, atomic_write_bytes, sha256_file
 from src.utils.http import DownloadError, HttpSession, RetryPolicy, SessionPool, fetch_with_retry
 
 logger = logging.getLogger(__name__)
@@ -146,6 +147,7 @@ def collect(
         O relatório com o resultado de cada tarefa e o manifesto gravado.
     """
     start = time.perf_counter()
+    remove_stale_parts(bronze_dir)
     manifest_file = manifest_path(bronze_dir)
     previous = load_manifest(manifest_file)
     results: dict[ManifestKey, TaskResult] = {}
@@ -183,6 +185,36 @@ def raise_for_failures(report: CollectionReport) -> None:
     if failures:
         details = "; ".join(f"{result.task.relative_path} ({result.error})" for result in failures)
         raise BronzeCollectionError(f"{len(failures)} arquivo(s) da Bronze falharam: {details}")
+
+
+def remove_stale_parts(bronze_dir: Path) -> list[Path]:
+    """Remove os arquivos `*.part` deixados sob `bronze_dir` por uma execução anterior interrompida.
+
+    Um `.part` só existe durante a escrita atômica de um arquivo; no início de uma coleta, qualquer `.part`
+    encontrado é resíduo de um processo morto no meio da gravação (o caminho final nunca é afetado) e é
+    apagado, com um aviso no log por arquivo. Chamada só pela thread principal, antes de qualquer download.
+
+    Args:
+        bronze_dir: Diretório da Bronze.
+
+    Returns:
+        Os caminhos removidos, em ordem.
+    """
+    if not bronze_dir.is_dir():
+        return []
+    removed: list[Path] = []
+    for stale in sorted(bronze_dir.rglob(f"*{PART_SUFFIX}")):
+        if not stale.is_file():
+            continue
+        shown = stale.relative_to(bronze_dir).as_posix()
+        try:
+            stale.unlink()
+        except OSError as exc:
+            logger.warning("Não foi possível remover o arquivo parcial residual %s: %s", shown, exc)
+            continue
+        logger.warning("Arquivo parcial residual de execução anterior removido: %s", shown)
+        removed.append(stale)
+    return removed
 
 
 def _skip_if_intact(

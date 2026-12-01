@@ -15,6 +15,7 @@ dependencies = [
     "matplotlib",
     "nbformat",
     "nbclient",
+    "jupyter-client",
     "ipykernel",
 ]
 

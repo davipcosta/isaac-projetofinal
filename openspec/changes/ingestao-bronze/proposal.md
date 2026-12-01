@@ -21,6 +21,8 @@ arquivos independentes, um caso típico de I/O em que o download paralelo traz g
 - Medição de tempo sequencial × paralelo documentada em `lauda/06_paralelismo.md`.
 - Notebook `notebooks/01_bronze.ipynb` (executa a Bronze pelo código de `src/` e mostra manifesto, prévias e volumes) e
   executor genérico de notebooks de camada (`make notebooks`), a pedido da equipe: cada camada é lida em formato de notebook.
+- `data/bronze/` (arquivos brutos e manifesto) passa a ser **versionado** no git, exceto `*.part`, para preservar os bytes
+  exatos coletados (decisão da equipe); banco, logs e benchmarks continuam fora do git.
 - `lauda/02_datasets.md` preenchido (fonte, órgão, link, data de acesso, licença, período, granularidade, volume, limitações) e primeiras entradas do registro de decisões.
 
 ## Capabilities
@@ -29,11 +31,13 @@ arquivos independentes, um caso típico de I/O em que o download paralelo traz g
 - `ingestao-bronze`: coleta reexecutável e rastreável dos arquivos brutos das fontes oficiais para a camada Bronze.
 
 ### Modified Capabilities
-<!-- nenhuma -->
+- `execucao-pipeline`: o requisito "Dados fora do versionamento" passa a "Dados gerados em data/ com a Bronze versionada"
+  (`data/bronze/` versionado, exceto `*.part`; banco, logs e benchmarks ignorados).
 
 ## Impact
 
 - Novos módulos em `src/bronze/` e `src/utils/` (HTTP com retry, hash, escrita atômica).
 - `config.yaml` ganha a seção `sources`.
 - `python -m src.pipeline --camadas bronze` passa a acessar a rede (IBGE e gov.br). Testes unitários continuam offline (mocks).
-- Volume em disco: ~21 MB (o zip do SINISA domina).
+- Volume em disco: ~21 MB (o zip do SINISA domina), também versionado no repositório.
+- `.gitignore`: `data/*`, `!data/bronze/`, `data/bronze/**/*.part` (em vez de `data/`).

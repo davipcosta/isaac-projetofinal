@@ -17,7 +17,7 @@ flowchart LR
     B["Bronze<br/>data/bronze/&lt;fonte&gt;/<br/>arquivos brutos + manifest.json"]
     S["Silver<br/>DuckDB — schema silver<br/>tabelas limpas em 3FN"]
     G["Gold<br/>DuckDB — schema gold<br/>tabelas analíticas por município"]
-    N["notebooks/gold.ipynb<br/>leitura da Gold por hipótese"]
+    N["notebooks/03_gold.ipynb<br/>leitura da Gold por hipótese"]
 
     F1 --> B
     F2 --> B
@@ -34,10 +34,10 @@ O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config
 
 | Camada | Responsabilidade | Onde fica | Reexecução |
 |---|---|---|---|
-| **Bronze** | Guardar cada arquivo **byte a byte** como veio da fonte, com manifesto (URL, data/hora de coleta em UTC, sha256, tamanho, formato). | `data/bronze/` | Não duplica: arquivo já coletado é pulado; `--refresh` força a recoleta. |
+| **Bronze** | Guardar cada arquivo **byte a byte** como veio da fonte, com manifesto (URL, data/hora de coleta em UTC, sha256, tamanho, formato). | `data/bronze/` (versionado no git, exceto `*.part`) | Não duplica: arquivo já coletado é pulado; `--refresh` força a recoleta. |
 | **Silver** | Limpar, tipar e modelar em 3FN: toda tabela com PRIMARY KEY, todo relacionamento com FOREIGN KEY declarada, índices nas FKs, código IBGE `VARCHAR(7)`, percentuais/taxas `DECIMAL`, contagens `INTEGER`. | DuckDB, schema `silver` | Reconstrução completa e determinística a cada execução. |
 | **Gold** | Só as tabelas usadas no notebook e mapeadas a uma hipótese em `08_resultados_gold.md`, no grão município. | DuckDB, schema `gold` | Reconstrução completa e determinística a cada execução. |
-| **Notebook** | Ler a Gold e mostrar, por hipótese, o que ela permite ver e qual análise viria em seguida. | `notebooks/gold.ipynb` | Executado a partir da Gold. |
+| **Notebook** | Ler a Gold e mostrar, por hipótese, o que ela permite ver e qual análise viria em seguida. | `notebooks/03_gold.ipynb` | Executado a partir da Gold (`make notebooks`, depois de `01_bronze` e `02_silver`). |
 
 ## Orquestração
 
@@ -61,9 +61,9 @@ O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config
 |---|---|
 | `src/bronze/__init__.py` | `run(config, options)`: planeja, coleta e termina com erro listando os arquivos que falharam. |
 | `src/bronze/plan.py` | `plan_downloads(config)`: expande `sources` (e cada `{ano}`) em `DownloadTask` imutáveis, ordenadas por (fonte, arquivo). |
-| `src/bronze/collect.py` | Coleta paralela (`ThreadPoolExecutor`), pulo de arquivos íntegros, gravação atômica, montagem do manifesto na thread principal, log por arquivo e resumo. |
+| `src/bronze/collect.py` | Coleta paralela (`ThreadPoolExecutor`), limpeza de `.part` residuais, pulo de arquivos íntegros, gravação atômica, montagem do manifesto na thread principal, log por arquivo e resumo. O pacote `src.bronze` não reexporta a função `collect` (o nome `src.bronze.collect` é o submódulo). |
 | `src/bronze/checks.py` | Checagens estruturais `sidra_json`, `json` e `zip` (membro esperado em NFC), sem alterar bytes nem extrair o zip. |
-| `src/bronze/manifest.py` | Leitura tolerante e gravação atômica e ordenada de `data/bronze/manifest.json`. |
+| `src/bronze/manifest.py` | Leitura tolerante (entrada malformada ou chave repetida é descartada e o arquivo é recoletado) e gravação atômica e ordenada de `data/bronze/manifest.json`. |
 | `src/bronze/preview.py` | Volume e prévia de cada arquivo bruto, só para exibição no notebook. |
 | `src/bronze/benchmark.py` | `python -m src.bronze.benchmark`: mede 1 worker × N workers e grava `data/benchmarks/bronze_download.json`. |
 | `src/utils/http.py` | GET com retry/backoff exponencial (`Retry-After` no 429), uma sessão `requests` por thread. |

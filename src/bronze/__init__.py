@@ -3,16 +3,19 @@
 Ponto de entrada da camada para o orquestrador (`src.pipeline`): `run(config, options)` planeja os arquivos a
 partir de `config.sources`, coleta-os em paralelo para `paths.bronze` (pulando os já íntegros, salvo
 `options.refresh`) e termina com erro que nomeia os arquivos que falharam, depois de gravar os demais.
+
+O pacote não reexporta a função `collect`: o nome `src.bronze.collect` é sempre o **submódulo** (a função é
+`src.bronze.collect.collect`).
 """
 
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
-from src.bronze.collect import CollectSettings, collect, raise_for_failures
+import src.bronze.collect as collect_module
 from src.bronze.plan import plan_downloads
 from src.config import Config
+from src.utils.files import display_path
 from src.utils.run_options import RunOptions
 
 logger = logging.getLogger(__name__)
@@ -30,16 +33,12 @@ def run(config: Config, options: RunOptions) -> None:
             manifesto).
     """
     tasks = plan_downloads(config)
-    settings = CollectSettings.from_http(config.http)
+    settings = collect_module.CollectSettings.from_http(config.http)
     logger.info(
         "Bronze: %d arquivos planejados de %d fontes; workers=%d; refresh=%s; destino=%s",
-        len(tasks), len(config.sources), settings.max_workers, options.refresh, _display_path(config),
+        len(tasks), len(config.sources), settings.max_workers, options.refresh,
+        display_path(config.paths.bronze, config.root),
     )
-    report = collect(tasks, config.paths.bronze, settings, refresh=options.refresh)
-    raise_for_failures(report)
+    report = collect_module.collect(tasks, config.paths.bronze, settings, refresh=options.refresh)
+    collect_module.raise_for_failures(report)
 
-
-def _display_path(config: Config) -> Path:
-    """Diretório da Bronze relativo à raiz do projeto quando possível (logs sem caminhos absolutos da máquina)."""
-    bronze = config.paths.bronze
-    return bronze.relative_to(config.root) if bronze.is_relative_to(config.root) else bronze

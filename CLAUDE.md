@@ -37,7 +37,7 @@ Fatos já verificados sobre os dados (2026-12-01):
 ## Arquitetura e convenções
 
 - Python 3.12 (uv), dependências com versão fixa em `requirements.txt`; DuckDB em `data/warehouse.duckdb` com schemas `silver` e `gold`.
-- `src/bronze`, `src/silver`, `src/gold`, `src/utils`, `tests/`, `notebooks/`, `data/` (fora do versionamento), `lauda/` (documentação).
+- `src/bronze`, `src/silver`, `src/gold`, `src/utils`, `tests/`, `notebooks/`, `data/` (dados gerados; só `data/bronze/` é versionado, exceto `*.part`), `lauda/` (documentação).
 - Comando único: `make run` (= `python -m src.pipeline`); `make notebooks` executa os notebooks de camada
   (`notebooks/01_bronze.ipynb`, `02_silver.ipynb`, `03_gold.ipynb`, que só chamam `src/` e exibem); `make test` roda pytest.
 - Configuração centralizada em `config.yaml` (URLs, ids de tabela, anos, caminhos, workers, retries). Nada hardcoded no código.

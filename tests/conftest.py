@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
+import requests.adapters
 import yaml
 
 from src.config import load_config
@@ -110,15 +112,41 @@ def config_file(write_config: Callable[[dict[str, Any]], Path], base_config: dic
 
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", ""})
 
+PROXY_ENV_VARS: tuple[str, ...] = tuple(
+    name for base in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY") for name in (base, base.lower())
+)
+"""Variáveis de ambiente de proxy lidas pelo `requests`/`urllib` (maiúsculas e minúsculas)."""
 
-class NetworkBlockedError(OSError):
-    """Tentativa de acesso à rede num teste unitário (fora de `@pytest.mark.integration`)."""
+
+class NetworkBlockedError(requests.exceptions.ConnectionError):
+    """Tentativa de acesso à rede num teste unitário (fora de `@pytest.mark.integration`).
+
+    É um `requests.ConnectionError` (logo também `OSError`): o código sob teste a trata como um erro de conexão
+    qualquer, e o teste falha na finalização da fixture `_bloqueia_rede`.
+    """
+
+
+def _host_bloqueado(host: object) -> bool:
+    """`True` se `host` (str/bytes) não é loopback; `None` e outros tipos (ex.: endereços AF_UNIX) passam."""
+    if isinstance(host, bytes):
+        host = host.decode(errors="replace")
+    return isinstance(host, str) and host.strip("[]").lower() not in _LOOPBACK_HOSTS
 
 
 @pytest.fixture(autouse=True)
 def _bloqueia_rede(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Nos testes unitários, qualquer resolução de nome ou conexão fora do loopback levanta `NetworkBlockedError`
-    e o teste **falha** na finalização (mesmo que o código sob teste engula a exceção, como faz a coleta).
+    """Nos testes unitários, qualquer acesso à rede fora do loopback levanta `NetworkBlockedError` e o teste
+    **falha** na finalização (mesmo que o código sob teste engula a exceção, como faz a coleta).
+
+    Três camadas, para não depender da máquina:
+
+    1. as variáveis de proxy (`HTTP(S)_PROXY`, `ALL_PROXY`, `NO_PROXY`, maiúsculas e minúsculas) são removidas: com
+       um proxy em loopback (ambientes de nuvem/corporativos), a conexão seria com `127.0.0.1`, passaria pela
+       guarda de socket, e quem acessaria a rede seria o proxy;
+    2. `requests.adapters.HTTPAdapter.send` recusa URLs cujo host não é loopback **antes** de escolher proxy ou
+       abrir conexão (cobre proxy configurado por código ou pelo próprio teste);
+    3. `socket.getaddrinfo`, `socket.socket.connect` e `connect_ex` recusam hosts fora do loopback (cobre clientes
+       que não usam `requests`).
 
     Prova o cenário "Benchmark fora da suíte padrão" (nenhuma requisição de rede em `make test`). Testes
     `integration` não são afetados. Um teste que provoca a tentativa de propósito pode limpar a lista devolvida.
@@ -128,22 +156,31 @@ def _bloqueia_rede(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
         yield attempts
         return
     import socket
+    from urllib.parse import urlsplit
 
+    for name in PROXY_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+    real_send = requests.adapters.HTTPAdapter.send
     real_getaddrinfo = socket.getaddrinfo
     real_connect = socket.socket.connect
     real_connect_ex = socket.socket.connect_ex
 
-    def _blocked(host: object) -> bool:
-        return isinstance(host, str | bytes) and (host.decode() if isinstance(host, bytes) else host) not in _LOOPBACK_HOSTS
+    def guarded_send(self, req, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if _host_bloqueado(urlsplit(req.url).hostname):
+            attempts.append(f"HTTPAdapter.send({req.url!r})")
+            raise NetworkBlockedError(f"rede bloqueada nos testes unitários: {req.url!r}", request=req)
+        return real_send(self, req, *args, **kwargs)
 
     def guarded_getaddrinfo(host, *args, **kwargs):  # type: ignore[no-untyped-def]
-        if _blocked(host):
+        if _host_bloqueado(host):
             attempts.append(f"getaddrinfo({host!r})")
             raise NetworkBlockedError(f"rede bloqueada nos testes unitários: {host!r}")
         return real_getaddrinfo(host, *args, **kwargs)
 
     def _check_address(sock: socket.socket, address: object) -> None:
-        if sock.family in (socket.AF_INET, socket.AF_INET6) and isinstance(address, tuple) and _blocked(address[0]):
+        if (sock.family in (socket.AF_INET, socket.AF_INET6) and isinstance(address, tuple)
+                and _host_bloqueado(address[0])):
             attempts.append(f"connect({address!r})")
             raise NetworkBlockedError(f"rede bloqueada nos testes unitários: {address!r}")
 
@@ -155,6 +192,7 @@ def _bloqueia_rede(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
         _check_address(self, address)
         return real_connect_ex(self, address)
 
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", guarded_send)
     monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)

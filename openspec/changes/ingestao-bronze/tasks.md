@@ -27,6 +27,12 @@
 - [ ] 5.1 Criar `src/utils/notebooks.py` (executor nbclient com lista `notebooks.camadas` e `notebooks.timeout` no `config.yaml`, para no primeiro erro com código ≠ 0) e o alvo `make notebooks`; verificar com testes de "Notebook com erro interrompe a execução" (notebook sintético em `tmp_path`).
 - [ ] 5.2 Criar `notebooks/01_bronze.ipynb` (markdown explicando cada fonte e a ligação com as hipóteses; execução da Bronze via `src`; manifesto como tabela; prévia e volume de cada arquivo; resultado do benchmark se existir) e acrescentá-lo a `notebooks.camadas`; verificar com "Notebook da Bronze executa" (rodando `make notebooks`) e "Sem lógica duplicada no notebook" (teste que inspeciona as células).
 
+## 6. Correções da auditoria e Bronze versionada
+
+- [ ] 6.1 Remover `.part` residuais no início de `collect` e tratar chave repetida no manifesto como não confiável (recoleta do arquivo); verificar com os cenários "Resíduo de execução interrompida" e "Chave repetida no manifesto".
+- [ ] 6.2 Não reexportar a função `collect` em `src/bronze/__init__.py`; declarar `jupyter-client` em `pyproject.toml` (com `requirements.txt` recompilado e idêntico nas versões); tirar o ruído dos logs do executor de notebooks (ANSI, `traitlets`, kernel) e logar o caminho do benchmark relativo à raiz; verificar com `make test` e `make notebooks`.
+- [ ] 6.3 Versionar `data/bronze/` (exceto `*.part`) com o delta de `execucao-pipeline` ("Dados gerados em data/ com a Bronze versionada"), registrar a decisão em `lauda/09_registro_decisoes.md` e alinhar a documentação (`lauda/02`, `03`, `05`, `06`, `09`, README); verificar com os cenários "data/ ignorado" e "Bronze versionada sem arquivos temporários" e com `openspec validate ingestao-bronze --strict`.
+
 ## Workflow follow-up
 
 - Tester escreve/roda a suíte da change; reviewer audita e grava `lauda/auditoria/AUDITORIA_ingestao-bronze.md`.

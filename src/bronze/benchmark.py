@@ -29,7 +29,7 @@ from src.bronze.collect import CollectionReport, CollectSettings, collect, raise
 from src.bronze.manifest import utc_timestamp
 from src.bronze.plan import DownloadTask, plan_downloads
 from src.config import Config, ConfigError, load_config
-from src.utils.files import atomic_write_json
+from src.utils.files import atomic_write_json, display_path
 from src.utils.http import HttpSession
 from src.utils.logging_setup import setup_logging
 
@@ -254,7 +254,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     logger.info(
         "Benchmark: sequencial %.3f s × paralelo (%d workers) %.3f s → speedup %s (teto de Amdahl %s); %s",
         result["sequential"]["median_s"], result["parallel"]["workers"], result["parallel"]["median_s"],
-        result["speedup"], result["amdahl"]["theoretical_max_speedup"], path,
+        result["speedup"], result["amdahl"]["theoretical_max_speedup"], display_path(path, config.root),
     )
     return 0
 

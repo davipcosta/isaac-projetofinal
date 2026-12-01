@@ -57,7 +57,7 @@ python3.12 -m venv .venv
 | `.venv/bin/python -m src.pipeline --camadas silver gold` | Executa só as camadas pedidas, sempre na ordem canônica. |
 | `.venv/bin/python -m src.pipeline --refresh` | Força a recoleta dos arquivos brutos na Bronze. |
 | `.venv/bin/python -m src.pipeline --config outro.yaml` | Usa outro arquivo de configuração. |
-| `make notebooks` | Executa os notebooks de camada (`notebooks.camadas` do `config.yaml`, hoje `notebooks/01_bronze.ipynb`) e os salva com as saídas. |
+| `make notebooks` | Executa os notebooks de camada (`notebooks.camadas` do `config.yaml`: hoje `notebooks/01_bronze.ipynb`; as changes seguintes acrescentam `02_silver.ipynb` e `03_gold.ipynb`) e os salva com as saídas. |
 | `.venv/bin/python -m src.bronze.benchmark` | Mede a coleta da Bronze com 1 worker × N workers (rede real, ~60 requisições, ~135 MB) e grava `data/benchmarks/bronze_download.json`. |
 | `make test` | Testes unitários (exclui os marcados como `integration`). |
 | `make test-all` | Todos os testes, inclusive os de integração. |
@@ -67,7 +67,9 @@ O processo termina com código 0 em sucesso e diferente de zero em configuraçã
 de qualquer camada (as camadas seguintes não rodam). O log vai para o console e para `data/logs/pipeline.log`.
 
 Todos os parâmetros (caminhos, HTTP, paralelismo, fontes, notebooks) ficam em `config.yaml`, na raiz; nada é fixo no
-código. A primeira execução da Bronze baixa ~21 MB (IBGE e gov.br); as seguintes só conferem o sha256 e não baixam nada.
+código. A Bronze coletada em 2026-12-01 (19:04 UTC; 10 arquivos, 22.464.291 bytes ≈ 21,4 MiB) já vem no repositório,
+com o manifesto: num clone novo, `make run` só confere o sha256 e não baixa nada. Sem ela (ou com `--refresh`), a
+Bronze baixa os ~21 MiB do IBGE e do gov.br.
 
 ## Estrutura do projeto
 
@@ -84,12 +86,12 @@ src/
   gold/               tabelas analíticas (DuckDB, schema gold)
   utils/              logging, HTTP com retry, escrita atômica, executor de notebooks
 tests/                testes (pytest)
-notebooks/            notebooks de camada (01_bronze.ipynb) e da Gold
-data/                 dados gerados — fora do versionamento
-  bronze/             arquivos brutos, byte a byte, e manifest.json
-  logs/               pipeline.log
-  benchmarks/         bronze_download.json (benchmark da coleta)
-  warehouse.duckdb    banco com os schemas silver e gold
+notebooks/            notebooks de camada: 01_bronze.ipynb, 02_silver.ipynb, 03_gold.ipynb
+data/                 dados gerados
+  bronze/             arquivos brutos, byte a byte, e manifest.json — versionados no git (exceto *.part)
+  logs/               pipeline.log — fora do versionamento
+  benchmarks/         bronze_download.json (benchmark da coleta) — fora do versionamento
+  warehouse.duckdb    banco com os schemas silver e gold — fora do versionamento
 lauda/                documentação da pesquisa (este diretório)
 openspec/             especificações e changes (OpenSpec)
 ```
@@ -100,7 +102,7 @@ openspec/             especificações e changes (OpenSpec)
 |---|---|
 | [`01_objetivo_e_recorte.md`](01_objetivo_e_recorte.md) | Tema, pergunta, recorte, variáveis, hipóteses H1–H3 e limitação central. |
 | [`02_datasets.md`](02_datasets.md) | Fontes de dados: órgão, link, data de acesso, licença, período, granularidade, volume e limitações. |
-| [`03_arquitetura.md`](03_arquitetura.md) | Fluxo Bronze → Silver → Gold → notebook e responsabilidade de cada camada. |
+| [`03_arquitetura.md`](03_arquitetura.md) | Fluxo Bronze → Silver → Gold → notebook (`notebooks/03_gold.ipynb`) e responsabilidade de cada camada. |
 | [`04_modelagem_dados.md`](04_modelagem_dados.md) | Modelo da Silver (3FN) e da Gold: tabelas, chaves, restrições e índices. |
 | [`05_transformacoes.md`](05_transformacoes.md) | O que cada camada faz (e não faz) com os dados. |
 | [`06_paralelismo.md`](06_paralelismo.md) | Onde há paralelismo, como foi feito e o ganho medido. |

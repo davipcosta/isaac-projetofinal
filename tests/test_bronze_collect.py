@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import re
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -17,6 +20,8 @@ from src.config import Config, load_config
 from src.utils.files import sha256_bytes, sha256_file
 from src.utils.run_options import RunOptions
 from tests.bronze_support import FakeResponse, FakeServer, no_sleep, serve_plan
+
+collect_module = importlib.import_module("src.bronze.collect")
 
 
 @pytest.fixture
@@ -276,10 +281,24 @@ def test_run_da_camada_com_refresh(config: Config, monkeypatch: pytest.MonkeyPat
 
 
 def _patch_layer(monkeypatch: pytest.MonkeyPatch, server: FakeServer) -> None:
-    """Faz `src.bronze.run` usar o servidor simulado e não dormir no backoff."""
-    original = bronze.collect
+    """Faz `src.bronze.run` usar o servidor simulado e não dormir no backoff.
+
+    Substitui a função `collect` **no submódulo** `src.bronze.collect` (o pacote não reexporta a função; é por
+    esse atributo que `run` a encontra)."""
+    original = collect_module.collect
 
     def patched(*args, **kwargs):  # type: ignore[no-untyped-def]
         return original(*args, session_factory=server.session_factory, sleep=lambda s: None, **kwargs)
 
-    monkeypatch.setattr(bronze, "collect", patched)
+    monkeypatch.setattr(collect_module, "collect", patched)
+
+
+def test_submodulo_collect_nao_e_sombreado_pela_funcao() -> None:
+    """`import src.bronze.collect as m` devolve o submódulo (ressalva da auditoria): os atributos do módulo são
+    alcançáveis por esse nome, e a função continua em `src.bronze.collect.collect`."""
+    import src.bronze.collect as by_import
+
+    assert isinstance(bronze.collect, types.ModuleType)
+    assert by_import is collect_module is sys.modules["src.bronze.collect"]
+    assert callable(by_import.collect) and by_import.collect is collect
+    assert hasattr(by_import, "write_manifest") and hasattr(by_import, "atomic_write_bytes")

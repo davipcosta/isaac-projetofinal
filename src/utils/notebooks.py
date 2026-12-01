@@ -9,12 +9,18 @@ Python do `.venv` quando chamado por `make notebooks`). Para isso o gerenciador 
 diretórios de busca (`kernel_dirs=[]`), o que deixa disponível só o kernel nativo do `ipykernel` instalado no
 ambiente atual; nenhum kernelspec global da máquina (por exemplo, em `~/.local/share/jupyter`) é usado e nada
 precisa ser registrado.
+
+Logs: as mensagens de infraestrutura do Jupyter não poluem o log do projeto. O logger `traitlets` (usado por
+`nbclient`/`jupyter_client`) só passa de `WARNING` para cima, sem o aviso benigno "Could not destroy zmq context"
+emitido na coleta de lixo do cliente; o kernel é lançado com `--IPKernelApp.log_level=ERROR` (sem os avisos de
+transporte TCP local e de encerramento). Mensagens de erro de célula têm as sequências ANSI de cor removidas.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sys
 import time
 from collections.abc import Sequence
@@ -38,6 +44,18 @@ DEFAULT_CONFIG: Path = Path(__file__).resolve().parent.parent.parent / "config.y
 EXIT_OK: int = 0
 EXIT_FAILURE: int = 1
 
+JUPYTER_LOGGER: str = "traitlets"
+"""Logger usado por `nbclient` e `jupyter_client` (aplicações `traitlets`)."""
+
+KERNEL_ARGUMENTS: tuple[str, ...] = ("--IPKernelApp.log_level=ERROR",)
+"""Argumentos extras do kernel: só erros do próprio kernel vão para o stderr."""
+
+_BENIGN_JUPYTER_MESSAGES: tuple[str, ...] = ("Could not destroy zmq context",)
+"""Prefixos de avisos benignos do Jupyter descartados do log (limpeza do cliente na coleta de lixo)."""
+
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+"""Sequências de escape ANSI (CSI), como as cores do traceback do IPython."""
+
 
 class NotebookExecutionError(RuntimeError):
     """Um notebook de camada falhou (célula com erro, timeout, kernel morto ou arquivo ilegível).
@@ -49,6 +67,25 @@ class NotebookExecutionError(RuntimeError):
     def __init__(self, notebook: Path, reason: str) -> None:
         self.notebook = notebook
         super().__init__(f"Notebook {notebook} falhou: {reason}")
+
+
+class _BenignJupyterFilter(logging.Filter):
+    """Descarta avisos benignos conhecidos do Jupyter (ver `_BENIGN_JUPYTER_MESSAGES`)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Devolve `False` para registros cuja mensagem começa por um aviso benigno conhecido."""
+        return not str(record.msg).startswith(_BENIGN_JUPYTER_MESSAGES)
+
+
+def quiet_jupyter_logs() -> None:
+    """Deixa o logger do Jupyter (`traitlets`) só com `WARNING` ou mais, sem os avisos benignos conhecidos.
+
+    Idempotente: o filtro é instalado uma única vez.
+    """
+    jupyter_logger = logging.getLogger(JUPYTER_LOGGER)
+    jupyter_logger.setLevel(logging.WARNING)
+    if not any(isinstance(item, _BenignJupyterFilter) for item in jupyter_logger.filters):
+        jupyter_logger.addFilter(_BenignJupyterFilter())
 
 
 def project_kernel_manager() -> KernelManager:
@@ -81,6 +118,7 @@ def execute_notebook(path: Path, *, timeout: int, cwd: Path) -> None:
         notebook,
         km=project_kernel_manager(),
         timeout=timeout,
+        extra_arguments=list(KERNEL_ARGUMENTS),
         resources={"metadata": {"path": str(cwd)}},
     )
     try:
@@ -100,6 +138,7 @@ def execute_all(config: Config, notebooks: Sequence[Path] | None = None) -> None
     Raises:
         NotebookExecutionError: No primeiro notebook que falhar (os seguintes não são executados).
     """
+    quiet_jupyter_logs()
     paths = list(notebooks if notebooks is not None else config.notebooks.camadas)
     if not paths:
         logger.warning("Nenhum notebook configurado em 'notebooks.camadas'")
@@ -119,8 +158,9 @@ def execute_all(config: Config, notebooks: Sequence[Path] | None = None) -> None
 
 
 def _first_line(exc: BaseException) -> str:
-    """Resumo do erro: o tipo e a última linha não vazia da mensagem (a do erro, no traceback da célula)."""
-    lines = [line.strip() for line in str(exc).splitlines() if line.strip()]
+    """Resumo do erro, sem cores ANSI: o tipo e a última linha não vazia da mensagem (a do erro na célula)."""
+    text = _ANSI_ESCAPE.sub("", str(exc))
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
     return f"{type(exc).__name__}: {lines[-1] if lines else 'sem mensagem'}"
 
 

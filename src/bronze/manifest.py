@@ -3,7 +3,9 @@
 O manifesto é uma lista JSON, ordenada por (`source_id`, `filename`), com uma entrada por arquivo presente e
 válido na Bronze: fonte, caminho relativo, URL, data/hora UTC da coleta, sha256, tamanho em bytes e formato.
 Só a thread principal o grava, de forma atômica, ao fim da camada. Um manifesto ilegível é tratado como vazio
-(os arquivos sem entrada são recoletados), com aviso no log.
+(os arquivos sem entrada são recoletados), com aviso no log. Uma chave (`source_id`, `filename`) repetida torna o
+manifesto ambíguo para aquele arquivo: todas as entradas dessa chave são descartadas (nenhuma é confiável) e o
+arquivo é recoletado.
 """
 
 from __future__ import annotations
@@ -75,7 +77,8 @@ def load_manifest(path: Path) -> dict[ManifestKey, ManifestEntry]:
 
     Returns:
         Entradas por chave (`source_id`, `filename`). Vazio se o arquivo não existir ou estiver ilegível;
-        entradas malformadas ou repetidas são ignoradas com aviso no log.
+        entradas malformadas são ignoradas com aviso no log; uma chave repetida descarta **todas** as entradas
+        dessa chave (manifesto ambíguo), também com aviso, para que o arquivo seja recoletado.
     """
     if not path.is_file():
         return {}
@@ -88,14 +91,18 @@ def load_manifest(path: Path) -> dict[ManifestKey, ManifestEntry]:
         logger.warning("Manifesto %s não é uma lista; tratado como vazio", path)
         return {}
     entries: dict[ManifestKey, ManifestEntry] = {}
+    repeated: set[ManifestKey] = set()
     for item in raw:
         entry = _parse_entry(item)
         if entry is None:
             logger.warning("Entrada malformada ignorada no manifesto: %r", item)
-        elif entry.key in entries:
-            logger.warning("Entrada repetida ignorada no manifesto: %s", entry.path)
+        elif entry.key in entries or entry.key in repeated:
+            repeated.add(entry.key)
         else:
             entries[entry.key] = entry
+    for key in sorted(repeated):
+        logger.warning("Chave repetida no manifesto (%s/%s): entradas descartadas, o arquivo será recoletado", *key)
+        entries.pop(key, None)
     return entries
 
 
