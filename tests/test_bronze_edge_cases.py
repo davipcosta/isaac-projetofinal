@@ -488,9 +488,12 @@ def test_ingestao_bronze__gravacao_atomica__erro_de_disco_via_coleta(
 
 
 @pytest.mark.parametrize("desfecho", ["baixado", "pulado", "falhou"])
-def test_part_residual_de_execucao_anterior_nao_permanece(config: Config, desfecho: str) -> None:
-    """Um `.part` deixado por uma execução anterior interrompida (ex.: processo morto) não deve sobrar no diretório,
-    qualquer que seja o desfecho do arquivo nesta execução (cenário "Gravação atômica")."""
+def test_ingestao_bronze__residuo_de_execucao_interrompida(
+    config: Config, desfecho: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Cenário "Resíduo de execução interrompida": um `.part` deixado por uma execução anterior interrompida (ex.:
+    processo morto) não sobra no diretório, qualquer que seja o desfecho do arquivo nesta execução, e o log
+    registra a remoção do resíduo."""
     server, contents = serve_plan(config)
     task = _task(config, "rc_obitos_2021.json")
     if desfecho == "pulado":
@@ -501,13 +504,16 @@ def test_part_residual_de_execucao_anterior_nao_permanece(config: Config, desfec
     stale.parent.mkdir(parents=True, exist_ok=True)
     stale.write_bytes(b'[{"V": "Valor"}, {"V": "pela met')
 
-    report = _collect(config, server)
+    with caplog.at_level(logging.WARNING, logger="src.bronze.collect"):
+        report = _collect(config, server)
 
     result = next(r for r in report.results if r.task == task)
     assert result.outcome.value == desfecho
     assert not list(config.paths.bronze.rglob("*.part")), "`.part` residual permaneceu na Bronze"
     if desfecho != "falhou":
         assert _path(config, task).read_bytes() == contents[task.url]
+    removals = [r.getMessage() for r in caplog.records if "residual" in r.getMessage()]
+    assert len(removals) == 1 and "rc_obitos/rc_obitos_2021.json.part" in removals[0]
 
 
 def test_part_residual_varios_niveis_log_e_so_arquivos(config: Config, caplog: pytest.LogCaptureFixture) -> None:
@@ -1155,11 +1161,11 @@ def test_skip_exige_mesmo_formato_e_mesma_url_do_manifesto(config: Config, campo
 
 
 @pytest.mark.parametrize("ordem", ["correta_primeiro", "correta_por_ultimo"])
-def test_manifesto_com_chave_repetida_rebaixa_o_arquivo(config: Config, ordem: str) -> None:
-    """(c) Duas entradas com a mesma chave (fonte, arquivo), uma com o sha256 certo e outra com sha256 errado.
-    Comportamento sugerido pelo coordenador (a confirmar no design): chave repetida = manifesto corrompido para
-    aquele arquivo → nenhuma das duas é confiável, o arquivo é baixado de novo e o manifesto final tem uma única
-    entrada. Valer a primeira ou valer a última faz um dos dois casos pular o arquivo."""
+def test_ingestao_bronze__chave_repetida_no_manifesto(config: Config, ordem: str) -> None:
+    """Cenário "Chave repetida no manifesto" (mutante (c) da auditoria): duas entradas com a mesma chave (fonte,
+    arquivo), uma com o sha256 certo e outra com sha256 errado, nas duas ordens. Nenhuma das duas é usada: o
+    arquivo é baixado de novo e o manifesto final tem uma única entrada. Valer a primeira ou valer a última faz
+    um dos dois casos pular o arquivo (os dois mutantes morrem)."""
     server, contents = serve_plan(config)
     _collect(config, server)
     task = _task(config, "rc_nascidos_2022.json")
