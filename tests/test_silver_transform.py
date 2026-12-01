@@ -410,3 +410,11 @@ def test_sinisa_tables_deterministico_e_ordenado() -> None:
         pd.testing.assert_frame_equal(getattr(a, campo).reset_index(drop=True), getattr(b, campo).reset_index(drop=True))
     assert a.prestadores["nome"].tolist() == ["Companhia de Saneamento do Pará", SAAE, SAAE]
     assert a.prestadores["cod_municipio_sede"].tolist() == [None, "1500107", "1501402"]
+
+
+def test_sigla_numerica_vira_texto() -> None:
+    """Caso real (decisão 28): Santa Cruz do Arari tem como sigla o próprio código, que a planilha pode trazer como
+    número; a sigla é gravada como texto."""
+    tables = _tables([("1500107", "A", "Município", "Prefeitura A", 1506401, 1.0)])
+
+    assert tables.prestadores["sigla"].tolist() == ["1506401"]

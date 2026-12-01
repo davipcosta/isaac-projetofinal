@@ -216,3 +216,112 @@ plano não ordenado; ano fora do nome do arquivo; benchmark fora de diretório t
 menos; volume do SIDRA contando o cabeçalho; notebook com erro que não interrompe. Na Bronze real (cópia), um byte
 alterado em `rc_obitos_2022.json` reprova 3 testes de integração e uma linha removida de `censo2022_agua.json` (com o
 manifesto ajustado) reprova a contagem 144 × 18.
+
+### `limpeza-silver` (capability `modelo-silver`)
+
+Arquivos (escritos pelo tester): `tests/test_silver_leitores.py` (código do município, leitor do SIDRA, API de
+Localidades, planilha e zip do SINISA), `tests/test_silver_transform.py` (transformações puras),
+`tests/test_silver_schema.py` (DDL aplicado num DuckDB em memória: catálogo, tipos, restrições em ação, dicionário da
+`lauda/04` × banco), `tests/test_silver_run.py` (camada de ponta a ponta sobre a Bronze sintética de
+`tests/silver_support.py`, do coder: 3 municípios, Ariquemes/RO fora do recorte, Breu Branco com 2 prestadores, Marabá
+sem prestador) e `tests/test_silver_real.py` (Bronze real, **integration**). Os arquivos sintéticos (SIDRA com BOM/CRLF,
+planilhas `.xlsx` com openpyxl, zips) são gerados em `tmp_path` pelos próprios testes, a partir de dados pequenos e
+offline. Em todos os testes, banco, relatório e logs ficam em `tmp_path`. Nos de integração, o `config.yaml` temporário
+aponta a Bronze para `data/bronze/` (caminho absoluto, só leitura) e o resto para `tmp_path`.
+
+**Oráculo independente.** Os códigos do SIDRA (72129/72144/folhas de água; 46292/46290/folhas e precários de esgoto;
+5922/5923/5931/5935) são constantes dos testes, não lidos do `config.yaml`. Na Bronze real, os JSON são relidos com
+`json` puro (só dígitos ou `-`; qualquer outro valor reprova o oráculo) e a planilha do SINISA com `pandas.read_excel`
+(header=7) direto do zip, sem passar pelos leitores de `src/silver`.
+
+| Requisito / cenário da spec | Testes |
+|---|---|
+| **Duas execuções seguidas** | `test_silver_run.py`: `test_limpeza_silver__duas_execucoes_seguidas` (conteúdo ordenado das 12 tabelas igual, sem linha duplicada, relatório igual exceto data e duração), `test_duas_execucoes_ids_substitutos_estaveis`, `test_pks_sem_duplicatas_no_banco`; `test_silver_real.py`: `test_limpeza_silver__duas_execucoes_seguidas__bronze_real` (sha256 dos arquivos de `data/bronze/` iguais antes e depois), `test_bronze_do_repositorio_sem_alteracoes_no_git` (`git status --porcelain -- data/bronze` vazio) |
+| **Bronze ausente** | `test_silver_run.py`: `test_limpeza_silver__bronze_ausente` (3: arquivo ausente, sha256 divergente, sem entrada no manifesto; erro nomeia o arquivo; esquema e relatório anteriores intactos), `test_bronze_ausente_na_primeira_execucao_nao_cria_o_banco`, `test_bronze_ausente_lista_todos_os_arquivos_com_problema`, `test_erro_de_leitura_ao_conferir_sha256_nomeia_o_arquivo` |
+| **Catálogo de restrições** | `test_silver_schema.py`: `test_limpeza_silver__catalogo_de_restricoes__12_tabelas_com_pk`, `..._12_fks`, `..._indice_explicito_em_toda_fk` (12 índices, um por coluna de FK), `test_chave_natural_do_prestador_e_indice_unico_com_coalesce`, `test_unique_nas_descricoes_e_no_componente`, `test_ordem_de_carga_respeita_dependencias` |
+| **FK órfã rejeitada** | `test_silver_schema.py`: `test_limpeza_silver__fk_orfa_rejeitada` (`1599999` rejeitado; aceito depois de existir em `municipio`, prova de que foi a FK), `test_fk_orfa_rejeitada_em_todas_as_tabelas_de_fato` (8); `test_silver_run.py`: `test_nenhuma_fk_orfa_nos_dados` |
+| **PK duplicada rejeitada** | `test_silver_schema.py`: `test_limpeza_silver__pk_duplicada_rejeitada` |
+| Tipos (VARCHAR(7) + CHECK, DECIMAL, INTEGER, SMALLINT, BOOLEAN; nulos só onde o design permite) | `test_silver_schema.py`: `test_tipos_e_nulidade_das_colunas` (40 colunas), `test_schema_sql_usa_varchar_7_para_todo_codigo_de_municipio`, `test_check_not_null_e_unique_rejeitam` (23: outra UF, 6/8 dígitos, letras, espaço, anos fora, contagens negativas, componente inválido, idade mín > máx, percentual > 100 ou < 0, ano de referência ≠ 2023, NOT NULL, UNIQUE), `test_percentual_decimal_exato_e_nulo_permitido`, `test_dicionario_de_dados_da_lauda_bate_com_o_banco` (task 4.1) |
+| **Código numérico sem zero à esquerda ou como inteiro** | `test_silver_leitores.py`: `test_limpeza_silver__codigo_numerico_sem_zero_a_esquerda_ou_como_inteiro` (6: int, float, texto, espaços, `"1500107.0"`, `"1500107.00"`), `..._sinisa` (5, pela planilha), `test_codigo_invalido_e_rejeitado_sem_correcao` (15: 6 e 8 dígitos sem `zfill`, float não integral, NaN, inf, negativo, bool, `None`, vazio, letra O, vírgula, notação científica, `cod_IBGE`), `test_localidades_codigo_como_inteiro_texto_ou_float`, `test_leitor_sidra_codigo_7_digitos_como_numero_json` |
+| **Linhas técnicas abaixo do cabeçalho do SINISA** | `test_silver_leitores.py`: `test_limpeza_silver__linhas_tecnicas_abaixo_do_cabecalho_do_sinisa` (linha vazia + unidades + `cod_IBGE`), `test_linhas_tecnicas_variante_real_unidades_e_rotulos` (layout real, decisão 19; número da linha conferido), `test_linha_tecnica_com_uf_pa_quebraria_a_conversao` (prova de que é o filtro de UF que protege a conversão) |
+| **Município fora do PA no SINISA** | `test_silver_leitores.py`: `test_limpeza_silver__municipio_fora_do_pa_no_sinisa` (RO, AM, AP, DF fora; `" PA "` dentro), `test_municipio_fora_do_pa_com_codigo_invalido_nao_quebra_a_leitura`; `test_silver_run.py`: `test_sinisa_no_banco_prestadores_vinculos_e_indicador` (Ariquemes não entra) |
+| **Município desconhecido** | `test_silver_transform.py`: `test_limpeza_silver__municipio_desconhecido__censo` (2), `..._nascidos`, `..._sinisa`, `test_obitos_rotulo_divergente_e_municipio_desconhecido`; `test_silver_run.py`: `test_limpeza_silver__municipio_desconhecido__ponta_a_ponta` (erro lista `['1500000', '1599999']`; esquema intacto); `test_silver_leitores.py`: `test_localidades_invalidas` (código de outra UF ou repetido na própria API) |
+| **Traço vira zero** | `test_silver_leitores.py`: `test_limpeza_silver__traco_vira_zero__leitor` (`-` e `" - "`), `test_leitor_sidra_sem_categoria_nascidos`; `test_silver_run.py`: `test_limpeza_silver__traco_vira_zero__ponta_a_ponta` (zeros no banco = traços da Bronze, célula a célula); `test_silver_real.py`: `test_tracos_da_bronze_viram_zeros` (414, 15, 533, 0) |
+| **Símbolo inesperado** | `test_silver_leitores.py`: `test_limpeza_silver__simbolo_inesperado` (10: `X`, `...`, `..`, `1.234`, `1,5`, `-5`, vazio, `x`, `null`, número JSON; mensagem com tabela, município, categoria, ano e símbolo), `test_simbolos_inesperados_sao_todos_listados_e_truncados_em_20`, `test_fixture_real_com_bom_acentos_crlf_e_simbolos_falha_nomeando_os_simbolos`; `test_silver_run.py`: `test_limpeza_silver__simbolo_inesperado__ponta_a_ponta` (3; nenhum banco criado) |
+| **Subtotal não é gravado** | `test_silver_transform.py`: `test_limpeza_silver__subtotal_nao_e_gravado`, `test_subtotais_de_agua_nao_sao_gravados`, `test_config_do_censo_bate_com_o_oraculo`; `test_silver_run.py`: `test_limpeza_silver__subtotal_nao_e_gravado__no_banco` |
+| **Soma das folhas confere com o total** | `test_silver_run.py`: `test_limpeza_silver__soma_das_folhas_confere_com_o_total` (2, total lido do JSON), `test_limpeza_silver__validacao_bloqueante_falha[agua/esgoto]`; `test_silver_real.py`: `..._bronze_real` (2: folha a folha = Bronze; soma por município = Total; PA = 2.444.319 em água e esgoto) |
+| **Rede geral como forma principal** / **Esgotamento precário** | `test_silver_transform.py`: `test_limpeza_silver__rede_geral_principal__categorias_do_config`, `test_limpeza_silver__esgotamento_precario__categorias_do_config`; `test_silver_run.py`: `test_limpeza_silver__rede_geral_principal`, `test_limpeza_silver__esgotamento_precario`; `test_silver_real.py`: `test_marcacoes_de_h1_e_h2_somam_o_registrado` (1.195.348 e 1.292.566) |
+| **Componentes somam o total infantil** | `test_silver_transform.py`: `test_obitos_tables_separa_faixas_do_total_menos_de_1_ano`, `test_obitos_ano_da_linha_diferente_do_arquivo`; `test_silver_run.py`: `test_limpeza_silver__componentes_somam_o_total_infantil`, `test_limpeza_silver__validacao_bloqueante_falha[obitos]`; `test_silver_real.py`: `..._bronze_real` (432 pares), `test_obitos_municipio_a_municipio_iguais_a_bronze`, `test_totais_do_trienio_conservados` |
+| **Cobertura completa** | `test_silver_real.py`: `test_limpeza_silver__cobertura_completa` (1.296 / 432 e as 12 contagens), `test_municipios_iguais_aos_da_api_de_localidades`, `test_nascidos_iguais_a_bronze`; `test_silver_run.py`: `test_limpeza_silver__cobertura_completa__sintetica`, `test_cobertura_incompleta_interrompe` (4) |
+| **Município com dois prestadores** | `test_silver_transform.py`: `test_limpeza_silver__municipio_com_dois_prestadores`; `test_silver_run.py`: `test_sinisa_no_banco_prestadores_vinculos_e_indicador`; `test_silver_real.py`: `..._bronze_real` (Breu Branco: PMBB + COSANPA) |
+| **Partes desalinhadas** | `test_silver_transform.py`: `test_limpeza_silver__partes_desalinhadas` (4, inclusive sigla com mais partes), `test_parte_vazia_ou_celula_vazia_interrompe` (4), `test_sigla_ausente_vira_nula_e_sigla_parcial_alinha`, `test_prestador_repetido_no_mesmo_municipio_interrompe`; `test_silver_leitores.py`: `test_sinisa_sigla_vazia_num_municipio_e_preenchida_noutro_vira_nula_na_transformacao`, `test_sinisa_natureza_vazia_num_municipio_falha_com_erro_que_nomeia_o_municipio` |
+| **Prestador regional atende vários municípios** | `test_silver_transform.py`: `test_limpeza_silver__prestador_regional_atende_varios_municipios`, `test_regional_com_natureza_ou_sigla_conflitante_interrompe` (2); `test_silver_real.py`: `..._bronze_real` (COSANPA uma vez, sede nula, 52 municípios = oráculo; 47 locais + 9 regionais); `test_silver_run.py`: `test_duas_execucoes_ids_substitutos_estaveis` |
+| **Autarquias homônimas são prestadores distintos** | `test_silver_transform.py`: `test_limpeza_silver__autarquias_homonimas_sao_prestadores_distintos`; `test_silver_schema.py`: `test_autarquias_homonimas_aceitas_no_banco_mas_nao_na_mesma_sede`; `test_silver_real.py`: `..._bronze_real` (as 6 do design) |
+| **Prestador regional repetido rejeitado** | `test_silver_schema.py`: `test_limpeza_silver__prestador_regional_repetido_rejeitado` |
+| **Sede coerente com a natureza** | `test_silver_transform.py`: `test_limpeza_silver__sede_coerente_com_a_natureza__transformacao`; `test_silver_run.py`: `test_limpeza_silver__sede_coerente_com_a_natureza__violacao_interrompe` (local sem sede → bloqueante, esquema intacto), `test_sede_preenchida_em_regional_tambem_viola`; `test_silver_real.py`: `test_sede_coerente_com_natureza__bronze_real` |
+| **Normalização do nome** | `test_silver_transform.py`: `test_limpeza_silver__normalizacao_do_nome` (espaços extras e NFD no nome e na natureza → 1 prestador), `test_caixa_diferente_nao_e_unificada`; `test_silver_leitores.py`: `test_normalize_text_nfc_espacos_e_caixa_preservada`, `test_sinisa_textos_normalizados_e_sigla_vazia_vira_none`, `test_sinisa_cabecalho_com_nome_em_nfd_e_espacos_e_reconhecido` |
+| **Indicador não calculado** | `test_silver_transform.py`: `test_limpeza_silver__indicador_nao_calculado` (3 textos); `test_silver_run.py`: `test_sinisa_no_banco_prestadores_vinculos_e_indicador`; `test_silver_real.py`: `..._bronze_real` (Ipixuna do Pará, Juruti, Sapucaia, Ulianópolis) |
+| **Indicador numérico** | `test_silver_transform.py`: `test_limpeza_silver__indicador_numerico` (5), `test_indicador_invalido_interrompe` (9: > 100, < 0, 3 casas, vazio, bool, NaN, vírgula, "não calc." minúsculo, texto vazio); `test_silver_real.py`: `test_sinisa_indicador_municipio_a_municipio` (116 municípios = oráculo `read_excel`) |
+| **Relatório gravado** | `test_silver_run.py`: `test_limpeza_silver__relatorio_gravado` (15 validações com nome, severidade, descrição, status e detalhe; 11 bloqueantes e 4 alertas do design; contagens por tabela), `test_alerta_nao_interrompe`, `test_validacao_*_isolada` (4); `test_silver_real.py`: `test_municipios_sem_sinisa` (28) |
+| **Validação bloqueante falha** | `test_silver_run.py`: `test_limpeza_silver__validacao_bloqueante_falha` (3: água, esgoto, óbitos; relatório com `falhou`, erro nomeia a validação, esquema anterior intacto), `test_validacao_bloqueante_falha_na_primeira_execucao_nao_deixa_esquema`, `test_cobertura_incompleta_interrompe` (4), `test_excecao_no_meio_da_carga_desfaz_a_transacao`, `test_violacao_de_restricao_na_carga_desfaz_a_transacao`, `test_violacao_de_restricao_na_carga_e_o_erro_levantado`, `test_juncao_que_perde_vinculos_levanta_silver_load_error`, `test_pipeline_cli_termina_com_erro_e_nomeia_a_validacao` |
+| **Notebook da Silver executa** | `test_silver_real.py`: `test_limpeza_silver__notebook_da_silver_executa` (integration: cópia do notebook num diretório de trabalho temporário, sem erro, com contagens e relatório; notebook do repositório e `data/` intocados) |
+| **Sem lógica de limpeza duplicada** | `test_silver_run.py`: `test_limpeza_silver__sem_logica_de_limpeza_duplicada` (sem `CREATE TABLE`/`INSERT`/`UPDATE`/`DELETE`/`DROP`/`ALTER`; chama `src.silver.run`; toda conexão `read_only=True`), `test_notebook_da_silver_vem_depois_do_da_bronze`, `test_notebook_da_silver_mostra_der_e_hipoteses` (DER e decisões 15–33 citadas, exceto as de engenharia 30–32) |
+
+Outros testes: configuração da seção `silver` (task 1.1): `test_config_do_repositorio_carrega_a_secao_silver`,
+`test_config_silver_invalida_gera_config_error` (12: categoria sem marcação, marcação não booleana, componente inválido,
+idade mín > máx, subtotal igual a folha, símbolo com valor negativo ou numérico, `uf_codigo` não texto, `naturezas_locais`
+vazia, limiar > 1, fonte de formato errado). Teto do membro do zip (S1, decisão 32): `test_read_member_teto_de_tamanho_descompactado`,
+`test_read_member_tamanho_declarado_mentiroso_nao_passa` (cabeçalho do zip declarando menos bytes que o real: erro, nunca
+conteúdo truncado), `test_config_do_repositorio_limita_o_membro_do_sinisa`.
+
+Ressalvas da auditoria da `ingestao-bronze` (`tests/test_ressalvas_auditoria_bronze.py`): **R2**, `git check-attr text`
+devolve `unset` para o manifesto, os arquivos brutos e um caminho futuro em `data/bronze/**`, e `unspecified` fora da
+Bronze; o blob do índice de um JSON com CRLF é byte a byte o arquivo em disco. **R3**, `_first_line` sem sequências ANSI
+(com `CellExecutionError` real e 4 variantes); `quiet_jupyter_logs` (nível `WARNING`, filtro instalado uma vez, descarta
+só "Could not destroy zmq context" e deixa passar outro `WARNING` e `ERROR`); `execute_all` chama o silenciamento;
+`KERNEL_ARGUMENTS` repassado ao `NotebookClient` (cliente falso); `display_path` dentro e fora da raiz (inclusive prefixo
+de texto igual, `/projeto2` × `/proj`). Ressalva **R5** da auditoria da `limpeza-silver`: `test_project_files.py`
+confere `REPORTS_DIR` × `paths.reports` e que `make clean` apaga `$(REPORTS_DIR)`.
+
+#### Resultado (2026-12-01, Python 3.12.16, pytest 9.2.0, pandas 3.1.2, DuckDB 2.0.1; após o commit `1346500` do coder)
+
+| Comando | Resultado |
+|---|---|
+| `make test` | **620 passed, 2 skipped, 40 deselected** (código 0). Os 2 pulados são os mesmos da Bronze (root lê arquivo sem permissão) |
+| `make test-all` | **660 passed, 2 skipped** (código 0), inclusive os 20 de `test_silver_real.py` e `test_execucao_pipeline__instalacao_do_zero` |
+| `.venv/bin/python -m pytest -m "not integration" --cov=src --cov-report=term-missing` | cobertura de `src/` **99 %** (1.997 instruções, 24 não cobertas); `src/silver/` **100 %** em todos os módulos, exceto `readers/sinisa.py` 99 % (linha 71, ver abaixo) |
+
+Contagens Bronze → Silver conferidas contra o oráculo: 144 municípios (= API de Localidades, presentes nas 4 tabelas
+de fatos do IBGE); 2.160 + 1.152 linhas do Censo (soma das folhas = Total em todo município; 2.444.319 domicílios nas duas
+tabelas); 1.296 óbitos e 432 nascidos, célula a célula iguais à Bronze; triênio 2021–2023: pós-neonatal **1.087** (354 +
+362 + 371), neonatal precoce **1.472**, neonatal tardio 457, menos de 1 ano 3.016; nascidos **371.017** (126.664 +
+122.205 + 122.148); SINISA: 116 municípios, 117 vínculos, 56 prestadores (47 locais + 9 regionais), 4 naturezas, 28
+municípios sem prestador.
+
+Defeitos encontrados pela suíte e corrigidos pelo coder no commit `1346500`: (1) **B1**: com pandas 3, uma célula vazia
+do SINISA (sigla ou natureza) ao lado de células preenchidas virava `nan` e derrubava a camada com `AttributeError`
+(3 testes acima); (2) a violação de restrição no `INSERT` saía como `TransactionException: Current transaction is aborted`
+(o `unregister` no `finally` escondia a `ConstraintException`), detectado por
+`test_violacao_de_restricao_na_carga_e_o_erro_levantado`.
+
+Mutação dirigida (cópia do projeto no scratchpad, `src/` intocado; script e log fora do repositório): **60 mutantes,
+57 mortos**. Mortos: código completado com zero, float não integral, sem NFC, sem colapsar espaços; símbolo inesperado
+virando zero, `X` aceito, cabeçalho lido como dado, linha repetida, valor sem `strip`; outra UF e código repetido na API
+de Localidades; outras UFs no SINISA, município repetido, cabeçalho sem normalização, teto do membro ignorado; subtotal
+gravado, categoria não prevista, rótulo divergente, município desconhecido, partes desalinhadas, sede em regional, sede
+nunca preenchida, chave do prestador só pelo nome, "Não Calc." → 0, status errado, faixa 0–100, mais de 2 casas, ano do
+arquivo, `_split` sem tratar `nan` (B1), parte vazia, vínculo repetido; id do prestador em outra ordem, junção com `=`
+perdendo regionais, contagem de inserção não conferida, `DECIMAL(5,1)`, óbitos alterados na carga; índice de FK removido,
+FK removida, `UNIQUE` comum no lugar do índice com `COALESCE`, CHECK aceitando outra UF, `DOUBLE` no percentual, PK virando
+UNIQUE, sem `DROP SCHEMA`; cada validação bloqueante neutralizada (folhas, componentes, sede, cobertura, municípios
+esperados, SINISA desconhecido, percentuais) e a soma da água rebaixada a alerta; commit com bloqueante falhando, falha
+que não interrompe, relatório não gravado na falha, commit em exceção no meio da carga; sha256 não conferido, arquivo sem
+entrada no manifesto, problema único da Bronze ignorado. Três precisaram de teste novo na 2.ª rodada (contagem de
+inserção, percentual fora de faixa isolado, commit em exceção com dados diferentes). **Sobreviventes (equivalentes):**
+aceitar `bool` no código (o `str(True)` tem 4 caracteres e cai na regra dos 7 dígitos); tirar `dtype=object` do leitor do
+SINISA (a correção de B1 em `_split` trata o `nan` do mesmo jeito; defesa em dobro); tirar o `rollback` explícito no erro
+(fechar a conexão sem `commit` já desfaz a transação no DuckDB).
+
+Observação de cobertura: `readers/sinisa.py:71` (o membro "passou do teto ao ser descompactado") é inalcançável com o
+`zipfile` da biblioteca padrão, que não lê além do tamanho declarado e acusa CRC inválido quando o cabeçalho mente
+(`test_read_member_tamanho_declarado_mentiroso_nao_passa` prova o erro, pelo ramo "zip ilegível").

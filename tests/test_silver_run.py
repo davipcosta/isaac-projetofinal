@@ -563,6 +563,11 @@ def test_excecao_no_meio_da_carga_desfaz_a_transacao(config: Config, monkeypatch
 
     monkeypatch.setattr(src.silver, "load_tables", carga_que_quebra)
 
+    def dados_novos(data: SilverInput) -> SilverInput:  # a carga interrompida tem conteúdo diferente do anterior
+        return dataclasses.replace(data, nascidos=data.nascidos.assign(nascidos_vivos=data.nascidos["nascidos_vivos"] + 1))
+
+    _adultera(monkeypatch, dados_novos)
+
     with pytest.raises(RuntimeError, match="falha simulada"):
         _run(config)
     assert _dump(config) == antes
@@ -644,6 +649,20 @@ def test_validacao_percentuais_isolada_conta_fora_de_faixa() -> None:
     ok, detalhe = _check("percentuais_entre_0_e_100")(con, ctx)
 
     assert ok and detalhe["calculados"] == 1 and detalhe["nulos"] == 1 and detalhe["minimo"] == 0.0
+
+
+def test_validacao_percentuais_isolada_reprova_fora_de_faixa() -> None:
+    """O CHECK do DDL já barra percentual fora de 0–100; a validação é a segunda barreira. Para exercitá-la, a
+    tabela é criada aqui sem o CHECK."""
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA silver; CREATE TABLE silver.sinisa_atendimento_agua (cod_municipio VARCHAR, "
+                "ano_referencia SMALLINT, pct_dom_atendidos DECIMAL(6,2), status_calculo VARCHAR)")
+    con.execute("INSERT INTO silver.sinisa_atendimento_agua VALUES ('1500107', 2023, 100.5, 'calculado'), "
+                "('1501402', 2023, 50, 'calculado')")
+
+    ok, detalhe = _check("percentuais_entre_0_e_100")(con, QualityContext(2, (2021,), ("Município",), 0.85))
+
+    assert not ok and detalhe["fora_de_0_100"] == 1 and detalhe["maximo"] == 100.5
 
 
 def test_validacao_municipios_esperados_isolada() -> None:
@@ -737,3 +756,61 @@ def test_notebook_da_silver_mostra_der_e_hipoteses() -> None:
 def test_yaml_da_fixture_silver_tem_os_3_municipios(silver_config_file: Path) -> None:
     data = yaml.safe_load(silver_config_file.read_text(encoding="utf-8"))
     assert data["silver"]["municipios_esperados"] == len(MINI_MUNICIPIOS)
+
+
+# --- Ramos de erro restantes (cobertura dirigida) ------------------------------------------------------------------
+
+
+def test_juncao_que_perde_vinculos_levanta_silver_load_error(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Vínculo cuja chave natural (nome, sede) não existe em `prestador_agua`: a junção perderia a linha em silêncio;
+    a conferência de contagem em `_insert` transforma isso em erro (e a transação é desfeita)."""
+    from src.silver.load import SilverLoadError
+
+    _run(config)
+    antes = _dump(config)
+
+    def vinculo_sem_prestador(data: SilverInput) -> SilverInput:
+        vinculos = data.sinisa.vinculos.copy()
+        vinculos.loc[vinculos.index[0], "nome"] = "Prestador que não existe"
+        return dataclasses.replace(data, sinisa=dataclasses.replace(data.sinisa, vinculos=vinculos))
+
+    _adultera(monkeypatch, vinculo_sem_prestador)
+
+    with pytest.raises(SilverLoadError, match=r"silver\.municipio_prestador_agua: 2 linhas gravadas, 3 preparadas"):
+        _run(config)
+    assert _dump(config) == antes
+
+
+def test_erro_de_leitura_ao_conferir_sha256_nomeia_o_arquivo(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.silver.bronze_input as bronze_input
+
+    def sem_permissao(path: Path) -> str:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(bronze_input, "sha256_file", sem_permissao)
+
+    with pytest.raises(BronzeInputError, match="erro de leitura: Permission denied"):
+        _run(config)
+    assert not config.paths.warehouse.exists()
+
+
+def test_files_of_fonte_sem_arquivo() -> None:
+    from src.silver.bronze_input import files_of
+
+    with pytest.raises(BronzeInputError, match="Nenhum arquivo da fonte 'rc_obitos'"):
+        files_of([], "rc_obitos")
+
+
+def test_rollback_sem_transacao_nao_mascara_o_erro() -> None:
+    con = duckdb.connect()
+    src.silver._rollback_quietly(con)  # sem transação ativa: só registra em DEBUG, não levanta
+    con.close()
+
+
+def test_fetch_frame_do_notebook() -> None:
+    from src.silver.db import fetch_frame
+
+    con = duckdb.connect()
+    frame = fetch_frame(con, "SELECT ? AS a, 2 AS b", [1])
+
+    assert frame.to_dict("records") == [{"a": 1, "b": 2}]
