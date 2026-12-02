@@ -375,6 +375,17 @@ def test_calculo_nao_altera_o_banco(tmp_path: Path) -> None:
     assert hashlib.sha256(path.read_bytes()).hexdigest() == antes
 
 
+def test_calculo_com_o_banco_aberto_em_leitura_por_outro_leitor(tmp_path: Path) -> None:
+    # o banco é aberto em modo somente leitura: convive com outra conexão de leitura aberta (ex.: o notebook da Gold,
+    # que usa read_only=True); uma abertura para escrita seria recusada pelo DuckDB com configuração diferente
+    path = _cria(tmp_path / "g.duckdb")
+    leitor = duckdb.connect(str(path), read_only=True)
+    try:
+        assert set(_fp(path).hashes()) == {"dim", "fato"}
+    finally:
+        leitor.close()
+
+
 def test_compute_fingerprint_aceita_conexao_em_memoria() -> None:
     con = duckdb.connect()
     con.execute(DDL)
