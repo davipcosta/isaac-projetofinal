@@ -325,3 +325,114 @@ SINISA (a correção de B1 em `_split` trata o `nan` do mesmo jeito; defesa em d
 Observação de cobertura: `readers/sinisa.py:71` (o membro "passou do teto ao ser descompactado") é inalcançável com o
 `zipfile` da biblioteca padrão, que não lê além do tamanho declarado e acusa CRC inválido quando o cabeçalho mente
 (`test_read_member_tamanho_declarado_mentiroso_nao_passa` prova o erro, pelo ramo "zip ilegível").
+
+### `agregacao-gold` (capability `camada-gold`)
+
+Arquivos (escritos pelo tester): `tests/gold_support.py` (Silver sintética gravada **direto** no DuckDB com o DDL real
+da Silver: cada município descrito por `Mun`, com domicílios por categoria-folha, nascidos e óbitos por ano e
+prestadores do SINISA; permite NV = 0, município sem linhas de NV/óbitos, natureza não mapeada, sociedade de economia
+mista de outra sigla, empates exatos e quase-empates nas fronteiras dos quartis), `tests/test_gold_schema.py` (DDL da
+Gold num DuckDB em memória: catálogo, tipos, PK/FK/UNIQUE/CHECK/NOT NULL em ação, `COMMENT ON COLUMN` × dicionário da
+`lauda/04`; utilitários movidos para `src/utils/db.py`), `tests/test_gold_run.py` (camada de ponta a ponta sobre a
+Silver sintética; validações isoladas; rollback; config `gold`), `tests/test_gold_notebook.py` (inspeção estática do
+`03_gold.ipynb` e do mapa coluna → hipótese da `lauda/08`) e `tests/test_gold_real.py` (Bronze real, **integration**).
+Banco, relatórios e logs sempre em `tmp_path`; na integração, a Bronze é `data/bronze/` (caminho absoluto, só leitura).
+
+**Oráculo independente.** Os valores esperados dos testes sintéticos saem de frações exatas (`fractions.Fraction`) e
+de arredondamento "meio para longe do zero" (`decimal.ROUND_HALF_UP`), e os quartis de um `NTILE` reescrito em Python
+(ordem por valor exato e código). Na Bronze real, os JSON do SIDRA são relidos com `json` puro e a planilha do SINISA
+com `openpyxl` direto do zip (`zipfile`), com os códigos do SIDRA como constantes do teste (72129/72144; 46292 e os 5
+precários 72113, 92858, 72114, 72115, 92861; 5923/5935); nada passa por `src/silver` ou `src/gold`.
+
+| Requisito / cenário da spec | Testes |
+|---|---|
+| **Tabelas da Gold** | `test_gold_schema.py`: `test_agregacao_gold__tabelas_da_gold__exatamente_tres_tabelas_e_colunas_do_design` (3 tabelas, nenhuma view, 15 colunas com tipo — `VARCHAR`, `SMALLINT`, `DECIMAL(5,2)`, `INTEGER`, `DECIMAL(7,2)` — e nulidade; ordem das colunas do fato), `..._pk_em_cada_tabela_e_duas_fks` (`duckdb_constraints()`: 3 PKs, 2 FKs com a coluna referenciada, UNIQUE da descrição), `..._indice_explicito_em_cada_fk_do_fato` (`duckdb_indexes()`: exatamente os 2 índices nomeados, não únicos), `test_schema_sql_declara_varchar_7_e_decimais_do_design`, `test_reaplicar_o_ddl_recria_o_esquema_vazio`; integridade: `test_fk_orfa_de_municipio_rejeitada_e_aceita_depois_de_existir`, `test_fk_orfa_de_tipo_prestador_rejeitada`, `test_pk_duplicada_rejeitada` (3 tabelas), `test_descricao_do_grupo_unica`, `test_check_do_codigo_do_municipio` (7: outra UF, 6/8 dígitos, letra O, espaços), `test_check_do_id_do_grupo` (3), `test_check_das_colunas_do_fato` (13: percentuais fora de 0–100, quartis 0/5, contagens e taxas negativas), `test_not_null_do_fato` (9), `test_decimal_guarda_duas_casas_exatas` (inclusive estouro do `DECIMAL(7,2)`) |
+| **Reconstrução idempotente** | `test_gold_run.py`: `test_agregacao_gold__reconstrucao_idempotente` (3 tabelas iguais; relatório igual exceto data e duração; Silver intocada); `test_gold_real.py`: `..._bronze_real` (sha256 de `data/bronze/` iguais antes e depois), `test_bronze_do_repositorio_sem_alteracoes_no_git` (`git status --porcelain -- data/bronze` vazio) |
+| **Uma linha por município** | `test_gold_run.py`: `test_agregacao_gold__uma_linha_por_municipio` (nomes com acento preservados); `test_gold_real.py`: `..._bronze_real` (144 = API de Localidades, sem repetição) |
+| **Percentual de água** / **Percentual de esgoto** | `test_gold_run.py`: `test_agregacao_gold__percentual_de_agua` (700/1.000 → 30.00), `test_agregacao_gold__percentual_de_esgoto` (250 + 50 + 10 → 31.00), `test_esgoto_precario_soma_os_cinco_tipos_e_nenhum_outro`, `test_percentual_de_agua_bordas_e_arredondamento` (6: 0, 100, 0,125 → 0,13, 33,33, 66,67, 0,0001 → 0,00), `test_percentual_de_esgoto_zero_e_cem`, `test_municipio_sem_domicilios_interrompe_nomeando_o_municipio` (2), `test_municipio_ausente_do_censo_interrompe`, `test_percentual_zero_sem_linhas_das_categorias_contadas` (2, `xfail` estrito: defeito latente G1 abaixo); `test_gold_real.py`: `test_percentuais_por_municipio_iguais_ao_oraculo` (144 × 2: \|Gold − oráculo\| ≤ 0,01 e igual ao arredondamento exato) |
+| **Quartis balanceados e determinísticos** | `test_gold_run.py`: `test_agregacao_gold__quartis_balanceados_e_deterministicos` (144 municípios sintéticos: 36 por quartil, sem sobreposição, = oráculo, iguais em duas execuções), `test_quartil_usa_o_valor_exato_e_nao_o_arredondado__caso_vigia_cumaru` (2: o par que trocaria de quartil se ordenasse pelo arredondado, na água e no esgoto), `test_empate_exato_desempata_pelo_codigo`, `test_quartis_com_numero_de_municipios_nao_multiplo_de_4`, `test_n_quantis_acima_do_ddl_falha_sem_gravar`; `test_gold_real.py`: `..._bronze_real` (quartis = `NTILE` do oráculo nas 2 exposições), `test_quartis_vigia_e_cumaru_do_norte_pelo_valor_exato` (54,6324% × 54,6332% → Q2 × Q3) |
+| **Taxa pós-neonatal** / **Arredondamento de taxa não exata** | `test_gold_run.py`: `test_agregacao_gold__taxa_pos_neonatal` (6/2.400 → 2.50), `test_agregacao_gold__arredondamento_de_taxa_nao_exata` (1/3 → 333.33; 2/3 → 666.67), `test_taxa_com_meio_exato_arredonda_para_longe_do_zero` (0,125 → 0,13; 0,375 → 0,38), `test_taxa_que_estoura_decimal_7_2_interrompe_sem_gravar`; `test_gold_real.py`: `test_contagens_e_taxas_por_municipio_iguais_ao_oraculo` |
+| **Sem nascidos vivos** | `test_gold_run.py`: `test_agregacao_gold__sem_nascidos_vivos` (NV = 0 nos 3 anos e município sem nenhuma linha de NV: taxas NULL, contagens mantidas, relatório `ok`), `test_municipio_sem_linhas_de_obito_tem_contagens_zero` |
+| **Conservação de totais** | `test_gold_run.py`: `test_agregacao_gold__conservacao_de_totais` (por município e no total; neonatal tardio fora; anos somados no relatório), `test_pipeline_de_ponta_a_ponta_com_a_bronze_sintetica`; `test_gold_real.py`: `test_agregacao_gold__conservacao_de_totais__bronze_real` (Gold = Silver = oráculo: 1.087 / 1.472 / 371.017) |
+| **Município sem SINISA** / **Município com dois prestadores** | `test_gold_run.py`: `test_agregacao_gold__municipio_sem_sinisa`, `test_agregacao_gold__municipio_com_dois_prestadores` (2 e 3 prestadores), `test_dois_prestadores_da_mesma_natureza_sao_mais_de_um` (conta prestadores, não naturezas), `test_dois_prestadores_com_natureza_nao_mapeada_nao_interrompe`, `test_grupos_de_cada_regra` (Município e Autarquia → serviço municipal), `test_dimensao_de_grupos_com_ids_fixos` |
+| **Sociedade de economia mista que não é a COSANPA** | `test_gold_run.py`: `test_agregacao_gold__sociedade_de_economia_mista_que_nao_e_a_cosanpa` (erro nomeia prestador e sigla; relatório `falhou`; esquema anterior intacto), `test_sociedade_de_economia_mista_com_sigla_ausente_ou_diferente_falha` (4: sigla nula, minúscula, com espaço, capitalizada), `test_sociedade_de_economia_mista_sem_municipio_tambem_e_conferida` |
+| **Contagem por grupo** | `test_gold_real.py`: `test_agregacao_gold__contagem_por_grupo` (COSANPA 51, municipal 46, privada 18, mais de um 1, sem informação 28; soma 144; = oráculo `openpyxl`), `test_grupos_de_prestador_iguais_ao_oraculo` (grupo de cada município; única sociedade de economia mista = COSANPA); `test_gold_run.py`: `test_agregacao_gold__contagem_por_grupo__sintetica`, `test_grupo_vazio_aparece_com_zero_no_relatorio` |
+| **Natureza jurídica não mapeada** | `test_gold_run.py`: `test_agregacao_gold__natureza_juridica_nao_mapeada` (1.ª execução: `GoldDataError` com código, nome e natureza; nenhum esquema nem relatório), `..._erro_nomeia_municipio_e_natureza` (esquema e relatório anteriores intactos), `test_natureza_com_caixa_diferente_nao_e_mapeada` |
+| **Colunas rastreáveis** | `test_gold_notebook.py`: `test_agregacao_gold__colunas_rastreaveis__toda_coluna_no_mapa` (mapa da `lauda/08` = catálogo, sem repetição), `..._figura_citada_existe_e_usa_a_coluna` (15: cada Figura/Tabela citada existe no notebook e o código que a produz — fecho das células que definem os nomes usados, sem a carga do fato — usa a coluna; chaves de junção conferidas no `USING`), `test_tabelas_da_lauda_08_sao_as_do_catalogo` |
+| **Dicionário com fonte única** | `test_gold_schema.py`: `test_agregacao_gold__dicionario_com_fonte_unica` (15 comentários não vazios = descrição da `lauda/04`), `test_dicionario_da_lauda_tem_os_tipos_do_ddl`, `test_tabelas_tem_comentario` |
+| **Relatório da Gold** | `test_gold_run.py`: `test_agregacao_gold__relatorio_da_gold` (8 validações na ordem, todas bloqueantes com status e detalhe numérico; contagens; parâmetros; resumo do PA = oráculo), `test_relatorio_e_log_ficam_nos_caminhos_da_config`; `test_gold_real.py`: `..._bronze_real` |
+| Validações bloqueantes e rollback (requisito "Validações e relatório") | `test_gold_run.py`: `test_validacao_que_falha_desfaz_tudo_e_mantem_o_esquema_anterior`, `test_municipios_esperados_diferente_falha_e_nomeia_as_validacoes`, `test_excecao_no_meio_da_carga_desfaz_a_transacao`, `test_gold_sem_banco_falha_com_mensagem_clara`, `test_silver_incompleta_falha_nomeando_a_tabela` (4), `test_componente_ausente_na_silver_interrompe` (2), `test_contagem_de_insercao_divergente_levanta_gold_load_error`, `test_validacoes_passam_sem_alteracao`, `test_validacao_isolada_reprova_o_defeito` (7: óbito a mais com taxa recalculada, troca de óbitos entre municípios com total igual, nascidos alterados, taxa ± 0,01, taxa NULL com nascidos, quartis trocados mas balanceados, quartil desbalanceado), `test_validacao_isolada_sem_restricoes_do_banco` (9, numa cópia do fato sem PK/FK/CHECK: percentual > 100, < 0 e NULL, quartil 5 e 0 com tamanhos ainda aceitos, FK órfã de grupo e de município, linha repetida, município ausente), `test_quantis_aceitam_tamanhos_que_diferem_em_um_e_reprovam_diferenca_de_dois` |
+| **Execução sem erro** | `test_gold_real.py`: `test_agregacao_gold__execucao_sem_erro__copia_do_notebook` (cópia executada no diretório temporário da Gold real; sem erro, ≥ 5 figuras, relatório `ok`; notebook do repositório e banco inalterados); `test_gold_notebook.py`: `..._notebook_versionado_salvo_com_saidas` (contagem de execução 1..n, sem erro nem stderr, ≥ 5 PNG e ≥ 5 tabelas), `test_notebook_da_gold_esta_nos_notebooks_de_camada_depois_da_silver` |
+| **Somente Gold** | `test_gold_notebook.py`: `test_agregacao_gold__somente_gold__so_consulta_tabelas_gold` (todo `FROM`/`JOIN` é `gold.*`, CTE ou catálogo `duckdb_*`; nenhuma menção a `silver`), `..._sem_rede_e_somente_leitura` (sem `requests`/`urllib`/`socket`/URL; sem DDL/DML; sem chamar o pipeline; `read_only=True`), `test_notebook_nao_executa_teste_estatistico_nem_modelo` (sem `scipy`/`statsmodels`/`spearmanr`/`kruskal`/`.corr(`…), `test_notebook_apresenta_o_que_a_spec_exige` (catálogo, dicionário, mapa, Figuras 1–5 por hipótese, contraste neonatal precoce, n por grupo, "Análise seguinte" de H1/H2 e H3, limitações) |
+
+Números da documentação × banco (`test_gold_real.py`, recalculados da Gold construída da Bronze real):
+`test_numeros_do_panorama_da_lauda_08_batem_com_o_banco`, `test_tabelas_por_quartil_da_lauda_08_batem_com_o_banco` (2:
+faixas, NV, taxas e Q4 − Q1 de H1 e H2), `test_belem_e_cruzamento_de_quartis_da_lauda_08`, `test_tabela_h3_da_lauda_08_bate_com_o_banco`,
+`test_tabela_1_e_breu_branco_da_lauda_08` e `test_numeros_das_decisoes_34_a_45_batem_com_o_banco` (menor e maior total de
+domicílios, 0 divergência água × esgoto, faixas dos quartis, médias simples × agregadas, Breu Branco, 28 sem SINISA,
+33 + 13 municípios, 8 empresas privadas, gradiente com e sem Belém). Configuração da seção `gold` (task 1.1):
+`test_config_do_repositorio_carrega_a_secao_gold`, `test_grupos_sao_ordenados_por_id`,
+`test_config_gold_invalida_gera_config_error` (32: grupo sem id, id duplicado/zero/booleano/texto, descrição
+duplicada/vazia, natureza em dois grupos ou repetida, regra desconhecida, `naturezas` ausente/vazia/com texto vazio ou em
+regra sem natureza, `sigla_exigida` fora da regra `natureza`, falta ou duplicata das regras `mais_de_um`/`sem_informacao`,
+nenhum grupo de natureza, lista vazia ou que não é lista, grupo que não é mapeamento, multiplicador 0/booleano/decimal/
+texto, `n_quantis` 1 ou ausente, relatório com diretório, `..` ou oculto, seção ausente ou que não é mapeamento).
+Ajustes do coder conferidos: `src/silver/db.py` reexporta os mesmos objetos de `src/utils/db.py`
+(`test_src_silver_db_reexporta_os_utilitarios_de_src_utils_db`, `test_silver_e_gold_importam_de_src_utils_db`,
+`test_utils_db_consome_o_resultado`); `tests/conftest.py` (seção `gold` do repositório na config de teste),
+`test_layers.py` (Gold sem Silver → `GoldInputError`) e `test_pipeline.py` ("Gold: 3 tabelas" no log) passam.
+
+#### Resultado (2026-12-02, Python 3.12, pytest 9.2.0, pandas 3.1.2, DuckDB 2.0.1; sobre o commit `ccd537c` do coder)
+
+| Comando | Resultado |
+|---|---|
+| `make test` | **803 passed, 2 skipped, 59 deselected, 2 xfailed** (código 0). Os 2 pulados são os da Bronze (root lê arquivo sem permissão); os 2 `xfail` estritos são o defeito latente G1 |
+| `make test-all` | **862 passed, 2 skipped, 2 xfailed** (código 0), inclusive os 19 de `test_gold_real.py` (Silver + Gold da Bronze real e a cópia do notebook executada) |
+| `.venv/bin/python -m pytest -m "not integration" --cov=src --cov-report=term-missing` | cobertura de `src/` **99 %** (2.302 instruções, 24 não cobertas); `src/gold/__init__.py`, `load.py` e `quality.py` **100 %**; `src/utils/db.py` e `src/silver/db.py` 100 %; da seção `gold` de `src/config.py` só fica de fora `GoldConfig.grupo_da_regra` → `KeyError` (linha 412), inalcançável porque `load_config` exige exatamente um grupo de cada regra sem natureza |
+
+Suíte da Gold: **204 testes** (`tests/test_gold_*.py`). Bronze real × Gold conferidas pelo oráculo: 144 municípios;
+triênio pós-neonatal **1.087**, neonatal precoce **1.472**, nascidos **371.017**; contagens e taxas de cada município
+iguais ao recálculo (taxa = arredondamento exato da fração); `pct_dom_sem_rede_agua` = 100 − 100 × 72144/72129 e
+`pct_dom_esgoto_precario` = 100 × Σ(72113, 92858, 72114, 72115, 92861)/46292 iguais ao arredondamento exato em todos os
+144 municípios; quartis = `NTILE` do oráculo (36 × 4 nas duas exposições; Vigia 54,6324% → Q2, Cumaru do Norte
+54,6332% → Q3); grupos COSANPA 51, municipal 46, privada 18, mais de um 1 (Breu Branco), sem informação 28. Todos os
+números de `lauda/08` (panorama, tabelas por quartil, Belém, cruzamento de quartis, tabela de H3, Tabela 1) e das
+decisões 34–44 de `lauda/09` batem com o banco.
+
+Defeitos e observações (nenhum bloqueia; nenhum muda resultado na Bronze atual):
+
+- **G1 (latente, robustez).** Se a Silver não tiver **nenhuma linha** das categorias contadas (água sem nenhuma forma
+  fora da rede; esgoto sem nenhum tipo precário), `SUM(...) FILTER (...)` devolve NULL e o percentual 0 vira
+  `ConstraintException` de NOT NULL em vez de `0.00`. Não ocorre no pipeline porque a validação de cobertura da Silver
+  exige todas as categorias (com 0). Reprodução: `test_percentual_zero_sem_linhas_das_categorias_contadas` (`xfail`
+  estrito; ao corrigir com `COALESCE(SUM(...) FILTER (...), 0)`, o marcador precisa sair).
+- **O1.** A validação `conservacao_de_totais` soma a Gold a partir de um dicionário por município: uma linha repetida
+  no fato não altera o total "gold" do relatório. A PK impede a duplicata e `uma_linha_por_municipio` a acusa (teste
+  "linha repetida" de `test_validacao_isolada_sem_restricoes_do_banco`), então é só defesa em profundidade.
+- **O2 (= D3 do reviewer).** As medianas do panorama da `lauda/08` e do relatório são o `MEDIAN` do DuckDB sobre
+  `DECIMAL(…,2)`, que descarta a 3.ª casa: taxa pós-neonatal 2,595 → 2,59 e esgoto 76,735 → 76,73 (pela regra do
+  projeto seriam 2,60 e 76,74). O teste do panorama confere o valor do DuckDB e que ele difere do exato em < 0,01.
+- **O3 (= C3 do reviewer).** `n_quantis` ≠ 4 e ids fora de 1–5 passam pelo `load_config` e só falham na carga com
+  `ConstraintException`; a falha é segura (`test_n_quantis_acima_do_ddl_falha_sem_gravar`: nenhum esquema gravado).
+- **O4 (= D2 do reviewer, confirmado).** "Q4 − Q1" da `lauda/08` e da Tabela 2 do notebook é a diferença das taxas já
+  arredondadas: água −0,47 e +0,67, mas as diferenças exatas são −0,4753 e +0,6775 (−0,48 e +0,68). O teste confere a
+  convenção atual (lauda = notebook); se a correção mudar as duas, o teste precisa acompanhar.
+
+Mutação dirigida (cópia do projeto no scratchpad, `src/` e notebook do repositório intocados; Bronze real por link
+simbólico): **75 mutantes, 73 mortos** (2.ª rodada depois de dois testes novos). Mortos: água/esgoto com a marcação
+invertida; quartis pelo valor arredondado (água e esgoto, mortos pelos pares "Vigia × Cumaru" sintéticos), desempate
+invertido ou ausente, quartil invertido ou da exposição errada; taxa 0 sem NV, taxa e percentual truncados,
+multiplicador fixo; componentes trocados ou com o tardio; mais de um prestador só acima de 2, sem SINISA ↔ mais de um,
+contagem de naturezas em vez de prestadores; checagens de natureza, domicílios, componentes e Silver incompleta
+desligadas; `COALESCE` de NV e óbitos removido; contagem de inserção ignorada; NV de 2 anos (na carga e na validação);
+nome em maiúsculas; ids dos grupos deslocados; DDL sem `DROP`, sem índice, sem FK, `DOUBLE` no percentual, CHECK
+0–1000, taxa `NOT NULL`, sem `UNIQUE`, comentário alterado, CHECK de outra UF; commit com validação falhando, falha sem
+erro, relatório "ok" ou "esquema_gravado" na falha, sem `check_silver`; cada validação neutralizada (linhas, conservação
+só por total, percentual até 1000 ou NULL aceito, quantis sem ordem/balanço/domínio/tolerância, taxas sem divergência ou
+sem nulas, órfãos, sigla nunca ou só não nula, soma dos grupos), `INNER JOIN` nos grupos vazios, resumo do PA com
+multiplicador errado, erro sem o resumo da falha; config com natureza repetida, regra única relaxada, `n_quantis` 1,
+`naturezas` fora da regra; notebook lendo a Silver, sem o contraste neonatal precoce, conexão de escrita, `scipy`, sem o
+n por grupo na Figura 5. Dois precisaram de teste novo: quartil do esgoto pelo arredondado (par quase empatado também no
+esgoto) e domínio dos quantis (quartil fora de 1–4 com tamanhos ainda aceitos). **Sobreviventes (equivalentes):** tirar
+`AND p.n = 1` da junção natureza → grupo (o `CASE` testa `p.n > 1` antes de usar a natureza) e tirar o `rollback`
+explícito no erro (fechar a conexão sem `commit` já desfaz a transação no DuckDB, como na Silver).

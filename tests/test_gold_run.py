@@ -332,6 +332,16 @@ def test_agregacao_gold__municipio_com_dois_prestadores(gold_env: Factory) -> No
              (cod(3), "Mais de um prestador")]
 
 
+def test_dois_prestadores_da_mesma_natureza_sao_mais_de_um(gold_env: Factory) -> None:
+    # conta prestadores, não naturezas: duas empresas privadas no mesmo município → "Mais de um prestador"
+    outra_privada = ("Saneamento Norte Ltda.", "SN", "Empresa privada")
+    config = gold_env([Mun(cod(1), "A", prestadores=(PRIVADA, outra_privada)), Mun(cod(2), "B", prestadores=(PRIVADA,))])
+    _run(config)
+    linhas = fato(config.paths.warehouse)
+
+    assert (linhas[cod(1)]["id_tipo_prestador"], linhas[cod(2)]["id_tipo_prestador"]) == (GRUPO_MAIS_DE_UM, GRUPO_PRIVADA)
+
+
 def test_dois_prestadores_com_natureza_nao_mapeada_nao_interrompe(gold_env: Factory) -> None:
     # a regra de natureza só vale para prestador único; com dois, o grupo é "Mais de um prestador"
     consorcio = ("Consórcio Intermunicipal", "CI", "Consórcio público")
@@ -468,35 +478,40 @@ def _quartil_oraculo(valores: dict[str, Fraction], k: int = 4) -> dict[str, int]
     return resultado
 
 
-def _cenario_144() -> tuple[list[Mun], dict[str, Fraction], dict[str, Fraction], dict[str, str]]:
-    """144 municípios com a ordem do percentual diferente da ordem do código, um empate exato na fronteira Q1/Q2 da
-    água e na Q3/Q4 do esgoto, e o par "Vigia × Cumaru do Norte" na fronteira Q2/Q3 da água: valores exatos
-    diferentes (43,8324% e 43,8332%) que viram o mesmo 43,83 depois de arredondados, com o menor valor exato no
-    código maior — ordenar pelo valor arredondado trocaria os dois de quartil."""
+def _par_quase_empatado(rank: dict[int, int], menor: int, maior: int) -> dict[str, str]:
+    """Garante que quem recebe o rank `menor` (menor valor exato do par) tenha o código MAIOR; devolve o par."""
+    quem = {r: i for i, r in rank.items()}
+    if quem[menor] < quem[maior]:
+        rank[quem[menor]], rank[quem[maior]] = maior, menor
+    return {"vigia": cod(max(quem[menor], quem[maior])), "cumaru": cod(min(quem[menor], quem[maior]))}
+
+
+def _cenario_144() -> tuple[list[Mun], dict[str, Fraction], dict[str, Fraction], dict[str, dict[str, str]]]:
+    """144 municípios com a ordem do percentual diferente da ordem do código; um empate exato na fronteira Q1/Q2 da
+    água e na Q3/Q4 do esgoto; e um par "Vigia × Cumaru do Norte" em cada exposição (fronteira Q2/Q3 da água e Q1/Q2
+    do esgoto): valores exatos diferentes (43,8324% e 43,8332%; 27,6324% e 27,6332%) que viram o mesmo valor depois
+    de arredondados, com o menor valor exato no código maior — ordenar pelo valor arredondado trocaria os dois de
+    quartil."""
     total = 1_000_000
     pct_agua = [Fraction(6, 10) * r + 1 for r in range(144)]           # 1,0% … 86,8%, passo 0,6
     pct_agua[35] = pct_agua[36]                                          # empate exato na fronteira Q1/Q2
     pct_agua[71], pct_agua[72] = Fraction(438324, 10000), Fraction(438332, 10000)
-    pct_esg = [Fraction(5, 10) * r + 10 for r in range(144)]
+    pct_esg = [Fraction(5, 10) * r + 10 for r in range(144)]             # 10,0% … 81,5%, passo 0,5
     pct_esg[107] = pct_esg[108]                                          # empate exato na fronteira Q3/Q4
-    rank_agua = {i: (i * 53) % 144 for i in range(144)}                  # permutação (53 é primo com 144)
-    # quem recebe o rank 71 (menor valor exato do par) precisa ter código MAIOR que quem recebe o 72
-    quem = {r: i for i, r in rank_agua.items()}
-    if quem[71] < quem[72]:
-        rank_agua[quem[71]], rank_agua[quem[72]] = 72, 71
-    nomes = {}
+    pct_esg[35], pct_esg[36] = Fraction(276324, 10000), Fraction(276332, 10000)
+    rank_agua = {i: (i * 53) % 144 for i in range(144)}                  # permutações (53 e 29 são primos com 144)
+    rank_esg = {i: (i * 29 + 7) % 144 for i in range(144)}
+    pares = {"agua": _par_quase_empatado(rank_agua, 71, 72), "esgoto": _par_quase_empatado(rank_esg, 35, 36)}
     muns, agua, esg = [], {}, {}
     for i in range(144):
         c = cod(i)
-        pa, pe = pct_agua[rank_agua[i]], pct_esg[(i * 29 + 7) % 144]
+        pa, pe = pct_agua[rank_agua[i]], pct_esg[rank_esg[i]]
         sem_rede, precario = int(pa * total / 100), int(pe * total / 100)
         assert Fraction(sem_rede * 100, total) == pa and Fraction(precario * 100, total) == pe
         agua[c], esg[c] = pa, pe
         muns.append(Mun(c, f"Município {i}", agua={AGUA_REDE: total - sem_rede, AGUA_POCO: sem_rede},
                         esgoto={ESG_REDE: total - precario, ESG_FOSSA_RUDIMENTAR: precario}))
-        nomes[c] = f"Município {i}"
-    par = {"vigia": cod(max(quem[71], quem[72])), "cumaru": cod(min(quem[71], quem[72]))}
-    return muns, agua, esg, par
+    return muns, agua, esg, pares
 
 
 def test_agregacao_gold__quartis_balanceados_e_deterministicos(gold_env: Factory) -> None:
@@ -524,19 +539,26 @@ def test_agregacao_gold__quartis_balanceados_e_deterministicos(gold_env: Factory
     assert [q["municipios"] for q in quantis["detalhe"]["quartil_sem_rede_agua"]["por_quantil"]] == [36] * 4
 
 
-def test_quartil_usa_o_valor_exato_e_nao_o_arredondado__caso_vigia_cumaru(gold_env: Factory) -> None:
-    muns, agua, _, par = _cenario_144()
+@pytest.mark.parametrize(("exposicao", "pct", "quartil", "arredondado", "quartis"), [
+    ("agua", "pct_dom_sem_rede_agua", "quartil_sem_rede_agua", Decimal("43.83"), (2, 3)),
+    ("esgoto", "pct_dom_esgoto_precario", "quartil_esgoto_precario", Decimal("27.63"), (1, 2)),
+])
+def test_quartil_usa_o_valor_exato_e_nao_o_arredondado__caso_vigia_cumaru(
+    gold_env: Factory, exposicao: str, pct: str, quartil: str, arredondado: Decimal, quartis: tuple[int, int]
+) -> None:
+    muns, agua, esg, pares = _cenario_144()
+    valores, par = (agua if exposicao == "agua" else esg), pares[exposicao]
     config = gold_env(muns)
     _run(config)
     linhas = fato(config.paths.warehouse)
     vigia, cumaru = linhas[par["vigia"]], linhas[par["cumaru"]]
 
-    assert vigia["pct_dom_sem_rede_agua"] == cumaru["pct_dom_sem_rede_agua"] == Decimal("43.83")
-    assert agua[par["vigia"]] < agua[par["cumaru"]] and par["vigia"] > par["cumaru"]
-    assert (vigia["quartil_sem_rede_agua"], cumaru["quartil_sem_rede_agua"]) == (2, 3)
+    assert vigia[pct] == cumaru[pct] == arredondado
+    assert valores[par["vigia"]] < valores[par["cumaru"]] and par["vigia"] > par["cumaru"]
+    assert (vigia[quartil], cumaru[quartil]) == quartis
     # pelo valor arredondado (com desempate pelo código) os dois trocariam: é o que o teste protege
-    arredondado = _quartil_oraculo({c: Fraction(str(_half_up(v))) for c, v in agua.items()})
-    assert (arredondado[par["vigia"]], arredondado[par["cumaru"]]) == (3, 2)
+    pelo_arredondado = _quartil_oraculo({c: Fraction(str(_half_up(v))) for c, v in valores.items()})
+    assert (pelo_arredondado[par["vigia"]], pelo_arredondado[par["cumaru"]]) == quartis[::-1]
 
 
 def test_empate_exato_desempata_pelo_codigo(gold_env: Factory) -> None:
@@ -711,6 +733,18 @@ def test_excecao_no_meio_da_carga_desfaz_a_transacao(gold_env: Factory, monkeypa
     assert config.gold_report_file.read_bytes() == relatorio_antes
 
 
+def test_contagem_de_insercao_divergente_levanta_gold_load_error() -> None:
+    from src.gold.load import GoldLoadError, _insert, apply_schema
+
+    con = duckdb.connect()
+    try:
+        apply_schema(con)
+        with pytest.raises(GoldLoadError, match=r"gold\.dim_municipio: 1 linhas gravadas, 2 esperadas"):
+            _insert(con, "dim_municipio", 2, "INSERT INTO gold.dim_municipio VALUES ('1500107', 'Abaetetuba')")
+    finally:
+        con.close()
+
+
 def test_gold_sem_banco_falha_com_mensagem_clara(gold_env: Factory) -> None:
     config = gold_env(_mini())
     config.paths.warehouse.unlink()
@@ -720,7 +754,8 @@ def test_gold_sem_banco_falha_com_mensagem_clara(gold_env: Factory) -> None:
     assert not config.paths.warehouse.exists()
 
 
-@pytest.mark.parametrize("tabela", ["nascido_vivo", "municipio_prestador_agua", "faixa_idade_obito"])
+@pytest.mark.parametrize("tabela", ["nascido_vivo", "municipio_prestador_agua", "obito_infantil",
+                                    "censo_domicilio_esgoto"])
 def test_silver_incompleta_falha_nomeando_a_tabela(gold_env: Factory, tabela: str) -> None:
     config = gold_env(_mini())
     con = duckdb.connect(str(config.paths.warehouse))
@@ -816,17 +851,21 @@ def test_validacao_isolada_reprova_o_defeito(gold_env: Factory, descricao: str, 
                             f"WHERE cod_municipio = '{cod(1)}'", {"percentuais_entre_0_e_100"}),
     ("percentual nulo", f"UPDATE gold.fato_saneamento_mortalidade SET pct_dom_sem_rede_agua = NULL "
                         f"WHERE cod_municipio = '{cod(1)}'", {"percentuais_entre_0_e_100"}),
-    ("quartil fora do domínio", f"UPDATE gold.fato_saneamento_mortalidade SET quartil_sem_rede_agua = 5 "
-                                f"WHERE cod_municipio = '{cod(6)}'", {"quantis_balanceados_e_ordenados"}),
+    # NTILE(4) em 6: Q1 = {1, 2}, Q2 = {3, 4}, Q3 = {5}, Q4 = {6}; tirar o município 1 do Q1 deixa os tamanhos
+    # 1, 2, 1, 1 (ainda "balanceados" e ordenados): só a checagem de domínio reprova
+    ("quartil 5 fora do domínio", f"UPDATE gold.fato_saneamento_mortalidade SET quartil_sem_rede_agua = 5 "
+                                  f"WHERE cod_municipio = '{cod(1)}'", {"quantis_balanceados_e_ordenados"}),
+    ("quartil 0 fora do domínio", f"UPDATE gold.fato_saneamento_mortalidade SET quartil_esgoto_precario = 0 "
+                                  f"WHERE cod_municipio = '{cod(1)}'", {"quantis_balanceados_e_ordenados"}),
     ("FK órfã de grupo", f"UPDATE gold.fato_saneamento_mortalidade SET id_tipo_prestador = 9 "
                          f"WHERE cod_municipio = '{cod(1)}'", {"sem_fk_orfa", "municipios_por_grupo_somam_esperado"}),
     ("FK órfã de município", f"UPDATE gold.fato_saneamento_mortalidade SET cod_municipio = '1599999' "
                              f"WHERE cod_municipio = '{cod(1)}'",
      {"sem_fk_orfa", "uma_linha_por_municipio", "conservacao_de_totais"}),
+    # (a conservação compara por município num dicionário e não vê a duplicata: quem a pega é uma_linha_por_municipio)
     ("linha repetida", f"INSERT INTO gold.fato_saneamento_mortalidade SELECT * FROM gold.fato_saneamento_mortalidade "
                        f"WHERE cod_municipio = '{cod(2)}'",
-     {"uma_linha_por_municipio", "municipios_por_grupo_somam_esperado", "conservacao_de_totais",
-      "quantis_balanceados_e_ordenados"}),
+     {"uma_linha_por_municipio", "municipios_por_grupo_somam_esperado", "quantis_balanceados_e_ordenados"}),
     ("município ausente", f"DELETE FROM gold.fato_saneamento_mortalidade WHERE cod_municipio = '{cod(6)}'",
      {"uma_linha_por_municipio", "municipios_por_grupo_somam_esperado", "conservacao_de_totais",
       "quantis_balanceados_e_ordenados"}),

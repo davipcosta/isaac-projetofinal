@@ -9,8 +9,8 @@ Estado em 2026-12-01 (sessão na web, claude.ai/code; branch `claude/bronze-inge
 | `setup-projeto` | ✅ auditada e **arquivada** (`openspec/changes/archive/2026-12-01-setup-projeto/`) |
 | `ingestao-bronze` | ✅ re-auditada e **arquivada** (`openspec/changes/archive/2026-12-01-ingestao-bronze/`). Bronze recoletada na web em 2026-12-01 19:04Z (bytes iguais aos auditados) e **versionada** em `data/bronze/` (`.gitattributes` com `-text`). Ressalvas abertas (⚠️, sem bloqueio): R1 ganho do benchmark como faixa 1,3–1,6×; R2 teste `git check-attr` do `.gitattributes`; R3 testes de log (ANSI, `quiet_jupyter_logs`, `KERNEL_ARGUMENTS`, `display_path`); R4 5 logs de erro com caminho absoluto — ver `lauda/auditoria/AUDITORIA_ingestao-bronze.md` |
 | `limpeza-silver` | ✅ re-auditada e **arquivada** (`openspec/changes/archive/2026-12-02-limpeza-silver/`); 12 tabelas em 3FN no schema `silver`. Ressalvas abertas: O1 ramo inalcançável em `sinisa.py:71`; O3 notebook `02_silver` com campo `"V"` e caminhos fixos (só exibição). **Pendente com o usuário:** alinhar o `CLAUDE.md` sobre `..`/`...`/`X` do SIDRA (spec manda parar a camada) |
-| `agregacao-gold` | spec aprovada pelo reviewer (com ressalvas já incorporadas) — falta implementar |
-| `testes-e-auditoria-final` | spec revisada de novo na web (2ª rodada, ⚠️ C1–C14 aplicadas: `lauda/auditoria/REVISAO_SPEC_testes-e-auditoria-final.md`) — falta implementar |
+| `agregacao-gold` | ⚠️ auditada (sem ❌) e **arquivada** (`openspec/changes/archive/2026-12-02-agregacao-gold/`); 3 tabelas no schema `gold`, notebook `03_gold`, `lauda/08`. Ressalvas G1, D2, D3, C3, C5, C6 vão para a rodada do coder da `testes-e-auditoria-final` |
+| `testes-e-auditoria-final` | spec revisada de novo na web (2ª rodada, ⚠️ C1–C14 aplicadas: `lauda/auditoria/REVISAO_SPEC_testes-e-auditoria-final.md`) — em implementação |
 
 Decisões já tomadas (não reabrir): tema 3, pergunta e hipóteses em `lauda/01_objetivo_e_recorte.md`; nada de DATASUS;
 DuckDB; **um notebook por camada** (`01_bronze`, `02_silver`, `03_gold`) chamando o código de `src/`.

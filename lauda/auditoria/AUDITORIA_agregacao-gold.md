@@ -86,3 +86,13 @@ Ressalvas a registrar, sem nova rodada:
 - **C5**: Gold importa as primitivas de relatório de `src.silver.quality`.
 - **C6**: shim `src/silver/db.py` mantido só por causa de testes.
 - **T1**: suíte do tester incompleta no momento da auditoria; o archive depende dela completa e verde.
+
+## Fechamento de T1 (orquestrador, 2026-12-02)
+
+Suíte de aceitação do tester entregue e verde: `make test` 803 passed, 2 skipped, 2 xfailed; `make test-all` 862
+passed, 2 skipped, 2 xfailed; cobertura de `src/gold/` 100 %; mutação 73/75 (2 equivalentes). Todos os cenários da
+spec têm `test_agregacao_gold__<cenario>`. O tester achou o defeito latente **G1** (`SUM … FILTER` sem `COALESCE` em
+`src/gold/load.py` → NOT NULL em vez de 0,00 quando a Silver não tem nenhuma linha das categorias contadas; inalcançável
+no pipeline porque a validação de cobertura da Silver exige todas as categorias), marcado como `xfail` estrito, e
+confirmou D2, D3 e C3. Condição de archive atendida. G1, D2, D3, C3, C5 e C6 seguem para a rodada do coder da
+`testes-e-auditoria-final` e serão conferidos na auditoria final.

@@ -263,3 +263,37 @@ def test_tabelas_tem_comentario(con: duckdb.DuckDBPyConnection) -> None:
 
     assert set(comentarios) == TABELAS
     assert all(c and c.strip() for c in comentarios.values())
+
+
+# --- Utilitários movidos para src/utils/db.py (ajuste do coder nesta change) ---------------------------------------
+
+
+def test_src_silver_db_reexporta_os_utilitarios_de_src_utils_db() -> None:
+    import src.silver.db as antigo
+    import src.utils.db as novo
+
+    for nome in ("execute", "fetch_all", "fetch_dicts", "fetch_frame", "scalar"):
+        assert getattr(antigo, nome) is getattr(novo, nome), nome
+    assert set(antigo.__all__) == {"execute", "fetch_all", "fetch_dicts", "fetch_frame", "scalar"}
+
+
+def test_silver_e_gold_importam_de_src_utils_db() -> None:
+    for modulo in ("silver/load.py", "silver/quality.py", "gold/load.py", "gold/quality.py"):
+        texto = (PROJECT_ROOT / "src" / modulo).read_text(encoding="utf-8")
+        assert "from src.utils.db import" in texto, modulo
+        assert "from src.silver.db import" not in texto, modulo
+
+
+def test_utils_db_consome_o_resultado() -> None:
+    con = duckdb.connect()
+    try:
+        execute(con, "CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1), (2)")
+        assert fetch_dicts(con, "SELECT x FROM t WHERE x > $m ORDER BY x", {"m": 0}) == [{"x": 1}, {"x": 2}]
+        from src.utils.db import fetch_frame, scalar
+        assert scalar(con, "SELECT COUNT(*) FROM t") == 2
+        assert scalar(con, "SELECT x FROM t WHERE x > 5") is None
+        assert fetch_frame(con, "SELECT x FROM t ORDER BY x")["x"].tolist() == [1, 2]
+        execute(con, "INSERT INTO t VALUES (?)", [3])  # a conexão não ficou ocupada pelos resultados anteriores
+        assert fetch_all(con, "SELECT SUM(x) FROM t") == [(6,)]
+    finally:
+        con.close()
