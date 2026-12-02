@@ -219,10 +219,11 @@ silver:
 gold:
   relatorio_qualidade: gold_qualidade.json   # gravado em paths.reports
   multiplicador_taxa: 1000                   # taxas por 1.000 nascidos vivos
-  n_quantis: 4                               # quartis das exposições (o DDL restringe os quartis a 1–4)
+  n_quantis: 4                               # quartis das exposições; o DDL restringe os quartis a 1–4, e o config
+                                             # recusa outro valor (ConfigError)
 
-  # Grupos de prestador de água de H3 (gold.dim_tipo_prestador_agua). `id` fixo (o DDL restringe a 1–5), na ordem de
-  # apresentação. Regras:
+  # Grupos de prestador de água de H3 (gold.dim_tipo_prestador_agua). `id` fixo, na ordem de apresentação (o DDL
+  # restringe a 1–5, e o config recusa id fora disso). Regras:
   #   natureza       — o município tem um único prestador no SINISA, com natureza jurídica em `naturezas`;
   #   mais_de_um     — o município tem mais de um prestador;
   #   sem_informacao — o município não tem prestador de água no SINISA (ausente da planilha).
@@ -248,3 +249,11 @@ gold:
     - id: 5
       descricao: Sem informação no SINISA 2023
       regra: sem_informacao
+
+# Reprodutibilidade (change testes-e-auditoria-final). Ao fim da camada gold o pipeline grava a impressão digital da
+# Gold (sha256 por tabela e global sobre uma serialização canônica; src/gold/fingerprint.py) em paths.reports.
+# `make reproduce` (python -m src.gold.fingerprint --reproduzir) compara a Gold reconstruída do zero com a referência
+# versionada, que também lista o sha256 de cada arquivo da Bronze usado para obtê-la.
+reproducao:
+  impressao_digital: gold_fingerprint.json   # gravado em paths.reports
+  referencia: lauda/reproducao.json          # versionado (data/reports não é); relativo à raiz do projeto

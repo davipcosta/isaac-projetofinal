@@ -436,3 +436,37 @@ n por grupo na Figura 5. Dois precisaram de teste novo: quartil do esgoto pelo a
 esgoto) e domínio dos quantis (quartil fora de 1–4 com tamanhos ainda aceitos). **Sobreviventes (equivalentes):** tirar
 `AND p.n = 1` da junção natureza → grupo (o `CASE` testa `p.n > 1` antes de usar a natureza) e tirar o `rollback`
 explícito no erro (fechar a conexão sem `commit` já desfaz a transação no DuckDB, como na Silver).
+
+### `testes-e-auditoria-final` (capability `reprodutibilidade`) — rodada do coder
+
+Esta seção é **provisória**: registra o estado depois da implementação do coder (tasks 1.1–1.3 e as ressalvas G1, D2,
+D3, C3, C5, C6 e O1). A suíte de aceitação desta change (testes de 1.x sobre Golds sintéticas e `tests/integration/`
+da task 2.1) é do tester; quando ela entrar, a tabela abaixo é refeita com o resultado final de `make test-all`.
+
+Ressalvas das auditorias anteriores resolvidas nesta rodada (decisões 46–49 de `09_registro_decisoes.md`):
+
+- **G1** (`COALESCE` no numerador dos percentuais): os 2 casos de `test_percentual_zero_sem_linhas_das_categorias_contadas`
+  passam e o marcador `xfail` foi retirado.
+- **O4/D2** (Q4 − Q1 sobre as taxas exatas): `lauda/08` e a Tabela 2 do notebook passam a −0,48 e +0,68 (água).
+- **O2/D3** (mediana única: `MEDIAN(CAST(col AS DOUBLE))`, 2 casas meio para cima na apresentação): panorama da
+  `lauda/08` com 2,60 e 76,74; o relatório guarda 2,595 e 76,735.
+- **O3/C3** (`n_quantis` ≠ 4 ou id de grupo fora de 1–5 → `ConfigError` no `load_config`).
+- **C5** (primitivas de relatório em `src/utils/quality.py`) e **C6** (`src/silver/db.py` removido; os testes importam
+  `src.utils.db`), sem mudança de comportamento. **O1 da Silver**: o ramo inalcançável de `sinisa.py` ficou com
+  `# pragma: no cover` e comentário explicando por quê.
+
+| Comando (2026-12-02, Python 3.12, pytest 9.2.0, DuckDB 2.0.1) | Resultado |
+|---|---|
+| `make test` | 803 passed, **2 failed**, 2 skipped, 59 deselected |
+| `.venv/bin/python -m pytest --cov=src --cov-report=term-missing` (= `make test-all` com cobertura) | 859 passed, **5 failed**, 2 skipped; cobertura de `src/` **95 %** (2.562 instruções, 135 não cobertas; `src/gold/fingerprint.py` 51 %, à espera dos testes do tester) |
+
+Os 2 pulados são os mesmos de antes (root lê arquivo sem permissão). As 5 falhas são testes que conferiam o
+comportamento antigo e precisam ser atualizados pelo tester:
+
+| Teste | Por que falha agora |
+|---|---|
+| `test_gold_run.py::test_n_quantis_acima_do_ddl_falha_sem_gravar` | esperava `ConstraintException` na carga com `n_quantis: 5`; agora o `load_config` recusa antes, com `ConfigError` (C3) |
+| `test_gold_schema.py::test_src_silver_db_reexporta_os_utilitarios_de_src_utils_db` | importa `src.silver.db`, removido (C6) |
+| `test_gold_real.py::test_numeros_do_panorama_da_lauda_08_batem_com_o_banco` | conferia as medianas do `MEDIAN` sobre DECIMAL (2,59; 76,73); a `lauda/08` passou ao método único (2,60; 76,74) (D3) |
+| `test_gold_real.py::test_tabelas_por_quartil_da_lauda_08_batem_com_o_banco[quartil_sem_rede_agua…]` | conferia Q4 − Q1 sobre as taxas arredondadas (−0,47); a `lauda/08` passou à diferença exata (−0,48) (D2) |
+| `test_project_files.py::test_execucao_pipeline__instalacao_do_zero` (integration) | roda `make test` num clone e herda as 2 falhas unitárias acima |

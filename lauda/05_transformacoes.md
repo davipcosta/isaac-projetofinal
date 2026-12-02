@@ -163,7 +163,7 @@ A Gold (`src/gold/`, executada por `make run` ou `python -m src.pipeline --camad
 e reconstrói o esquema `gold` (3 tabelas; ver `04_modelagem_dados.md`). Toda regra está na seção `gold` do
 `config.yaml` (multiplicador das taxas, número de quantis, grupos de prestador e a natureza jurídica de cada grupo); o
 código não tem rótulos de grupo nem naturezas fixos. As hipóteses operacionais de cada agregação e junção estão em
-`09_registro_decisoes.md` (decisões 34–45).
+`09_registro_decisoes.md` (decisões 34–45; ajustes da change `testes-e-auditoria-final` nas decisões 46–51).
 
 ### Passo a passo
 
@@ -181,21 +181,33 @@ código não tem rótulos de grupo nem naturezas fixos. As hipóteses operaciona
    cada uma, as contagens por tabela, os municípios por grupo de prestador e os totais do Pará. Se uma falhar, faz
    `ROLLBACK` (o esquema `gold` anterior fica) e termina com erro que nomeia as validações (e, na da sigla, o prestador);
    senão, `COMMIT`.
+4. **Grava a impressão digital** (`fingerprint.py`) depois do `COMMIT`: sha256 de cada tabela do esquema `gold` sobre uma
+   serialização canônica (linhas ordenadas pela PK, colunas na ordem do DDL, DECIMAL com a escala do tipo, NULL como
+   `null`) e sha256 global, em `paths.reports/reproducao.impressao_digital` (= `data/reports/gold_fingerprint.json`),
+   com a versão do DuckDB e o sha256 do manifesto da Bronze fora do hash (decisão 50).
 
-Duas execuções seguidas sobre a mesma Silver produzem tabelas idênticas: o esquema é recriado do zero, as linhas são
-inseridas ordenadas pela PK, os ids dos grupos são fixos e os quartis têm desempate pelo código do município.
+Duas execuções seguidas sobre a mesma Silver produzem tabelas idênticas (mesma impressão digital): o esquema é
+recriado do zero, as linhas são inseridas ordenadas pela PK, os ids dos grupos são fixos e os quartis têm desempate
+pelo código do município. `make reproduce` confere isso de ponta a ponta contra a referência versionada
+`lauda/reproducao.json` (decisão 51).
 
 ### Agregações e cálculos
 
 | Coluna(s) | Regra | Decisão |
 |---|---|---|
-| `pct_dom_sem_rede_agua` | 100 × domicílios das formas **sem** a marcação `rede_geral_principal` ÷ total do município (soma das 15 folhas) | 34 |
-| `pct_dom_esgoto_precario` | 100 × domicílios dos 5 tipos com `precario = true` ÷ total do município (soma das 8 folhas) | 34 |
+| `pct_dom_sem_rede_agua` | 100 × domicílios das formas **sem** a marcação `rede_geral_principal` ÷ total do município (soma das 15 folhas); sem nenhuma linha dessas formas o numerador é 0 (`COALESCE`) | 34, 46 |
+| `pct_dom_esgoto_precario` | 100 × domicílios dos 5 tipos com `precario = true` ÷ total do município (soma das 8 folhas); sem nenhuma linha desses tipos o numerador é 0 (`COALESCE`) | 34, 46 |
 | arredondamento | cálculo em `DOUBLE`; gravação com `CAST(ROUND(valor, 2) AS DECIMAL(5,2))` (percentuais) ou `DECIMAL(7,2)` (taxas), meio para longe do zero | 35 |
 | `quartil_sem_rede_agua`, `quartil_esgoto_precario` | `NTILE(4) OVER (ORDER BY percentual exato, cod_municipio)`: 36 municípios por quartil, 1 = menor percentual | 36 |
 | `nascidos_vivos`, `obitos_neonatal_precoce`, `obitos_pos_neonatal` | soma de 2021, 2022 e 2023 (todos os anos da Silver) por município | 37 |
 | `tx_mort_neonatal_precoce`, `tx_mort_pos_neonatal` | óbitos × `gold.multiplicador_taxa` (1.000) ÷ nascidos vivos; NULL se não houver nascidos vivos | 38, 39 |
 | `id_tipo_prestador` | 0 prestadores no SINISA → "Sem informação no SINISA 2023"; > 1 → "Mais de um prestador"; 1 → grupo da natureza jurídica (Sociedade de economia mista → COSANPA; Município ou Autarquia → Serviço municipal; Empresa privada → Empresa privada) | 40–43 |
+| limites do DDL | `gold.n_quantis` tem de ser 4 e os ids de `gold.grupos_prestador` têm de estar em 1–5 (os CHECKs do `schema.sql`); outro valor para em `load_config` com `ConfigError` que nomeia a chave | 49 |
+
+**Medianas** (relatório, notebook e `08_resultados_gold.md`, um único método; decisão 48): média dos dois valores
+centrais dos valores gravados na Gold (144 é par), calculada em DOUBLE (`MEDIAN(CAST(col AS DOUBLE))`); o relatório
+a guarda com 3 casas (exata: 2,595) e o notebook e a `lauda/` a apresentam com 2 casas, meio para cima (2,60). O
+`MEDIAN` direto sobre o DECIMAL truncaria a 3.ª casa (2,59).
 
 ### Validações (relatório `data/reports/gold_qualidade.json`)
 
@@ -203,9 +215,9 @@ inseridas ordenadas pela PK, os ids dos grupos são fixos e os quartis têm dese
 |---|---|
 | `uma_linha_por_municipio` | 144 linhas no fato, 144 códigos distintos, 144 em `dim_municipio` e em `silver.municipio` |
 | `conservacao_de_totais` | anos 2021–2023 somados; NV 371.017, neonatal precoce 1.472, pós-neonatal 1.087 — iguais na Silver e na Gold, 0 municípios divergentes |
-| `percentuais_entre_0_e_100` | 0 fora de 0–100; água 7,09–96,92 (mediana 54,63); esgoto 9,45–99,45 (mediana 76,73) |
+| `percentuais_entre_0_e_100` | 0 fora de 0–100; água 7,09–96,92 (mediana 54,63); esgoto 9,45–99,45 (mediana 76,735 → 76,74) |
 | `quantis_balanceados_e_ordenados` | 36 municípios em cada quartil das duas exposições; nenhum quartil com percentual acima do mínimo do seguinte |
-| `taxas_coerentes` | 0 nascidos vivos em nenhum município → 0 taxas NULL; 0 taxas divergentes do recálculo |
+| `taxas_coerentes` | 0 nascidos vivos em nenhum município → 0 taxas NULL; 0 taxas divergentes do recálculo; medianas municipais: pós-neonatal 2,595 → 2,60, neonatal precoce 3,26 |
 | `sem_fk_orfa` | 0 órfãos nas duas FKs |
 | `sigla_exigida_por_natureza` | 1 prestador "Sociedade de economia mista" (Companhia de Saneamento do Pará), sigla COSANPA |
 | `municipios_por_grupo_somam_esperado` | 51 + 46 + 18 + 1 + 28 = 144 |

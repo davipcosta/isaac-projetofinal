@@ -1,7 +1,7 @@
 """Carregamento e validação do `config.yaml` do pipeline.
 
 Todos os parâmetros do pipeline (caminhos, HTTP, paralelismo, benchmark, notebooks, fontes, regras de limpeza da
-Silver e de agregação da Gold) vêm de um único arquivo
+Silver e de agregação da Gold, impressão digital e referência de reprodução) vêm de um único arquivo
 YAML. Este módulo o converte em dataclasses congeladas, resolve os caminhos relativos contra o diretório do
 arquivo (raiz do projeto) e valida as chaves obrigatórias, levantando `ConfigError` com o nome da chave
 ausente ou inválida.
@@ -358,6 +358,14 @@ REGRA_SEM_INFORMACAO: str = "sem_informacao"
 REGRAS_GRUPO_PRESTADOR: tuple[str, ...] = (REGRA_NATUREZA, REGRA_MAIS_DE_UM, REGRA_SEM_INFORMACAO)
 """Regras aceitas em `gold.grupos_prestador[].regra`."""
 
+N_QUANTIS_DDL_GOLD: int = 4
+"""Número de quantis aceito pelo DDL da Gold: `src/gold/schema.sql` restringe `quartil_sem_rede_agua` e
+`quartil_esgoto_precario` a 1–4 (CHECK). `gold.n_quantis` precisa ser igual a ele."""
+
+ID_GRUPO_MAX_DDL_GOLD: int = 5
+"""Maior id de grupo de prestador aceito pelo DDL da Gold: `src/gold/schema.sql` restringe
+`dim_tipo_prestador_agua.id_tipo_prestador` a 1–5 (CHECK). Os ids de `gold.grupos_prestador` ficam nesse intervalo."""
+
 
 @dataclass(frozen=True)
 class GrupoPrestador:
@@ -413,6 +421,19 @@ class GoldConfig:
 
 
 @dataclass(frozen=True)
+class ReproducaoConfig:
+    """Impressão digital da Gold e referência de reprodução (seção `reproducao` do `config.yaml`).
+
+    Attributes:
+        impressao_digital: Nome do arquivo da impressão digital da Gold, gravado em `paths.reports` ao fim da camada.
+        referencia: Caminho absoluto da referência versionada (`lauda/reproducao.json`), usada por `make reproduce`.
+    """
+
+    impressao_digital: str
+    referencia: Path
+
+
+@dataclass(frozen=True)
 class Config:
     """Configuração completa e validada do pipeline.
 
@@ -427,6 +448,7 @@ class Config:
         sources: Fontes de dados, na ordem em que aparecem no arquivo.
         silver: Regras de limpeza e validação da camada Silver.
         gold: Regras de agregação e validação da camada Gold.
+        reproducao: Arquivo da impressão digital da Gold e referência de reprodução.
     """
 
     root: Path
@@ -439,6 +461,7 @@ class Config:
     sources: tuple[SourceConfig, ...]
     silver: SilverConfig
     gold: GoldConfig
+    reproducao: ReproducaoConfig
 
     @property
     def log_file(self) -> Path:
@@ -454,6 +477,11 @@ class Config:
     def gold_report_file(self) -> Path:
         """Caminho absoluto do relatório da Gold (`paths.reports` / `gold.relatorio_qualidade`)."""
         return self.paths.reports / self.gold.relatorio_qualidade
+
+    @property
+    def fingerprint_file(self) -> Path:
+        """Caminho absoluto da impressão digital da Gold (`paths.reports` / `reproducao.impressao_digital`)."""
+        return self.paths.reports / self.reproducao.impressao_digital
 
     def source(self, source_id: str) -> SourceConfig:
         """Devolve a fonte declarada com o id dado.
@@ -501,6 +529,7 @@ def load_config(path: str | Path) -> Config:
         sources=sources,
         silver=_parse_silver(_section(raw, "silver"), sources),
         gold=_parse_gold(_section(raw, "gold")),
+        reproducao=_parse_reproducao(_section(raw, "reproducao"), root),
     )
     logger.debug("Configuração carregada de %s", config_path)
     return config
@@ -944,14 +973,25 @@ def _parse_sinisa(section: Mapping[str, Any], prefix: str, sources: tuple[Source
 
 
 def _parse_gold(section: Mapping[str, Any]) -> GoldConfig:
-    """Converte a seção `gold`: relatório, multiplicador das taxas, número de quantis e grupos de prestador."""
+    """Converte a seção `gold`: relatório, multiplicador das taxas, número de quantis e grupos de prestador.
+
+    `n_quantis` e os ids dos grupos são conferidos contra os limites fixos do DDL (`N_QUANTIS_DDL_GOLD`,
+    `ID_GRUPO_MAX_DDL_GOLD`), para que um valor fora deles pare em `load_config` com `ConfigError` que nomeia a chave,
+    em vez de violar um CHECK no meio da carga.
+    """
     prefix = "gold"
     report = _str(section, "relatorio_qualidade", prefix)
     _check_filename(report, f"{prefix}.relatorio_qualidade")
+    n_quantis = _int(section, "n_quantis", prefix, minimum=2)
+    if n_quantis != N_QUANTIS_DDL_GOLD:
+        raise ConfigError(
+            f"A chave '{prefix}.n_quantis' deve ser {N_QUANTIS_DDL_GOLD}: o DDL da Gold (src/gold/schema.sql) restringe "
+            f"os quartis a 1–{N_QUANTIS_DDL_GOLD}; recebido: {n_quantis!r}"
+        )
     return GoldConfig(
         relatorio_qualidade=report,
         multiplicador_taxa=_int(section, "multiplicador_taxa", prefix, minimum=1),
-        n_quantis=_int(section, "n_quantis", prefix, minimum=2),
+        n_quantis=n_quantis,
         grupos_prestador=_parse_grupos(section, f"{prefix}.grupos_prestador"),
     )
 
@@ -998,10 +1038,34 @@ def _parse_grupo(item: Any, key: str) -> GrupoPrestador:
         for extra in ("naturezas", "sigla_exigida"):
             if item.get(extra) is not None:
                 raise ConfigError(f"A chave '{key}.{extra}' só se aplica a grupos com regra '{REGRA_NATUREZA}'")
+    grupo_id = _int(item, "id", key, minimum=1)
+    if grupo_id > ID_GRUPO_MAX_DDL_GOLD:
+        raise ConfigError(
+            f"A chave '{key}.id' deve estar entre 1 e {ID_GRUPO_MAX_DDL_GOLD}: o DDL da Gold (src/gold/schema.sql) "
+            f"restringe id_tipo_prestador a 1–{ID_GRUPO_MAX_DDL_GOLD}; recebido: {grupo_id!r}"
+        )
     return GrupoPrestador(
-        id=_int(item, "id", key, minimum=1),
+        id=grupo_id,
         descricao=_str(item, "descricao", key),
         regra=regra,
         naturezas=naturezas,
         sigla_exigida=sigla,
+    )
+
+
+# --- Seção `reproducao` ----------------------------------------------------------------------------------------
+
+
+def _parse_reproducao(section: Mapping[str, Any], root: Path) -> ReproducaoConfig:
+    """Converte a seção `reproducao`: nome do arquivo da impressão digital (em `paths.reports`) e caminho da
+    referência versionada (relativo à raiz do projeto quando não absoluto)."""
+    prefix = "reproducao"
+    fingerprint = _str(section, "impressao_digital", prefix)
+    _check_filename(fingerprint, f"{prefix}.impressao_digital")
+    reference = Path(_str(section, "referencia", prefix))
+    if reference.suffix != ".json":
+        raise ConfigError(f"A chave '{prefix}.referencia' deve apontar para um arquivo .json, recebido: {str(reference)!r}")
+    return ReproducaoConfig(
+        impressao_digital=fingerprint,
+        referencia=reference if reference.is_absolute() else (root / reference).resolve(),
     )

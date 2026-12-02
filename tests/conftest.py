@@ -93,6 +93,8 @@ BASE_CONFIG: dict[str, Any] = {
     "silver": _repository_silver_section(),
     # Regras da Gold: as mesmas do config.yaml do repositório (change agregacao-gold).
     "gold": _repository_section("gold"),
+    # Impressão digital e referência de reprodução: as mesmas do config.yaml do repositório (testes-e-auditoria-final).
+    "reproducao": _repository_section("reproducao"),
 }
 
 

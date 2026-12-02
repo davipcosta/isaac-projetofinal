@@ -5,8 +5,16 @@ mostrar o que a Gold permite ver para cada hipótese e deixar claro qual anális
 
 Gold construída pela change `agregacao-gold` (`make run`; DDL em `src/gold/schema.sql`) a partir da Silver da Bronze de
 2026-12-01. Vitrine: `notebooks/03_gold.ipynb` (`make notebooks`), que lê **só** o esquema `gold`. Números abaixo
-conferidos contra o banco (`data/warehouse.duckdb`) e o relatório `data/reports/gold_qualidade.json`. Todos são
+conferidos contra o banco (`data/warehouse.duckdb`) e o relatório `data/reports/gold_qualidade.json`. A Gold descrita
+aqui tem hash global `1d8dd5be102496bda19ec7d659de6bc18ff7b5cd3f11d30adb31179764622237` (impressão digital registrada em
+`lauda/reproducao.json`; `make reproduce` confere que uma reexecução do zero chega a ela). Todos os números são
 **descritivos**: nenhum teste estatístico nem modelo foi executado (fora do escopo; ver "Análise seguinte").
+
+**Convenções numéricas.** Taxa agregada e diferença Q4 − Q1 saem das contagens (Σ óbitos ÷ Σ nascidos vivos × 1.000),
+sem arredondar no meio, e só o resultado final é arredondado a 2 casas (decisão 47). Mediana = média dos dois valores
+centrais (quando n é par) dos valores gravados na Gold, calculada em DOUBLE (`MEDIAN(CAST(col AS DOUBLE))` no relatório,
+`median()` do pandas no notebook) e apresentada com 2 casas, meio para cima: 2,595 → 2,60 (decisão 48). O relatório
+guarda a mediana com 3 casas.
 
 ## Tabelas da Gold × hipóteses
 
@@ -51,11 +59,11 @@ daria o mesmo peso a um município com 145 e a outro com 45.770 nascidos vivos.
 | Medida | Valor |
 |---|---|
 | Nascidos vivos registrados (mães residentes) | 371.017 (145 a 45.770 por município; 48 municípios com menos de 1.000) |
-| Óbitos pós-neonatais registrados (28–364 dias) | 1.087 → taxa agregada **2,93** por 1.000 NV (municipal: mín. 0, mediana 2,59, máx. 10,24) |
+| Óbitos pós-neonatais registrados (28–364 dias) | 1.087 → taxa agregada **2,93** por 1.000 NV (municipal: mín. 0, mediana 2,60, máx. 10,24) |
 | Óbitos neonatais precoces registrados (0–6 dias) | 1.472 → taxa agregada **3,97** por 1.000 NV (municipal: mín. 0, mediana 3,26, máx. 12,47) |
 | Municípios com 0 óbito pós-neonatal / com menos de 5 | 17 / 85 |
 | `pct_dom_sem_rede_agua` | mín. 7,09 · mediana 54,63 · máx. 96,92 |
-| `pct_dom_esgoto_precario` | mín. 9,45 · mediana 76,73 · máx. 99,45 |
+| `pct_dom_esgoto_precario` | mín. 9,45 · mediana 76,74 · máx. 99,45 |
 | Grupos de prestador | COSANPA 51 · Serviço municipal 46 · Empresa privada 18 · Mais de um prestador 1 (Breu Branco) · Sem informação no SINISA 2023 28 (soma 144) |
 
 Nenhum município tem 0 nascido vivo no triênio, então nenhuma taxa é NULL. Validações da camada (todas bloqueantes,
@@ -75,8 +83,8 @@ mista" é a COSANPA; soma dos grupos = 144.
 | 4 (pior acesso) | 72,11–96,92 | 76.290 | 2,56 | 4,19 |
 
 - **Não há o gradiente esperado.** A taxa pós-neonatal do quartil de pior acesso (2,56) é **menor** que a do quartil de
-  melhor acesso (3,03): Q4 − Q1 = −0,47 por mil. Os quartis 1 e 2 (melhor acesso) têm as maiores taxas.
-- **Contraste:** a neonatal precoce também não acompanha a exposição (Q4 − Q1 = +0,67, mas Q2 é o maior). Pelo critério
+  melhor acesso (3,03): Q4 − Q1 = −0,48 por mil. Os quartis 1 e 2 (melhor acesso) têm as maiores taxas.
+- **Contraste:** a neonatal precoce também não acompanha a exposição (Q4 − Q1 = +0,68, mas Q2 é o maior). Pelo critério
   de `01_objetivo_e_recorte.md` (gradiente entre quartis e associação mais forte na pós-neonatal do que na neonatal
   precoce), **H1 não é sustentada descritivamente**.
 - O quartil 2 contém Belém (45.770 NV, 12% do Pará; taxa pós-neonatal 4,28). Sem Belém a taxa do Q2 cai para 3,02, igual
@@ -126,7 +134,8 @@ duas exposições juntas (são correlacionadas, mas não redundantes).
 | Mais de um prestador | 1 | 71,87 | 2.222 | 0 | 0,00 |
 | Sem informação no SINISA 2023 | 28 | 57,90 | 33.263 | 95 | 2,86 |
 
-(Medianas como no notebook: pandas, média dos dois valores centrais quando n é par, arredondada a 2 casas.)
+(Medianas pela convenção acima: média dos dois valores centrais quando n é par, 2 casas meio para cima; Serviço
+municipal 38,015 → 38,02 e Empresa privada 59,615 → 59,62.)
 
 - **Escopo do critério:** compara só COSANPA × Serviço municipal × Empresa privada; "Mais de um prestador" (n = 1) e
   "Sem informação" aparecem só por transparência.

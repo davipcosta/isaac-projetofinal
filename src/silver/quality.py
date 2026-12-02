@@ -11,31 +11,29 @@ banco (SQL do DuckDB, dentro da transação da carga) e devolve se passou e um d
 
 Os totais de referência do SIDRA (Total da água e do esgoto, óbitos "menos de 1 ano") e os nomes de município como
 cada fonte os escreve são registrados como visões temporárias (`ref_*`) só para estas validações; não são gravados.
+
+O formato do resultado (`CheckResult`), as severidades, os status e a gravação do relatório são comuns à Silver e à
+Gold e ficam em `src.utils.quality`.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 from itertools import combinations
-from pathlib import Path
 from typing import Any
 
 import duckdb
 
 from src.silver.build import SilverInput
-from src.utils.db import fetch_all, fetch_dicts, scalar
 from src.silver.load import SILVER_TABLES
-from src.utils.files import atomic_write_json
+from src.utils.db import fetch_all, fetch_dicts, scalar
+from src.utils.quality import ALERTA, BLOQUEANTE, STATUS_FALHOU, STATUS_OK, CheckResult
 
 logger = logging.getLogger(__name__)
 
-BLOQUEANTE: str = "bloqueante"
-ALERTA: str = "alerta"
-STATUS_OK: str = "ok"
-STATUS_FALHOU: str = "falhou"
 _MAX_LISTED: int = 30
 
 
@@ -58,25 +56,6 @@ class QualityContext:
     anos: tuple[int, ...]
     naturezas_locais: tuple[str, ...]
     limiar_nomes_parecidos: float
-
-
-@dataclass(frozen=True)
-class CheckResult:
-    """Resultado de uma validação.
-
-    Attributes:
-        nome: Nome da validação.
-        severidade: `bloqueante` ou `alerta`.
-        descricao: O que a validação confere.
-        status: `ok` ou `falhou`.
-        detalhe: Números que sustentam o status.
-    """
-
-    nome: str
-    severidade: str
-    descricao: str
-    status: str
-    detalhe: dict[str, Any] = field(default_factory=dict)
 
 
 CheckFunction = Callable[[duckdb.DuckDBPyConnection, QualityContext], tuple[bool, dict[str, Any]]]
@@ -142,21 +121,6 @@ def table_counts(con: duckdb.DuckDBPyConnection) -> dict[str, int]:
         Tabela → linhas, na ordem de `SILVER_TABLES`.
     """
     return {table: int(scalar(con, f"SELECT COUNT(*) FROM silver.{table}")) for table in SILVER_TABLES}
-
-
-def blocking_failures(results: list[CheckResult]) -> list[str]:
-    """Nomes das validações bloqueantes que falharam."""
-    return [r.nome for r in results if r.severidade == BLOQUEANTE and r.status == STATUS_FALHOU]
-
-
-def write_report(path: Path, report: dict[str, Any]) -> None:
-    """Grava o relatório de qualidade (JSON UTF-8, de forma atômica).
-
-    Args:
-        path: Caminho do relatório.
-        report: Conteúdo serializável.
-    """
-    atomic_write_json(path, report)
 
 
 # --- Funções de validação -----------------------------------------------------------------------------------

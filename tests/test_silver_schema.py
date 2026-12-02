@@ -15,7 +15,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from src.silver.db import fetch_all
+from src.utils.db import fetch_all
 from src.silver.load import SILVER_TABLES, apply_schema
 from tests.conftest import PROJECT_ROOT
 

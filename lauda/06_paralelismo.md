@@ -186,4 +186,6 @@ foi avaliado e descartado por esse motivo.
 A Gold também é sequencial (decisão 45 em `09_registro_decisoes.md`): são 3 tabelas e 293 linhas geradas por
 `INSERT … SELECT` sobre a Silver, mais 8 validações, numa transação. Medição em `make run` (relatório
 `data/reports/gold_qualidade.json`, `duracao_s`): **~0,1 s** a camada inteira. Não há trabalho que valha dividir; o
-DuckDB já paraleliza internamente as agregações.
+DuckDB já paraleliza internamente as agregações. A impressão digital da Gold (change `testes-e-auditoria-final`),
+calculada depois do `COMMIT` sobre as 293 linhas, acrescenta ~0,03–0,05 s (fim da camada gold no log do orquestrador:
+0,14–0,18 s).

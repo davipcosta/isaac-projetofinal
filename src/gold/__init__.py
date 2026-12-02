@@ -8,7 +8,9 @@ Ponto de entrada da camada para o orquestrador (`src.pipeline`): `run(config, op
 2. numa única transação: recria o esquema (`schema.sql`, com `COMMENT ON COLUMN` em toda coluna), insere as duas
    dimensões e o fato a partir da Silver (`src.gold.load`) e roda as validações (`src.gold.quality`);
 3. grava o relatório em `paths.reports/gold.relatorio_qualidade`; se alguma validação falhou, desfaz a transação
-   (o esquema anterior fica intacto) e termina com erro que nomeia as validações; senão, confirma.
+   (o esquema anterior fica intacto) e termina com erro que nomeia as validações; senão, confirma;
+4. depois de confirmar, calcula a impressão digital do esquema `gold` (`src.gold.fingerprint`) e a grava em
+   `paths.reports/reproducao.impressao_digital`.
 
 A reconstrução é completa e determinística: duas execuções sobre a mesma Silver produzem as mesmas tabelas.
 """
@@ -33,8 +35,8 @@ from src.gold.quality import (
     table_counts,
     uf_summary,
 )
-from src.silver.quality import CheckResult, blocking_failures, write_report
 from src.utils.files import display_path
+from src.utils.quality import CheckResult, blocking_failures, write_report
 from src.utils.run_options import RunOptions
 
 logger = logging.getLogger(__name__)
@@ -53,6 +55,7 @@ def run(config: Config, options: RunOptions) -> None:
         GoldInputError: Esquema `silver` ausente ou incompleto (nada é alterado).
         GoldDataError: Dados da Silver que contrariam uma regra da Gold (nada é alterado).
         GoldQualityError: Validação falhou (relatório gravado; esquema `gold` anterior mantido).
+        FingerprintError: Tabela da Gold sem PK ou coluna de tipo não suportado pela impressão digital.
     """
     start = time.perf_counter()
     context = GoldContext(municipios_esperados=config.silver.municipios_esperados, gold=config.gold)
@@ -83,6 +86,11 @@ def run(config: Config, options: RunOptions) -> None:
         )
     logger.info("Gold: %d tabelas, %d linhas, em %.3f s; relatório em %s",
                 len(counts), sum(counts.values()), elapsed, report_path)
+    # Import tardio: `python -m src.gold.fingerprint` importa este pacote antes de executar o módulo; importá-lo no topo
+    # faria o runpy avisar que o módulo já estava em `sys.modules`.
+    from src.gold.fingerprint import fingerprint_of_warehouse, write_fingerprint
+
+    write_fingerprint(config, fingerprint_of_warehouse(config.paths.warehouse))
 
 
 def _load_and_validate(

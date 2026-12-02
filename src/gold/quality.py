@@ -5,7 +5,7 @@ transação da carga) e devolve se passou e um detalhe numérico. Se alguma falh
 transação (o esquema `gold` anterior fica intacto) e termina com erro que nomeia as validações e, quando houver, o
 resumo de cada falha (por exemplo, o prestador que viola a regra da sigla exigida).
 
-O formato do resultado (`CheckResult`) e do relatório é o mesmo da Silver (`src.silver.quality`).
+O formato do resultado (`CheckResult`) e do relatório é o mesmo da Silver (primitivas comuns em `src.utils.quality`).
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ import duckdb
 
 from src.config import REGRA_NATUREZA, GoldConfig
 from src.gold.load import COMPONENTE_NEONATAL_PRECOCE, COMPONENTE_POS_NEONATAL, FATO, GOLD_TABLES
-from src.silver.quality import BLOQUEANTE, STATUS_FALHOU, STATUS_OK, CheckResult
 from src.utils.db import fetch_all, fetch_dicts, scalar
+from src.utils.quality import BLOQUEANTE, STATUS_FALHOU, STATUS_OK, CheckResult
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,10 @@ TAXAS: tuple[tuple[str, str], ...] = (
     ("obitos_pos_neonatal", "tx_mort_pos_neonatal"),
 )
 """Pares (contagem de óbitos, taxa) do fato."""
+
+CASAS_MEDIANA: int = 3
+"""Casas decimais da mediana no relatório. A mediana de 144 valores com 2 casas é a média dos dois centrais, que tem no
+máximo 3 casas: arredondar a 3 casas só remove o erro de representação do DOUBLE (2,5949999… → 2,595)."""
 
 
 class GoldQualityError(RuntimeError):
@@ -129,6 +133,22 @@ def uf_summary(con: duckdb.DuckDBPyConnection, multiplicador: int) -> dict[str, 
             for key, value in row.items()}
 
 
+def _mediana(coluna: str) -> str:
+    """Expressão SQL da mediana de uma coluna do fato, pelo método único da Gold (decisão 48).
+
+    `MEDIAN` sobre o DECIMAL do DuckDB trunca a média dos dois valores centrais na escala da coluna (2,595 → 2,59);
+    sobre DOUBLE ela é a média exata dos dois centrais (a mesma do `median()` do pandas no notebook). O valor vai ao
+    relatório com `CASAS_MEDIANA` casas; o notebook e a `lauda/` apresentam 2 casas, meio para cima (2,595 → 2,60).
+
+    Args:
+        coluna: Nome da coluna (DECIMAL) do fato.
+
+    Returns:
+        A expressão `ROUND(MEDIAN(CAST(coluna AS DOUBLE)), CASAS_MEDIANA)`.
+    """
+    return f"ROUND(MEDIAN(CAST({coluna} AS DOUBLE)), {CASAS_MEDIANA})"
+
+
 # --- Funções de validação -----------------------------------------------------------------------------------
 
 
@@ -184,7 +204,7 @@ def _percent_domain(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tup
     for coluna, _ in EXPOSICOES:
         row = fetch_dicts(con, f"""
             SELECT COUNT(*) FILTER (WHERE {coluna} IS NULL OR {coluna} NOT BETWEEN 0 AND 100) AS fora_de_0_100,
-                   CAST(MIN({coluna}) AS DOUBLE) AS minimo, CAST(MEDIAN({coluna}) AS DOUBLE) AS mediana,
+                   CAST(MIN({coluna}) AS DOUBLE) AS minimo, {_mediana(coluna)} AS mediana,
                    CAST(MAX({coluna}) AS DOUBLE) AS maximo
             FROM gold.{FATO}
         """)[0]
@@ -231,7 +251,7 @@ def _rates(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, 
                    COUNT(*) FILTER (WHERE nascidos_vivos > 0 AND {taxa} <> CAST(
                        ROUND(CAST({obitos} AS DOUBLE) * $m / NULLIF(nascidos_vivos, 0), 2) AS DECIMAL(7,2)
                    )) AS divergentes,
-                   CAST(MIN({taxa}) AS DOUBLE) AS minimo, CAST(MEDIAN({taxa}) AS DOUBLE) AS mediana,
+                   CAST(MIN({taxa}) AS DOUBLE) AS minimo, {_mediana(taxa)} AS mediana,
                    CAST(MAX({taxa}) AS DOUBLE) AS maximo
             FROM gold.{FATO}
         """, {"m": context.gold.multiplicador_taxa})[0]

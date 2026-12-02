@@ -2,9 +2,9 @@
 
 ## 1. Impressão digital e reprodução
 
-- [ ] 1.1 Implementar `src/gold/fingerprint.py` (serialização canônica do design, sha256 por tabela e global, falha ruidosa para tabela sem PK e tipo não suportado, gravação em `<paths.reports>/<reproducao.impressao_digital>` ao fim da camada gold, `--gravar-referencia`, `--reproduzir`) e a seção `reproducao` do `config.yaml`; verificar com testes de "Mesmo conteúdo, mesma impressão digital", "Ordem de inserção não importa", "Conteúdo diferente, impressão digital diferente", "NULL distinto de texto", "Tabela ou coluna a mais", "Tabela sem PK" e "Tipo não suportado" sobre Golds sintéticas.
-- [ ] 1.2 Gerar e versionar `lauda/reproducao.json` a partir da execução auditada; verificar com "Referência coerente com a execução".
-- [ ] 1.3 Acrescentar os alvos `all` e `reproduce` ao `Makefile`; verificar com "Reprodução idêntica", "Reprodução divergente", "Bronze diferente da referência" e "Falha da Gold durante a reprodução" (estes três com `--config` em `tmp_path`), "Bronze, benchmarks e logs preservados", "make all a partir do estado limpo" e "Clone novo reproduz a referência".
+- [x] 1.1 Implementar `src/gold/fingerprint.py` (serialização canônica do design, sha256 por tabela e global, falha ruidosa para tabela sem PK e tipo não suportado, gravação em `<paths.reports>/<reproducao.impressao_digital>` ao fim da camada gold, `--gravar-referencia`, `--reproduzir`) e a seção `reproducao` do `config.yaml`; verificar com testes de "Mesmo conteúdo, mesma impressão digital", "Ordem de inserção não importa", "Conteúdo diferente, impressão digital diferente", "NULL distinto de texto", "Tabela ou coluna a mais", "Tabela sem PK" e "Tipo não suportado" sobre Golds sintéticas.
+- [x] 1.2 Gerar e versionar `lauda/reproducao.json` a partir da execução auditada; verificar com "Referência coerente com a execução".
+- [x] 1.3 Acrescentar os alvos `all` e `reproduce` ao `Makefile`; verificar com "Reprodução idêntica", "Reprodução divergente", "Bronze diferente da referência" e "Falha da Gold durante a reprodução" (estes três com `--config` em `tmp_path`), "Bronze, benchmarks e logs preservados", "make all a partir do estado limpo" e "Clone novo reproduz a referência".
 
 ## 2. Testes de ponta a ponta
 

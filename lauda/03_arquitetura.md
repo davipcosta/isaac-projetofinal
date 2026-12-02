@@ -52,6 +52,35 @@ O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config
   com código ≠ 0.
 - Logging (`src/utils/logging_setup.py`) no console e em `data/logs/pipeline.log`, no formato
   `data/hora | nível | módulo | mensagem`, com linha de início e de fim (com tempo decorrido) de cada camada.
+- `make all` = `make run` + `make notebooks` (os três notebooks de camada, em ordem).
+
+## Reprodução (change `testes-e-auditoria-final`)
+
+```mermaid
+flowchart LR
+    R["lauda/reproducao.json<br/>(versionado)"]
+    B["data/bronze/<br/>(versionada)"]
+    C{"sha256 da Bronze<br/>= referência?"}
+    X["apaga banco, relatórios<br/>e impressão digital"]
+    P["python -m src.pipeline<br/>--camadas silver gold"]
+    H{"hash global<br/>= referência?"}
+    B --> C
+    R --> C
+    C -- não --> F1["código ≠ 0: a fonte mudou<br/>(nada é apagado)"]
+    C -- sim --> X --> P --> H
+    R --> H
+    H -- sim --> OK["código 0"]
+    H -- não --> F2["código ≠ 0: lista as<br/>tabelas divergentes"]
+```
+
+- Ao fim de cada execução bem-sucedida da Gold, `src/gold/fingerprint.py` grava a impressão digital do conteúdo do
+  esquema `gold` em `paths.reports/reproducao.impressao_digital` (`data/reports/gold_fingerprint.json`).
+- A referência `reproducao.referencia` (`lauda/reproducao.json`) é versionada: hash global, hashes por tabela e sha256
+  de cada um dos 10 arquivos da Bronze. Um clone do repositório traz a Bronze e a referência, então qualquer pessoa
+  confere a Gold sem depender de `data/reports/` (não versionado).
+- `make reproduce` (`python -m src.gold.fingerprint --reproduzir`) segue o fluxo acima. Se a reconstrução falhar, termina
+  com código ≠ 0 sem declarar hash idêntico. `data/bronze/`, `data/benchmarks/` e `data/logs/` são preservados (o log
+  só ganha linhas). `make clean` continua apagando banco, logs, benchmarks e relatórios, nunca a Bronze.
 
 ## Componentes por camada
 
@@ -84,7 +113,8 @@ O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config
 | `src/silver/schema.sql` | DDL das 12 tabelas (PK, FK, NOT NULL, CHECK, índices nas FKs). |
 | `src/silver/load.py` | Executa o DDL e insere as tabelas em ordem de dependência; ids substitutos por `ROW_NUMBER()` sobre a chave natural. |
 | `src/silver/quality.py` | Validações declaradas (11 bloqueantes, 4 alertas) e relatório `data/reports/silver_qualidade.json`. |
-| `src/utils/db.py` | Comandos e consultas ao DuckDB que sempre consomem o resultado (exigência do DuckDB 2.x); usado pela Silver, pela Gold e pelos notebooks. `src/silver/db.py` só reexporta essas funções (compatibilidade). |
+| `src/utils/db.py` | Comandos e consultas ao DuckDB que sempre consomem o resultado (exigência do DuckDB 2.x); usado pela Silver, pela Gold e pelos notebooks. |
+| `src/utils/quality.py` | Primitivas comuns das validações da Silver e da Gold: `CheckResult`, severidades (`bloqueante`, `alerta`), status (`ok`, `falhou`), `blocking_failures` e gravação atômica do relatório. |
 | `notebooks/02_silver.ipynb` | Vitrine da Silver: DER, execução da camada, catálogo de chaves, contagem e amostra de cada tabela, relatório de qualidade e evidência de cada hipótese operacional (decisões 15–33). |
 
 ### Gold (change `agregacao-gold`)
@@ -95,4 +125,5 @@ O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config
 | `src/gold/schema.sql` | DDL das 3 tabelas (PK, FK, NOT NULL, CHECK, índices nas FKs) e `COMMENT ON` de toda tabela e coluna (fonte única do dicionário da Gold). |
 | `src/gold/load.py` | Conferência da Silver (tabelas, componentes, domicílios > 0, natureza mapeada) e `INSERT … SELECT` das dimensões e do fato: percentuais, quartis (`NTILE`), soma do triênio, taxas e grupo de prestador. |
 | `src/gold/quality.py` | 8 validações bloqueantes (linhas, conservação de totais, domínios, quartis, taxas, FK órfã, sigla exigida, soma dos grupos) e o conteúdo do relatório `data/reports/gold_qualidade.json`. |
+| `src/gold/fingerprint.py` | Impressão digital da Gold (sha256 por tabela e global sobre uma serialização canônica), gravada em `data/reports/gold_fingerprint.json` ao fim da camada; linha de comando `--gravar-referencia` (grava `lauda/reproducao.json`) e `--reproduzir` (`make reproduce`). |
 | `notebooks/03_gold.ipynb` | Vitrine da Gold: tabelas, dicionário (lido de `duckdb_columns()`), mapa hipótese → colunas, figuras e tabelas descritivas por hipótese (com o contraste neonatal precoce e o n por grupo), análise seguinte e limitações. Só lê o esquema `gold` (somente leitura) e o relatório da camada. |

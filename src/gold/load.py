@@ -7,7 +7,8 @@ Regras (parâmetros na seção `gold` do `config.yaml`; hipóteses em `lauda/09_
 
 - exposições: 100 × domicílios das categorias-folha **sem** a marcação `rede_geral_principal` (água) ou **com** a
   marcação `precario` (esgoto) ÷ soma das folhas do município, calculadas em DOUBLE e gravadas com
-  `CAST(ROUND(valor, 2) AS DECIMAL(5,2))`;
+  `CAST(ROUND(valor, 2) AS DECIMAL(5,2))`; sem nenhuma linha das categorias contadas o numerador é 0 (`COALESCE`), não
+  NULL (decisão 46);
 - quartis: `NTILE(n_quantis) OVER (ORDER BY percentual exato, cod_municipio)`;
 - desfecho: soma de todos os anos da Silver (o triênio 2021–2023) dos nascidos vivos e dos óbitos dos componentes
   neonatal precoce e pós-neonatal; taxa = óbitos × `multiplicador_taxa` ÷ nascidos vivos, NULL sem nascidos vivos;
@@ -216,13 +217,13 @@ def _fato_sql() -> str:
         INSERT INTO gold.fato_saneamento_mortalidade
         WITH agua AS (
             SELECT a.cod_municipio,
-                   100.0 * CAST(SUM(a.domicilios) FILTER (WHERE NOT f.rede_geral_principal) AS DOUBLE)
+                   100.0 * CAST(COALESCE(SUM(a.domicilios) FILTER (WHERE NOT f.rede_geral_principal), 0) AS DOUBLE)
                        / CAST(SUM(a.domicilios) AS DOUBLE) AS pct
             FROM silver.censo_domicilio_agua AS a JOIN silver.forma_abastecimento_agua AS f USING (cod_forma)
             GROUP BY a.cod_municipio
         ), esgoto AS (
             SELECT e.cod_municipio,
-                   100.0 * CAST(SUM(e.domicilios) FILTER (WHERE t.precario) AS DOUBLE)
+                   100.0 * CAST(COALESCE(SUM(e.domicilios) FILTER (WHERE t.precario), 0) AS DOUBLE)
                        / CAST(SUM(e.domicilios) AS DOUBLE) AS pct
             FROM silver.censo_domicilio_esgoto AS e JOIN silver.tipo_esgotamento AS t USING (cod_tipo)
             GROUP BY e.cod_municipio

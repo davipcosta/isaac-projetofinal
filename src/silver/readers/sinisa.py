@@ -67,7 +67,10 @@ def read_member(zip_path: Path, member: str, *, label: str, max_bytes: int | Non
                 )
             with archive.open(info) as handle:
                 content = handle.read(max_bytes + 1)
-            if len(content) > max_bytes:
+            # Defesa em profundidade, inalcançável com o `zipfile` da stdlib: o `ZipExtFile` nunca devolve mais que o
+            # `file_size` declarado (já conferido acima) e acusa CRC/`BadZipFile` se o cabeçalho mentir. Só outra
+            # implementação de zip chegaria aqui; por isso o ramo fica fora da cobertura (ressalva O1 da Silver).
+            if len(content) > max_bytes:  # pragma: no cover
                 raise SinisaFormatError(
                     f"{label}: o membro {member!r} passou do teto silver.sinisa.max_bytes_membro = {max_bytes} "
                     "ao ser descompactado"

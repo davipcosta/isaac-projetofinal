@@ -30,7 +30,7 @@ from src import pipeline
 from src.config import Config, ConfigError, load_config
 from src.silver.bronze_input import BronzeInputError
 from src.silver.build import SilverInput
-from src.silver.db import fetch_all
+from src.utils.db import fetch_all
 from src.silver.load import SILVER_TABLES, apply_schema
 from src.silver.quality import CHECKS, QualityContext, SilverQualityError
 from src.silver.readers.sidra import SidraFormatError
@@ -808,7 +808,7 @@ def test_rollback_sem_transacao_nao_mascara_o_erro() -> None:
 
 
 def test_fetch_frame_do_notebook() -> None:
-    from src.silver.db import fetch_frame
+    from src.utils.db import fetch_frame
 
     con = duckdb.connect()
     frame = fetch_frame(con, "SELECT ? AS a, 2 AS b", [1])

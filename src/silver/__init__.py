@@ -26,17 +26,15 @@ from src.silver.bronze_input import verify_bronze
 from src.silver.build import SilverInput, build_input
 from src.silver.load import apply_schema, load_tables
 from src.silver.quality import (
-    CheckResult,
     QualityContext,
     SilverQualityError,
-    blocking_failures,
     register_references,
     run_checks,
     table_counts,
     unregister_references,
-    write_report,
 )
 from src.utils.files import display_path
+from src.utils.quality import CheckResult, blocking_failures, write_report
 from src.utils.run_options import RunOptions
 
 logger = logging.getLogger(__name__)

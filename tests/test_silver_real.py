@@ -32,7 +32,7 @@ import yaml
 
 import src.silver
 from src.config import Config, load_config
-from src.silver.db import fetch_all
+from src.utils.db import fetch_all
 from src.silver.load import SILVER_TABLES
 from src.utils import notebooks
 from src.utils.run_options import RunOptions

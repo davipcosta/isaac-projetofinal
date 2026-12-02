@@ -165,10 +165,6 @@ def test_percentual_de_esgoto_zero_e_cem(gold_env: Factory) -> None:
     assert linhas[cod(2)]["pct_dom_esgoto_precario"] == Decimal("100.00")
 
 
-@pytest.mark.xfail(strict=True, raises=duckdb.ConstraintException,
-                   reason="defeito latente G1: sem nenhuma linha de categoria precária (ou sem rede) na Silver, "
-                          "SUM(...) FILTER devolve NULL e o percentual 0 vira violação de NOT NULL; hoje a Silver "
-                          "garante cobertura completa (todas as categorias, com 0), então não ocorre no pipeline")
 @pytest.mark.parametrize("tabela", ["agua", "esgoto"])
 def test_percentual_zero_sem_linhas_das_categorias_contadas(gold_env: Factory, tabela: str) -> None:
     mun = (Mun(cod(1), "A", agua={AGUA_REDE: 10}) if tabela == "agua"

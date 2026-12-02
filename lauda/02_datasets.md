@@ -181,4 +181,6 @@ Silver (chaves estrangeiras).
   Brasil (decisão 11 em `09_registro_decisoes.md`).
 - **Revisões das fontes.** O IBGE pode revisar séries do Registro Civil; a Bronze guarda o sha256 e a data de coleta de
   cada arquivo, é versionada no git (os bytes exatos usados pela pesquisa ficam preservados mesmo que a fonte mude) e
-  uma recoleta só acontece com `--refresh` explícito.
+  uma recoleta só acontece com `--refresh` explícito. Os sha256 dos 10 arquivos também estão em `lauda/reproducao.json`:
+  se uma recoleta trouxer bytes diferentes, `make reproduce` acusa "a fonte mudou", nomeia os arquivos e não compara a
+  Gold (ver `README.md`, "Passo a passo").
