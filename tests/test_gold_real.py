@@ -342,7 +342,10 @@ def _br(valor: float | Decimal | int, casas: int = 2) -> str:
     return texto.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def _sinal(valor: float) -> str:
+def _sinal(valor: float | Fraction) -> str:
+    """Sinal tipográfico e 2 casas; uma `Fraction` é arredondada meio para longe do zero (sem passar por float)."""
+    if isinstance(valor, Fraction):
+        return ("−" if valor < 0 else "+") + _br(_half_up(abs(valor)))
     return ("−" if valor < 0 else "+") + _br(abs(valor))
 
 
@@ -350,21 +353,31 @@ def _r2(x: float) -> float:
     return float(Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
-def test_numeros_do_panorama_da_lauda_08_batem_com_o_banco(con: duckdb.DuckDBPyConnection,
+def _detalhes_do_relatorio(relatorio: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Detalhe por coluna das validações de percentuais e de taxas do relatório da Gold."""
+    out: dict[str, dict[str, Any]] = {}
+    for v in relatorio["validacoes"]:
+        if v["nome"] in ("percentuais_entre_0_e_100", "taxas_coerentes"):
+            out.update({k: d for k, d in v["detalhe"].items() if isinstance(d, dict)})
+    return out
+
+
+def test_numeros_do_panorama_da_lauda_08_batem_com_o_banco(real: dict[str, Any],
                                                           linhas: dict[str, dict[str, Any]]) -> None:
     texto = LAUDA_08.read_text(encoding="utf-8")
     rs = list(linhas.values())
     nv = sum(r["nascidos_vivos"] for r in rs)
     pos = sum(r["obitos_pos_neonatal"] for r in rs)
     pre = sum(r["obitos_neonatal_precoce"] for r in rs)
+    detalhes = _detalhes_do_relatorio(json.loads(real["config"].gold_report_file.read_text(encoding="utf-8")))
 
     def mediana(coluna: str) -> Decimal:
-        # a lauda usa o MEDIAN do DuckDB sobre o DECIMAL(…,2) (o mesmo do relatório), que descarta a 3.ª casa da
-        # média dos dois centrais: 2,595 → 2,59 e 76,735 → 76,73 (ver relato do tester); confere que é esse o valor
-        exata = statistics.median(r[coluna] for r in rs)
-        duck = fetch_all(con, f"SELECT MEDIAN({coluna}) FROM {FATO}")[0][0]
-        assert abs(exata - duck) < Decimal("0.01")
-        return duck
+        # método único da Gold (decisão 48, ressalva D3): média exata dos dois centrais dos valores gravados,
+        # apresentada com 2 casas meio para cima (2,595 → 2,60; 76,735 → 76,74); o relatório guarda 3 casas
+        exata = statistics.median(r[coluna] for r in rs)  # Decimal exato (média de dois DECIMAL(…,2))
+        assert exata == exata.quantize(Decimal("0.001"))
+        assert Decimal(str(detalhes[coluna]["mediana"])) == exata, coluna
+        return exata.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     def resumo(coluna: str) -> str:
         valores = [r[coluna] for r in rs]
@@ -392,9 +405,10 @@ def _por_quartil(rs: list[dict[str, Any]], qcol: str, pcol: str) -> dict[int, di
     for q in (1, 2, 3, 4):
         g = [r for r in rs if r[qcol] == q]
         nv = sum(r["nascidos_vivos"] for r in g)
+        pos = Fraction(sum(r["obitos_pos_neonatal"] for r in g) * 1000, nv)
+        pre = Fraction(sum(r["obitos_neonatal_precoce"] for r in g) * 1000, nv)
         out[q] = {"faixa": f"{_br(min(r[pcol] for r in g))}–{_br(max(r[pcol] for r in g))}", "nv": nv,
-                  "pos": _r2(sum(r["obitos_pos_neonatal"] for r in g) * 1000 / nv),
-                  "pre": _r2(sum(r["obitos_neonatal_precoce"] for r in g) * 1000 / nv)}
+                  "pos": _r2(float(pos)), "pre": _r2(float(pre)), "pos_exata": pos, "pre_exata": pre}
     return out
 
 
@@ -410,8 +424,9 @@ def test_tabelas_por_quartil_da_lauda_08_batem_com_o_banco(linhas: dict[str, dic
     for q, v in tab.items():
         linha = f"| {rotulos.get(q, str(q))} | {v['faixa']} | {_br(v['nv'])} | {_br(v['pos'])} | {_br(v['pre'])} |"
         assert linha in texto, linha
-    assert f"Q4 − Q1 = {_sinal(_r2(tab[4]['pos'] - tab[1]['pos']))}" in texto
-    assert _sinal(_r2(tab[4]["pre"] - tab[1]["pre"])) in texto
+    # ressalva D2 (decisão 47): Q4 − Q1 é a diferença das taxas exatas (Σ óbitos ÷ Σ NV), arredondada só no fim
+    assert f"Q4 − Q1 = {_sinal(tab[4]['pos_exata'] - tab[1]['pos_exata'])}" in texto
+    assert f"Q4 − Q1 = {_sinal(tab[4]['pre_exata'] - tab[1]['pre_exata'])}" in texto
 
 
 def test_belem_e_cruzamento_de_quartis_da_lauda_08(linhas: dict[str, dict[str, Any]]) -> None:
@@ -544,3 +559,21 @@ def test_agregacao_gold__execucao_sem_erro__copia_do_notebook(real: dict[str, An
     assert original.read_bytes() == bytes_original
     # o notebook só lê: o banco não muda
     assert hashlib.sha256(real["config"].paths.warehouse.read_bytes()).hexdigest() == banco_antes
+
+
+def test_tabela_2_do_notebook_usa_q4_menos_q1_exato(linhas: dict[str, dict[str, Any]]) -> None:
+    # ressalva D2: a Tabela 2 salva no notebook (03_gold) mostra Q4 − Q1 das taxas exatas, como a lauda/08
+    nb = nbformat.read(PROJECT_ROOT / "notebooks" / "03_gold.ipynb", as_version=4)
+    textos = [o.get("text") or o.get("data", {}).get("text/plain", "")
+              for c in nb.cells if c.cell_type == "code" for o in c.get("outputs", [])]
+    tabela = next(t for t in textos if "Q4 − Q1 pós-neonatal" in t)
+    rs = list(linhas.values())
+    esperado = {}
+    for medida, chave in (("pós-neonatal", "pos_exata"), ("neonatal precoce", "pre_exata")):
+        agua = _por_quartil(rs, "quartil_sem_rede_agua", "pct_dom_sem_rede_agua")
+        esg = _por_quartil(rs, "quartil_esgoto_precario", "pct_dom_esgoto_precario")
+        esperado[medida] = [float(_half_up(t[4][chave] - t[1][chave])) for t in (agua, esg)]
+    for medida, valores in esperado.items():
+        linha = next(li for li in tabela.splitlines() if li.startswith(f"Q4 − Q1 {medida}"))
+        assert [float(x) for x in linha.split()[-2:]] == valores, linha
+    assert esperado["pós-neonatal"][0] == -0.48 and esperado["neonatal precoce"][0] == 0.68

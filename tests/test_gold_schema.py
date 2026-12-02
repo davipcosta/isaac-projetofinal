@@ -268,20 +268,41 @@ def test_tabelas_tem_comentario(con: duckdb.DuckDBPyConnection) -> None:
 # --- Utilitários movidos para src/utils/db.py (ajuste do coder nesta change) ---------------------------------------
 
 
-def test_src_silver_db_reexporta_os_utilitarios_de_src_utils_db() -> None:
-    import src.silver.db as antigo
-    import src.utils.db as novo
+def test_shim_src_silver_db_foi_removido() -> None:
+    # ressalva C6 (testes-e-auditoria-final): o módulo de compatibilidade src/silver/db.py deixou de existir
+    import importlib
 
-    for nome in ("execute", "fetch_all", "fetch_dicts", "fetch_frame", "scalar"):
-        assert getattr(antigo, nome) is getattr(novo, nome), nome
-    assert set(antigo.__all__) == {"execute", "fetch_all", "fetch_dicts", "fetch_frame", "scalar"}
+    assert not (PROJECT_ROOT / "src" / "silver" / "db.py").exists()
+    with pytest.raises(ModuleNotFoundError, match="src.silver.db"):
+        importlib.import_module("src.silver.db")
+
+
+def _importados(arquivo: Any) -> set[str]:
+    """Módulos importados por um arquivo Python (`import x` e `from x import y`), lidos pela AST."""
+    import ast
+
+    arvore = ast.parse(arquivo.read_text(encoding="utf-8"))
+    nomes: set[str] = set()
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Import):
+            nomes.update(alias.name for alias in no.names)
+        elif isinstance(no, ast.ImportFrom) and no.module:
+            nomes.add(no.module)
+    return nomes
+
+
+def test_ninguem_importa_src_silver_db() -> None:
+    arquivos = [*(PROJECT_ROOT / "src").rglob("*.py"), *(PROJECT_ROOT / "tests").rglob("*.py")]
+    assert len(arquivos) > 40
+    culpados = [str(a.relative_to(PROJECT_ROOT)) for a in arquivos if "src.silver.db" in _importados(a)]
+    assert culpados == []
+    for notebook in (PROJECT_ROOT / "notebooks").glob("*.ipynb"):
+        assert "src.silver.db" not in notebook.read_text(encoding="utf-8"), notebook.name
 
 
 def test_silver_e_gold_importam_de_src_utils_db() -> None:
-    for modulo in ("silver/load.py", "silver/quality.py", "gold/load.py", "gold/quality.py"):
-        texto = (PROJECT_ROOT / "src" / modulo).read_text(encoding="utf-8")
-        assert "from src.utils.db import" in texto, modulo
-        assert "from src.silver.db import" not in texto, modulo
+    for modulo in ("silver/load.py", "silver/quality.py", "gold/load.py", "gold/quality.py", "gold/fingerprint.py"):
+        assert "src.utils.db" in _importados(PROJECT_ROOT / "src" / modulo), modulo
 
 
 def test_utils_db_consome_o_resultado() -> None:

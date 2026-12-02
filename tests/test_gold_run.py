@@ -581,14 +581,61 @@ def test_quartis_com_numero_de_municipios_nao_multiplo_de_4(gold_env: Factory) -
     assert _report(config)["status"] == "ok"
 
 
-def test_n_quantis_acima_do_ddl_falha_sem_gravar(gold_env: Factory) -> None:
-    # a config aceita n_quantis = 5, mas o DDL restringe os quartis a 1–4: a carga precisa falhar sem gravar nada
-    muns = [Mun(cod(i), f"M{i}", agua={AGUA_REDE: 100 - 10 * i, AGUA_POCO: 10 * i}) for i in range(1, 7)]
-    config = gold_env(muns, n_quantis=5)
+@pytest.mark.parametrize("n_quantis", [3, 5, 10])
+def test_n_quantis_diferente_do_ddl_e_recusado_no_load_config(
+    base_config: dict[str, Any], write_config: Callable[[dict[str, Any]], Path], n_quantis: int,
+) -> None:
+    # ressalva C3: o DDL restringe os quartis a 1–4; n_quantis ≠ 4 para em load_config (ConfigError que nomeia a
+    # chave e o valor), antes de qualquer carga, em vez de violar o CHECK no meio da transação
+    base_config["gold"]["n_quantis"] = n_quantis
 
-    with pytest.raises(duckdb.ConstraintException, match="quartil"):
-        _run(config)
-    assert not _gold_exists(config)
+    with pytest.raises(ConfigError, match=rf"'gold\.n_quantis'.*recebido: {n_quantis}\b"):
+        load_config(write_config(base_config))
+
+
+def test_n_quantis_diferente_do_ddl_via_pipeline_nao_cria_banco(
+    base_config: dict[str, Any], write_config: Callable[[dict[str, Any]], Path], tmp_path: Path,
+) -> None:
+    base_config["gold"]["n_quantis"] = 5
+
+    assert pipeline.main(["--camadas", "gold", "--config", str(write_config(base_config))]) == 1
+    assert not (tmp_path / "data" / "warehouse.duckdb").exists()
+
+
+@pytest.mark.parametrize(("indice", "novo_id"), [(4, 6), (0, 99)])
+def test_id_de_grupo_acima_do_ddl_e_recusado_no_load_config(
+    base_config: dict[str, Any], write_config: Callable[[dict[str, Any]], Path], indice: int, novo_id: int,
+) -> None:
+    # ressalva C3: o DDL restringe id_tipo_prestador a 1–5
+    _grupos(base_config)[indice]["id"] = novo_id
+
+    with pytest.raises(ConfigError, match=rf"'gold\.grupos_prestador\[\d\]\.id'.*1 e 5.*recebido: {novo_id}\b"):
+        load_config(write_config(base_config))
+
+
+def test_id_de_grupo_no_limite_do_ddl_e_aceito(
+    base_config: dict[str, Any], write_config: Callable[[dict[str, Any]], Path],
+) -> None:
+    # 1 e 5 são os extremos aceitos pelo CHECK; trocar os ids de lugar continua válido
+    grupos = _grupos(base_config)
+    grupos[0]["id"], grupos[4]["id"] = 5, 1
+
+    ids = {g.descricao: g.id for g in load_config(write_config(base_config)).gold.grupos_prestador}
+    assert ids["Companhia estadual (COSANPA)"] == 5 and ids["Sem informação no SINISA 2023"] == 1
+
+
+def test_limites_do_config_espelham_os_checks_do_ddl_da_gold() -> None:
+    # as constantes de src/config.py (C3) precisam acompanhar o CHECK do schema.sql; se um mudar sozinho, falha aqui
+    import re
+
+    from src.config import ID_GRUPO_MAX_DDL_GOLD, N_QUANTIS_DDL_GOLD
+
+    ddl = (PROJECT_ROOT / "src" / "gold" / "schema.sql").read_text(encoding="utf-8")
+    quartis = re.findall(r"CHECK \(quartil_\w+ BETWEEN 1 AND (\d+)\)", ddl)
+    grupo = re.findall(r"CHECK \(id_tipo_prestador BETWEEN 1 AND (\d+)\)", ddl)
+
+    assert quartis == [str(N_QUANTIS_DDL_GOLD)] * 2
+    assert grupo == [str(ID_GRUPO_MAX_DDL_GOLD)]
 
 
 # --- Idempotência, relatório, rollback -------------------------------------------------------------------------
