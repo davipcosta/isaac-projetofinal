@@ -26,7 +26,7 @@ from typing import Any
 import duckdb
 
 from src.silver.build import SilverInput
-from src.silver.db import fetch_all, fetch_dicts, scalar
+from src.utils.db import fetch_all, fetch_dicts, scalar
 from src.silver.load import SILVER_TABLES
 from src.utils.files import atomic_write_json
 

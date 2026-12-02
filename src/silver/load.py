@@ -16,7 +16,7 @@ import duckdb
 import pandas as pd
 
 from src.silver.build import SilverInput
-from src.silver.db import execute, scalar
+from src.utils.db import execute, scalar
 
 logger = logging.getLogger(__name__)
 

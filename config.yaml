@@ -36,6 +36,7 @@ notebooks:
   camadas:
     - notebooks/01_bronze.ipynb
     - notebooks/02_silver.ipynb
+    - notebooks/03_gold.ipynb
   timeout: 900         # segundos por célula (a célula da Bronze pode baixar ~21 MB se faltar algum arquivo)
 
 # Fontes de dados (camada Bronze). Cada fonte vira um ou mais arquivos em data/bronze/<id>/<filename>.
@@ -211,3 +212,39 @@ silver:
     status_calculado: calculado           # status gravado quando o indicador é numérico
     limiar_nomes_parecidos: 0.85          # alerta: pares de prestadores regionais com similaridade >= limiar
     max_bytes_membro: 52428800            # teto (50 MiB) do tamanho descompactado do membro lido do zip (o real tem ~3,2 MB)
+
+# Camada Gold (python -m src.pipeline --camadas gold). Lê só o esquema `silver` e reconstrói o esquema `gold` do zero
+# (DDL em src/gold/schema.sql), numa transação. Regras de agregação e de agrupamento aqui; hipóteses e verificação de
+# cada uma: lauda/09_registro_decisoes.md. Colunas e mapa coluna → hipótese: lauda/08_resultados_gold.md.
+gold:
+  relatorio_qualidade: gold_qualidade.json   # gravado em paths.reports
+  multiplicador_taxa: 1000                   # taxas por 1.000 nascidos vivos
+  n_quantis: 4                               # quartis das exposições (o DDL restringe os quartis a 1–4)
+
+  # Grupos de prestador de água de H3 (gold.dim_tipo_prestador_agua). `id` fixo (o DDL restringe a 1–5), na ordem de
+  # apresentação. Regras:
+  #   natureza       — o município tem um único prestador no SINISA, com natureza jurídica em `naturezas`;
+  #   mais_de_um     — o município tem mais de um prestador;
+  #   sem_informacao — o município não tem prestador de água no SINISA (ausente da planilha).
+  # Natureza de prestador único fora de todas as listas interrompe a camada. `sigla_exigida` é uma validação
+  # bloqueante: todo prestador com natureza do grupo precisa ter essa sigla (o rótulo do grupo depende disso).
+  grupos_prestador:
+    - id: 1
+      descricao: Companhia estadual (COSANPA)
+      regra: natureza
+      naturezas: [Sociedade de economia mista]
+      sigla_exigida: COSANPA
+    - id: 2
+      descricao: Serviço municipal
+      regra: natureza
+      naturezas: [Município, Autarquia]
+    - id: 3
+      descricao: Empresa privada
+      regra: natureza
+      naturezas: [Empresa privada]
+    - id: 4
+      descricao: Mais de um prestador
+      regra: mais_de_um
+    - id: 5
+      descricao: Sem informação no SINISA 2023
+      regra: sem_informacao

@@ -49,10 +49,15 @@ def _source(source_id: str, fmt: str, *, years: list[int] | None = None, member:
     return source
 
 
+def _repository_section(name: str) -> dict[str, Any]:
+    """Seção `name` do config.yaml do repositório (cópia profunda, para os testes poderem alterá-la)."""
+    with (PROJECT_ROOT / "config.yaml").open(encoding="utf-8") as handle:
+        return copy.deepcopy(yaml.safe_load(handle)[name])
+
+
 def _repository_silver_section() -> dict[str, Any]:
     """Seção `silver` do config.yaml do repositório (cópia profunda, para os testes poderem alterá-la)."""
-    with (PROJECT_ROOT / "config.yaml").open(encoding="utf-8") as handle:
-        return copy.deepcopy(yaml.safe_load(handle)["silver"])
+    return _repository_section("silver")
 
 
 BASE_CONFIG: dict[str, Any] = {
@@ -86,6 +91,8 @@ BASE_CONFIG: dict[str, Any] = {
     },
     # Regras da Silver: as mesmas do config.yaml do repositório (ids de fonte iguais aos daqui).
     "silver": _repository_silver_section(),
+    # Regras da Gold: as mesmas do config.yaml do repositório (change agregacao-gold).
+    "gold": _repository_section("gold"),
 }
 
 

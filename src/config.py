@@ -1,7 +1,7 @@
 """Carregamento e validação do `config.yaml` do pipeline.
 
 Todos os parâmetros do pipeline (caminhos, HTTP, paralelismo, benchmark, notebooks, fontes, regras de limpeza da
-Silver) vêm de um único arquivo
+Silver e de agregação da Gold) vêm de um único arquivo
 YAML. Este módulo o converte em dataclasses congeladas, resolve os caminhos relativos contra o diretório do
 arquivo (raiz do projeto) e valida as chaves obrigatórias, levantando `ConfigError` com o nome da chave
 ausente ou inválida.
@@ -346,6 +346,72 @@ class SilverConfig:
     sinisa: SinisaConfig
 
 
+REGRA_NATUREZA: str = "natureza"
+"""Regra de grupo de prestador: único prestador no município, com natureza jurídica na lista do grupo."""
+
+REGRA_MAIS_DE_UM: str = "mais_de_um"
+"""Regra de grupo de prestador: o município tem mais de um prestador de água."""
+
+REGRA_SEM_INFORMACAO: str = "sem_informacao"
+"""Regra de grupo de prestador: o município não tem prestador de água no SINISA."""
+
+REGRAS_GRUPO_PRESTADOR: tuple[str, ...] = (REGRA_NATUREZA, REGRA_MAIS_DE_UM, REGRA_SEM_INFORMACAO)
+"""Regras aceitas em `gold.grupos_prestador[].regra`."""
+
+
+@dataclass(frozen=True)
+class GrupoPrestador:
+    """Grupo de prestador de água de H3 (linha de `gold.dim_tipo_prestador_agua`).
+
+    Attributes:
+        id: Id fixo do grupo (ordem de apresentação).
+        descricao: Rótulo do grupo.
+        regra: Uma de `REGRAS_GRUPO_PRESTADOR`.
+        naturezas: Naturezas jurídicas do grupo (só na regra `natureza`; vazio nas demais).
+        sigla_exigida: Sigla que todo prestador com natureza do grupo precisa ter (validação bloqueante), ou `None`.
+    """
+
+    id: int
+    descricao: str
+    regra: str
+    naturezas: tuple[str, ...] = ()
+    sigla_exigida: str | None = None
+
+
+@dataclass(frozen=True)
+class GoldConfig:
+    """Regras de agregação e validação da camada Gold (seção `gold` do `config.yaml`).
+
+    Attributes:
+        relatorio_qualidade: Nome do arquivo do relatório da Gold, gravado em `paths.reports`.
+        multiplicador_taxa: Multiplicador das taxas de mortalidade (por 1.000 nascidos vivos).
+        n_quantis: Número de quantis das exposições (4 = quartis).
+        grupos_prestador: Grupos de prestador de água, ordenados por `id`.
+    """
+
+    relatorio_qualidade: str
+    multiplicador_taxa: int
+    n_quantis: int
+    grupos_prestador: tuple[GrupoPrestador, ...]
+
+    def grupo_da_regra(self, regra: str) -> GrupoPrestador:
+        """Devolve o grupo (único) de uma regra sem natureza (`mais_de_um` ou `sem_informacao`).
+
+        Args:
+            regra: `REGRA_MAIS_DE_UM` ou `REGRA_SEM_INFORMACAO`.
+
+        Returns:
+            O grupo correspondente.
+
+        Raises:
+            KeyError: Se nenhum grupo tiver a regra.
+        """
+        for grupo in self.grupos_prestador:
+            if grupo.regra == regra:
+                return grupo
+        raise KeyError(regra)
+
+
 @dataclass(frozen=True)
 class Config:
     """Configuração completa e validada do pipeline.
@@ -360,6 +426,7 @@ class Config:
         notebooks: Notebooks de camada e seu timeout.
         sources: Fontes de dados, na ordem em que aparecem no arquivo.
         silver: Regras de limpeza e validação da camada Silver.
+        gold: Regras de agregação e validação da camada Gold.
     """
 
     root: Path
@@ -371,6 +438,7 @@ class Config:
     notebooks: NotebooksConfig
     sources: tuple[SourceConfig, ...]
     silver: SilverConfig
+    gold: GoldConfig
 
     @property
     def log_file(self) -> Path:
@@ -381,6 +449,11 @@ class Config:
     def silver_report_file(self) -> Path:
         """Caminho absoluto do relatório de qualidade da Silver (`paths.reports` / `silver.relatorio_qualidade`)."""
         return self.paths.reports / self.silver.relatorio_qualidade
+
+    @property
+    def gold_report_file(self) -> Path:
+        """Caminho absoluto do relatório da Gold (`paths.reports` / `gold.relatorio_qualidade`)."""
+        return self.paths.reports / self.gold.relatorio_qualidade
 
     def source(self, source_id: str) -> SourceConfig:
         """Devolve a fonte declarada com o id dado.
@@ -427,6 +500,7 @@ def load_config(path: str | Path) -> Config:
         notebooks=_parse_notebooks(_section(raw, "notebooks"), root),
         sources=sources,
         silver=_parse_silver(_section(raw, "silver"), sources),
+        gold=_parse_gold(_section(raw, "gold")),
     )
     logger.debug("Configuração carregada de %s", config_path)
     return config
@@ -863,4 +937,71 @@ def _parse_sinisa(section: Mapping[str, Any], prefix: str, sources: tuple[Source
         status_calculado=_str(section, "status_calculado", prefix),
         limiar_nomes_parecidos=limiar,
         max_bytes_membro=_int(section, "max_bytes_membro", prefix, minimum=1),
+    )
+
+
+# --- Seção `gold` ----------------------------------------------------------------------------------------------
+
+
+def _parse_gold(section: Mapping[str, Any]) -> GoldConfig:
+    """Converte a seção `gold`: relatório, multiplicador das taxas, número de quantis e grupos de prestador."""
+    prefix = "gold"
+    report = _str(section, "relatorio_qualidade", prefix)
+    _check_filename(report, f"{prefix}.relatorio_qualidade")
+    return GoldConfig(
+        relatorio_qualidade=report,
+        multiplicador_taxa=_int(section, "multiplicador_taxa", prefix, minimum=1),
+        n_quantis=_int(section, "n_quantis", prefix, minimum=2),
+        grupos_prestador=_parse_grupos(section, f"{prefix}.grupos_prestador"),
+    )
+
+
+def _parse_grupos(section: Mapping[str, Any], key: str) -> tuple[GrupoPrestador, ...]:
+    """Lê `gold.grupos_prestador`: ids e rótulos únicos, uma natureza em no máximo um grupo e exatamente um grupo de
+    cada regra sem natureza (`mais_de_um`, `sem_informacao`). Devolve os grupos ordenados por `id`."""
+    raw = _require(section, "grupos_prestador", "gold")
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError(f"A chave '{key}' deve ser uma lista não vazia de grupos")
+    grupos = [_parse_grupo(item, f"{key}[{index}]") for index, item in enumerate(raw)]
+    _check_unique([grupo.id for grupo in grupos], key, "ids")
+    _check_unique([grupo.descricao for grupo in grupos], key, "rótulos")
+    _check_unique([natureza for grupo in grupos for natureza in grupo.naturezas], key, "nomes de natureza jurídica")
+    for regra in REGRAS_GRUPO_PRESTADOR:
+        found = sum(grupo.regra == regra for grupo in grupos)
+        if regra == REGRA_NATUREZA and found == 0:
+            raise ConfigError(f"A chave '{key}' precisa de ao menos um grupo com regra '{REGRA_NATUREZA}'")
+        if regra != REGRA_NATUREZA and found != 1:
+            raise ConfigError(
+                f"A chave '{key}' precisa de exatamente um grupo com regra '{regra}', encontrado: {found}"
+            )
+    return tuple(sorted(grupos, key=lambda grupo: grupo.id))
+
+
+def _parse_grupo(item: Any, key: str) -> GrupoPrestador:
+    """Converte um grupo de prestador; `naturezas` é obrigatória na regra `natureza` e proibida nas demais."""
+    if not isinstance(item, Mapping):
+        raise ConfigError(f"A chave '{key}' deve ser um mapeamento com 'id', 'descricao' e 'regra'")
+    regra = _str(item, "regra", key)
+    if regra not in REGRAS_GRUPO_PRESTADOR:
+        raise ConfigError(f"A chave '{key}.regra' deve ser um de {list(REGRAS_GRUPO_PRESTADOR)}, recebido: {regra!r}")
+    naturezas: tuple[str, ...] = ()
+    sigla: str | None = None
+    if regra == REGRA_NATUREZA:
+        raw = _require(item, "naturezas", key)
+        if not isinstance(raw, list) or not raw or not all(isinstance(n, str) and n.strip() for n in raw):
+            raise ConfigError(f"A chave '{key}.naturezas' deve ser uma lista não vazia de textos")
+        naturezas = tuple(n.strip() for n in raw)
+        _check_unique(list(naturezas), f"{key}.naturezas", "nomes de natureza jurídica")
+        if item.get("sigla_exigida") is not None:
+            sigla = _str(item, "sigla_exigida", key)
+    else:
+        for extra in ("naturezas", "sigla_exigida"):
+            if item.get(extra) is not None:
+                raise ConfigError(f"A chave '{key}.{extra}' só se aplica a grupos com regra '{REGRA_NATUREZA}'")
+    return GrupoPrestador(
+        id=_int(item, "id", key, minimum=1),
+        descricao=_str(item, "descricao", key),
+        regra=regra,
+        naturezas=naturezas,
+        sigla_exigida=sigla,
     )

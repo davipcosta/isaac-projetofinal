@@ -180,3 +180,10 @@ Paralelizar não compensa: as leituras do SIDRA levam centésimos de segundo e a
 entre processos exigiria abri-la em cada um ou serializar as linhas, o que custa mais do que os ~0,3 s da leitura). A
 transformação é vetorizada (pandas e SQL do DuckDB, que já paraleliza internamente as consultas). `ProcessPoolExecutor`
 foi avaliado e descartado por esse motivo.
+
+## Gold: sem paralelismo
+
+A Gold também é sequencial (decisão 45 em `09_registro_decisoes.md`): são 3 tabelas e 293 linhas geradas por
+`INSERT … SELECT` sobre a Silver, mais 8 validações, numa transação. Medição em `make run` (relatório
+`data/reports/gold_qualidade.json`, `duracao_s`): **~0,1 s** a camada inteira. Não há trabalho que valha dividir; o
+DuckDB já paraleliza internamente as agregações.

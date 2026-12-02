@@ -159,4 +159,64 @@ Vitrine da camada: `notebooks/02_silver.ipynb` (`make notebooks`).
 
 ## Gold
 
-_A preencher na change `agregacao-gold`: agregações, cálculo das taxas e indicadores, e verificações de consistência._
+A Gold (`src/gold/`, executada por `make run` ou `python -m src.pipeline --camadas gold`) lê **só** o esquema `silver`
+e reconstrói o esquema `gold` (3 tabelas; ver `04_modelagem_dados.md`). Toda regra está na seção `gold` do
+`config.yaml` (multiplicador das taxas, número de quantis, grupos de prestador e a natureza jurídica de cada grupo); o
+código não tem rótulos de grupo nem naturezas fixos. As hipóteses operacionais de cada agregação e junção estão em
+`09_registro_decisoes.md` (decisões 34–45).
+
+### Passo a passo
+
+1. **Confere a entrada** (`load.py`): o banco e as 11 tabelas da Silver lidas pela Gold existem (senão: erro "execute a
+   camada silver antes da gold"); os componentes `neonatal_precoce` e `pos_neonatal` existem em
+   `silver.faixa_idade_obito`; todo município tem domicílios (> 0) no Censo de água e no de esgoto; todo município com
+   **um** prestador tem natureza jurídica mapeada a um grupo de `gold.grupos_prestador`. Qualquer violação interrompe a
+   camada com erro que nomeia o município (código e nome) e o valor, **antes** de alterar o esquema `gold`.
+2. **Recria e carrega o esquema numa transação**: executa `schema.sql` (`DROP SCHEMA IF EXISTS gold CASCADE` + DDL +
+   `COMMENT ON` de toda tabela e coluna) e insere, por `INSERT … SELECT` sobre a Silver, `dim_municipio` (cópia de
+   `silver.municipio`), `dim_tipo_prestador_agua` (grupos do config, ids fixos) e `fato_saneamento_mortalidade`,
+   conferindo o número de linhas de cada inserção (144, 5, 144).
+3. **Valida** (`quality.py`) dentro da mesma transação: 8 validações, todas bloqueantes. Grava o relatório
+   `paths.reports/gold.relatorio_qualidade` (= `data/reports/gold_qualidade.json`) com o status e o detalhe numérico de
+   cada uma, as contagens por tabela, os municípios por grupo de prestador e os totais do Pará. Se uma falhar, faz
+   `ROLLBACK` (o esquema `gold` anterior fica) e termina com erro que nomeia as validações (e, na da sigla, o prestador);
+   senão, `COMMIT`.
+
+Duas execuções seguidas sobre a mesma Silver produzem tabelas idênticas: o esquema é recriado do zero, as linhas são
+inseridas ordenadas pela PK, os ids dos grupos são fixos e os quartis têm desempate pelo código do município.
+
+### Agregações e cálculos
+
+| Coluna(s) | Regra | Decisão |
+|---|---|---|
+| `pct_dom_sem_rede_agua` | 100 × domicílios das formas **sem** a marcação `rede_geral_principal` ÷ total do município (soma das 15 folhas) | 34 |
+| `pct_dom_esgoto_precario` | 100 × domicílios dos 5 tipos com `precario = true` ÷ total do município (soma das 8 folhas) | 34 |
+| arredondamento | cálculo em `DOUBLE`; gravação com `CAST(ROUND(valor, 2) AS DECIMAL(5,2))` (percentuais) ou `DECIMAL(7,2)` (taxas), meio para longe do zero | 35 |
+| `quartil_sem_rede_agua`, `quartil_esgoto_precario` | `NTILE(4) OVER (ORDER BY percentual exato, cod_municipio)`: 36 municípios por quartil, 1 = menor percentual | 36 |
+| `nascidos_vivos`, `obitos_neonatal_precoce`, `obitos_pos_neonatal` | soma de 2021, 2022 e 2023 (todos os anos da Silver) por município | 37 |
+| `tx_mort_neonatal_precoce`, `tx_mort_pos_neonatal` | óbitos × `gold.multiplicador_taxa` (1.000) ÷ nascidos vivos; NULL se não houver nascidos vivos | 38, 39 |
+| `id_tipo_prestador` | 0 prestadores no SINISA → "Sem informação no SINISA 2023"; > 1 → "Mais de um prestador"; 1 → grupo da natureza jurídica (Sociedade de economia mista → COSANPA; Município ou Autarquia → Serviço municipal; Empresa privada → Empresa privada) | 40–43 |
+
+### Validações (relatório `data/reports/gold_qualidade.json`)
+
+| Validação | Resultado em 2026-12-02 (Bronze de 2026-12-01) |
+|---|---|
+| `uma_linha_por_municipio` | 144 linhas no fato, 144 códigos distintos, 144 em `dim_municipio` e em `silver.municipio` |
+| `conservacao_de_totais` | anos 2021–2023 somados; NV 371.017, neonatal precoce 1.472, pós-neonatal 1.087 — iguais na Silver e na Gold, 0 municípios divergentes |
+| `percentuais_entre_0_e_100` | 0 fora de 0–100; água 7,09–96,92 (mediana 54,63); esgoto 9,45–99,45 (mediana 76,73) |
+| `quantis_balanceados_e_ordenados` | 36 municípios em cada quartil das duas exposições; nenhum quartil com percentual acima do mínimo do seguinte |
+| `taxas_coerentes` | 0 nascidos vivos em nenhum município → 0 taxas NULL; 0 taxas divergentes do recálculo |
+| `sem_fk_orfa` | 0 órfãos nas duas FKs |
+| `sigla_exigida_por_natureza` | 1 prestador "Sociedade de economia mista" (Companhia de Saneamento do Pará), sigla COSANPA |
+| `municipios_por_grupo_somam_esperado` | 51 + 46 + 18 + 1 + 28 = 144 |
+
+### O que a Gold não faz
+
+- **Nenhum teste estatístico nem modelo** (Spearman, razão de taxas, Poisson, Kruskal-Wallis): ficam como "análise
+  seguinte" no notebook e em `08_resultados_gold.md`.
+- Não leva para a Gold o componente **neonatal tardio** (7–27 dias), o indicador de atendimento do SINISA
+  (`sinisa_atendimento_agua`, decisão 26), os nomes e siglas dos prestadores nem a série anual: nenhuma hipótese os usa.
+- Não suaviza taxas nem imputa nada; não usa covariáveis socioeconômicas.
+
+Vitrine da camada: `notebooks/03_gold.ipynb` (`make notebooks`), que só lê o esquema `gold` (somente leitura) e o
+relatório da camada.

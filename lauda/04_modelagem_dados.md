@@ -3,7 +3,8 @@
 **Objetivo do documento:** descrever o modelo relacional das camadas Silver e Gold no DuckDB — tabelas, grão, chaves
 primárias e estrangeiras, restrições (NOT NULL, CHECK), índices e tipos — e justificar por que a Silver está em 3FN.
 
-> Esqueleto criado na change `setup-projeto`; Silver preenchida na change `limpeza-silver`.
+> Esqueleto criado na change `setup-projeto`; Silver preenchida na change `limpeza-silver`; Gold na change
+> `agregacao-gold`.
 
 ## Convenções
 
@@ -80,7 +81,60 @@ cod_municipio_sede)` comum aceitaria dois prestadores regionais homônimos, porq
 
 ## Modelo da Gold
 
-_A preencher na change `agregacao-gold`: tabelas da Gold, grão (município), origem de cada coluna na Silver._
+Star schema mínimo, recriado do zero a cada execução a partir da Silver (`src/gold/schema.sql` + `src/gold/load.py`,
+numa transação): **um fato no grão município** e **duas dimensões só para rotular**. Só entram as colunas usadas no
+notebook `notebooks/03_gold.ipynb` e mapeadas a uma hipótese em `08_resultados_gold.md` (nada sem uso). Contagens da
+execução sobre a Bronze de 2026-12-01 entre parênteses.
+
+```mermaid
+erDiagram
+    dim_municipio ||--|| fato_saneamento_mortalidade : "cod_municipio"
+    dim_tipo_prestador_agua ||--o{ fato_saneamento_mortalidade : "id_tipo_prestador"
+
+    dim_municipio { VARCHAR7 cod_municipio PK
+        VARCHAR nome_municipio }
+    dim_tipo_prestador_agua { SMALLINT id_tipo_prestador PK
+        VARCHAR descricao UK }
+    fato_saneamento_mortalidade { VARCHAR7 cod_municipio PK,FK
+        SMALLINT id_tipo_prestador FK
+        DECIMAL5_2 pct_dom_sem_rede_agua
+        DECIMAL5_2 pct_dom_esgoto_precario
+        SMALLINT quartil_sem_rede_agua
+        SMALLINT quartil_esgoto_precario
+        INTEGER nascidos_vivos
+        INTEGER obitos_neonatal_precoce
+        INTEGER obitos_pos_neonatal
+        DECIMAL7_2 tx_mort_neonatal_precoce
+        DECIMAL7_2 tx_mort_pos_neonatal }
+```
+
+| Tabela | Tipo | Grão (uma linha por…) | PK | FKs | Origem na Silver | Linhas |
+|---|---|---|---|---|---|---|
+| `dim_municipio` | dimensão | município do PA | `cod_municipio` | — | `silver.municipio` (cópia) | 144 |
+| `dim_tipo_prestador_agua` | dimensão | grupo de prestador de água (H3) | `id_tipo_prestador` | — | `gold.grupos_prestador` do `config.yaml` (ids fixos 1–5) | 5 |
+| `fato_saneamento_mortalidade` | fato | município (triênio 2021–2023 fixo) | `cod_municipio` | `cod_municipio` → `dim_municipio`; `id_tipo_prestador` → `dim_tipo_prestador_agua` | ver abaixo | 144 |
+
+Origem de cada coluna do fato:
+
+| Coluna | Cálculo a partir da Silver |
+|---|---|
+| `pct_dom_sem_rede_agua` | 100 × Σ `censo_domicilio_agua.domicilios` das formas com `rede_geral_principal = false` ÷ Σ de todas as formas do município |
+| `pct_dom_esgoto_precario` | 100 × Σ `censo_domicilio_esgoto.domicilios` dos tipos com `precario = true` ÷ Σ de todos os tipos do município |
+| `quartil_sem_rede_agua`, `quartil_esgoto_precario` | `NTILE(4) OVER (ORDER BY percentual exato, cod_municipio)` |
+| `nascidos_vivos` | Σ `nascido_vivo.nascidos_vivos` dos 3 anos |
+| `obitos_neonatal_precoce`, `obitos_pos_neonatal` | Σ `obito_infantil.obitos` dos 3 anos, das faixas com `componente` = `neonatal_precoce` / `pos_neonatal` |
+| `tx_mort_neonatal_precoce`, `tx_mort_pos_neonatal` | óbitos × 1.000 ÷ `nascidos_vivos` (NULL se `nascidos_vivos` = 0) |
+| `id_tipo_prestador` | nº de prestadores do município em `municipio_prestador_agua`: 0 → "Sem informação no SINISA 2023"; > 1 → "Mais de um prestador"; 1 → grupo da `natureza_juridica` do prestador |
+
+Percentuais e taxas são calculados em `DOUBLE` e gravados com `CAST(ROUND(valor, 2) AS DECIMAL(…))` (meio arredondado
+para longe do zero); os quartis usam o valor exato, antes do arredondamento. Índices explícitos nas FKs do fato:
+`ix_fato_saneamento_mortalidade_municipio` e `ix_fato_saneamento_mortalidade_tipo_prestador`.
+
+**Por que não está em 3FN (e não precisa estar).** A Gold é desnormalizada de propósito para a análise: as taxas e os
+quartis são derivados das contagens e dos percentuais guardados na mesma linha. Isso é seguro porque a Gold nunca é
+editada — é recriada inteira a partir da Silver (que é a fonte normalizada) e validada a cada execução (taxa coerente com
+as contagens, quartis coerentes com os percentuais). As contagens ficam ao lado das taxas porque a análise seguinte
+(taxas agregadas por grupo, Poisson com offset `log(nascidos_vivos)`) precisa delas.
 
 ## Dicionário de dados
 
@@ -134,4 +188,23 @@ Convenções). "PK"/"FK" indicam a participação da coluna na chave.
 
 ### Gold
 
-_A preencher na change `agregacao-gold`._
+A coluna "Descrição" é idêntica ao `COMMENT ON COLUMN` de `src/gold/schema.sql` (fonte única: o notebook da Gold lê a
+descrição de `duckdb_columns()`). Tipos como no DDL; no catálogo, `VARCHAR(7)` aparece como `VARCHAR`.
+
+| Tabela | Coluna | Tipo | Chave | Restrições | Descrição |
+|---|---|---|---|---|---|
+| `dim_municipio` | `cod_municipio` | VARCHAR(7) | PK | NOT NULL; CHECK `15[0-9]{5}` | Código IBGE do município (7 dígitos, UF 15). |
+| `dim_municipio` | `nome_municipio` | VARCHAR | — | NOT NULL | Nome oficial do município (API de Localidades do IBGE). |
+| `dim_tipo_prestador_agua` | `id_tipo_prestador` | SMALLINT | PK | NOT NULL; CHECK `BETWEEN 1 AND 5` | Id fixo do grupo de prestador de água (1 a 5, na ordem de apresentação; gold.grupos_prestador do config.yaml). |
+| `dim_tipo_prestador_agua` | `descricao` | VARCHAR | — | NOT NULL; UNIQUE | Grupo de prestador de água de H3: Companhia estadual (COSANPA), Serviço municipal, Empresa privada, Mais de um prestador ou Sem informação no SINISA 2023. |
+| `fato_saneamento_mortalidade` | `cod_municipio` | VARCHAR(7) | PK, FK → `dim_municipio` | NOT NULL; índice `ix_fato_saneamento_mortalidade_municipio` | Município do Pará (grão do fato: uma linha por município). |
+| `fato_saneamento_mortalidade` | `id_tipo_prestador` | SMALLINT | FK → `dim_tipo_prestador_agua` | NOT NULL; índice `ix_fato_saneamento_mortalidade_tipo_prestador` | Grupo do prestador de água do município no SINISA 2023 (exposição de H3). |
+| `fato_saneamento_mortalidade` | `pct_dom_sem_rede_agua` | DECIMAL(5,2) | — | NOT NULL; CHECK `BETWEEN 0 AND 100` | % de domicílios particulares permanentes ocupados que não usam a rede geral como forma principal de abastecimento de água (Censo 2022, SIDRA 6803; exposição de H1 e H3). |
+| `fato_saneamento_mortalidade` | `pct_dom_esgoto_precario` | DECIMAL(5,2) | — | NOT NULL; CHECK `BETWEEN 0 AND 100` | % de domicílios particulares permanentes ocupados com esgotamento precário: fossa rudimentar ou buraco, vala, rio, lago, córrego ou mar, outra forma, ou sem banheiro nem sanitário (Censo 2022, SIDRA 6805; exposição de H2). |
+| `fato_saneamento_mortalidade` | `quartil_sem_rede_agua` | SMALLINT | — | NOT NULL; CHECK `BETWEEN 1 AND 4` | Quartil de pct_dom_sem_rede_agua entre os municípios (1 = menor percentual, 4 = maior; desempate pelo código do município). |
+| `fato_saneamento_mortalidade` | `quartil_esgoto_precario` | SMALLINT | — | NOT NULL; CHECK `BETWEEN 1 AND 4` | Quartil de pct_dom_esgoto_precario entre os municípios (1 = menor percentual, 4 = maior; desempate pelo código do município). |
+| `fato_saneamento_mortalidade` | `nascidos_vivos` | INTEGER | — | NOT NULL; CHECK `>= 0` | Nascidos vivos registrados de mães residentes no município, soma de 2021 a 2023 (Registro Civil, SIDRA 2612). |
+| `fato_saneamento_mortalidade` | `obitos_neonatal_precoce` | INTEGER | — | NOT NULL; CHECK `>= 0` | Óbitos registrados de residentes com 0 a 6 dias de idade, soma de 2021 a 2023 (Registro Civil, SIDRA 2654). |
+| `fato_saneamento_mortalidade` | `obitos_pos_neonatal` | INTEGER | — | NOT NULL; CHECK `>= 0` | Óbitos registrados de residentes com 28 a 364 dias de idade, soma de 2021 a 2023 (Registro Civil, SIDRA 2654). |
+| `fato_saneamento_mortalidade` | `tx_mort_neonatal_precoce` | DECIMAL(7,2) | — | NULL só se `nascidos_vivos` = 0; CHECK `>= 0` | Taxa registrada de mortalidade neonatal precoce: obitos_neonatal_precoce / nascidos_vivos x 1.000 (2021 a 2023); NULL sem nascidos vivos. Contraste de H1 e H2. |
+| `fato_saneamento_mortalidade` | `tx_mort_pos_neonatal` | DECIMAL(7,2) | — | NULL só se `nascidos_vivos` = 0; CHECK `>= 0` | Taxa registrada de mortalidade pós-neonatal: obitos_pos_neonatal / nascidos_vivos x 1.000 (2021 a 2023); NULL sem nascidos vivos. Desfecho de H1, H2 e H3. |

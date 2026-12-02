@@ -56,10 +56,11 @@ def test_execucao_completa(config_file: Path, calls: Calls) -> None:
 
 
 def test_execucao_completa_com_camadas_reais(silver_config_file: Path) -> None:
-    """Camadas reais sobre a Bronze sintética coerente (a Silver roda de ponta a ponta; change limpeza-silver)."""
+    """Camadas reais sobre a Bronze sintética coerente (Silver e Gold rodam de ponta a ponta; changes limpeza-silver
+    e agregacao-gold)."""
     config_file = silver_config_file
     assert pipeline.main(["--config", str(config_file)]) == 0
-    assert "ainda não tem etapas" in _log_text(config_file)
+    assert "Gold: 3 tabelas" in _log_text(config_file)
 
 
 def test_execucao_parcial(config_file: Path, calls: Calls) -> None:
