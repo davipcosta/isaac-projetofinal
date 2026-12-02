@@ -11,6 +11,9 @@ garante em relação às especificações (OpenSpec) de cada change.
 | `make test-all` | todos os testes, inclusive os marcados com `@pytest.mark.integration` |
 | `.venv/bin/python -m pytest --cov=src --cov-report=term-missing -m "not integration"` | unitários com relatório de cobertura de `src/` |
 | `.venv/bin/python -m pytest -m integration` | só os testes de integração |
+| `make run` e depois `.venv/bin/python -m pytest tests/integration -rs` | testes de ponta a ponta da change `testes-e-auditoria-final` (conservação, integridade, idempotência, referência, clone novo); com o banco gerado, nenhum é pulado |
+| `.venv/bin/python -m pytest --cov=src --cov-report=term-missing` | todos os testes com relatório de cobertura de `src/` |
+| `make reproduce` | não é teste: reconstrói Silver e Gold do zero e compara a impressão digital com `lauda/reproducao.json` (código 0 só se idêntica) |
 
 O marcador `integration` está registrado em `pyproject.toml` (`[tool.pytest.ini_options]`, com `--strict-markers`,
 então um marcador digitado errado é erro, não teste silenciosamente incluído).
@@ -437,36 +440,122 @@ esgoto) e domínio dos quantis (quartil fora de 1–4 com tamanhos ainda aceitos
 `AND p.n = 1` da junção natureza → grupo (o `CASE` testa `p.n > 1` antes de usar a natureza) e tirar o `rollback`
 explícito no erro (fechar a conexão sem `commit` já desfaz a transação no DuckDB, como na Silver).
 
-### `testes-e-auditoria-final` (capability `reprodutibilidade`) — rodada do coder
+### `testes-e-auditoria-final` (capability `reprodutibilidade`)
 
-Esta seção é **provisória**: registra o estado depois da implementação do coder (tasks 1.1–1.3 e as ressalvas G1, D2,
-D3, C3, C5, C6 e O1). A suíte de aceitação desta change (testes de 1.x sobre Golds sintéticas e `tests/integration/`
-da task 2.1) é do tester; quando ela entrar, a tabela abaixo é refeita com o resultado final de `make test-all`.
+Arquivos (escritos pelo tester): `tests/test_reprodutibilidade.py` (impressão digital sobre Golds sintéticas, CLI
+`python -m src.gold.fingerprint` e reprodução com `--config` em `tmp_path` sobre a Bronze sintética de
+`tests/silver_support.py`, unitários e offline), `tests/test_utils_quality.py` (ressalva C5) e o pacote
+`tests/integration/` (task 2.1, marcador `integration`): `oraculo_bronze.py` (oráculo da Bronze só com a biblioteca
+padrão), `test_conservacao.py`, `test_integridade.py`, `test_reprodutibilidade_real.py` e
+`test_oraculo_independente.py` (teste estático, sem marcador: roda também em `make test`).
 
-Ressalvas das auditorias anteriores resolvidas nesta rodada (decisões 46–49 de `09_registro_decisoes.md`):
+**Oráculos independentes.** (1) Serialização canônica: `_hash_tabela_oraculo`/`_hash_global_oraculo`
+(`test_reprodutibilidade.py`) e `_impressao_oraculo` (`test_reprodutibilidade_real.py`) reescrevem a decisão 1 do
+design só com `json`, `hashlib` e `duckdb` (cabeçalho `json.dumps([[nome, tipo], …])`, linhas
+`json.dumps([...], ensure_ascii=False)` ordenadas pela PK, DECIMAL na escala do tipo, `null`, hash global sobre
+`json.dumps([[tabela, hash], …])`); o hash de `lauda/reproducao.json` é recalculado por esse oráculo a partir do banco.
+(2) Conservação: `tests/integration/oraculo_bronze.py` relê os JSON da Bronze com `json`, com os códigos SIDRA como
+constantes (5922/5923/5931/5935; 72129/72144 e subtotais 72145/72153; 46292, 46290 e os precários 72113, 92858, 72114,
+72115, 92861); `test_oraculo_independente.py` confere pela AST que esse módulo e `test_conservacao.py` não importam
+`src` (nem por `importlib`), que o oráculo só usa a biblioteca padrão e que nenhuma constante vem do `config.yaml`.
+(3) "0 requisições às fontes" no clone: `make all` e `make reproduce` rodam com `HTTP(S)_PROXY`/`ALL_PROXY` apontando
+para uma porta fechada em `127.0.0.1` — se a Bronze não fosse pulada, a coleta falharia (controle negativo feito à mão:
+num clone sem `rc_nascidos_2021.json`, `python -m src.pipeline --camadas bronze` termina com código 1, `ProxyError`).
 
-- **G1** (`COALESCE` no numerador dos percentuais): os 2 casos de `test_percentual_zero_sem_linhas_das_categorias_contadas`
-  passam e o marcador `xfail` foi retirado.
-- **O4/D2** (Q4 − Q1 sobre as taxas exatas): `lauda/08` e a Tabela 2 do notebook passam a −0,48 e +0,68 (água).
-- **O2/D3** (mediana única: `MEDIAN(CAST(col AS DOUBLE))`, 2 casas meio para cima na apresentação): panorama da
-  `lauda/08` com 2,60 e 76,74; o relatório guarda 2,595 e 76,735.
-- **O3/C3** (`n_quantis` ≠ 4 ou id de grupo fora de 1–5 → `ConfigError` no `load_config`).
-- **C5** (primitivas de relatório em `src/utils/quality.py`) e **C6** (`src/silver/db.py` removido; os testes importam
-  `src.utils.db`), sem mudança de comportamento. **O1 da Silver**: o ramo inalcançável de `sinisa.py` ficou com
-  `# pragma: no cover` e comentário explicando por quê.
-
-| Comando (2026-12-02, Python 3.12, pytest 9.2.0, DuckDB 2.0.1) | Resultado |
+| Requisito / cenário da spec | Testes |
 |---|---|
-| `make test` | 803 passed, **2 failed**, 2 skipped, 59 deselected |
-| `.venv/bin/python -m pytest --cov=src --cov-report=term-missing` (= `make test-all` com cobertura) | 859 passed, **5 failed**, 2 skipped; cobertura de `src/` **95 %** (2.562 instruções, 135 não cobertas; `src/gold/fingerprint.py` 51 %, à espera dos testes do tester) |
+| **Mesmo conteúdo, mesma impressão digital** | `test_reprodutibilidade.py`: `test_reprodutibilidade__mesmo_conteudo_mesma_impressao_digital__golds_sinteticas`, `..._duas_execucoes_da_gold` (Gold real sobre Silver sintética, `src.gold.run` duas vezes: hashes iguais e = recálculo do banco), `test_serializacao_canonica_igual_ao_oraculo_do_design`, `test_decimal_serializado_na_escala_do_tipo`, `test_linhas_ordenadas_pela_pk_composta_na_ordem_declarada`, `test_tipos_suportados_incluem_decimais_de_qualquer_precisao`, `test_nomes_com_aspas_e_palavras_reservadas`, `test_tabela_vazia_e_esquema_sem_tabelas`; `integration/test_integridade.py`: `test_reprodutibilidade__segunda_execucao_de_silver_e_gold` (Bronze real) |
+| **Ordem de inserção não importa** | `test_reprodutibilidade__ordem_de_insercao_nao_importa` |
+| **Conteúdo diferente, impressão digital diferente** | `test_reprodutibilidade__conteudo_diferente_impressao_digital_diferente` (9: DECIMAL ± 0,01, inteiro, NULL ↔ valor, texto vazio → NULL, acento, espaço final, linha a menos, linha a mais; muda a tabela e o global, as outras não) |
+| **NULL distinto de texto** | `test_reprodutibilidade__null_distinto_de_texto` (5: `\N`, `null`, `None`, `''`, `NULL`), `test_null_e_textos_parecidos_dao_hashes_distintos_entre_si` (6 hashes distintos), `test_serializacao_inequivoca_com_separadores_no_texto` (`'a", "b'` × `'b", "c'` e quebras de linha não colidem) |
+| **Tabela ou coluna a mais** | `test_reprodutibilidade__tabela_a_mais` (2: vazia e com linha), `test_reprodutibilidade__coluna_a_mais` (3: nula, com valor, renomeada), `test_tipo_da_coluna_entra_no_hash_mesmo_com_valores_iguais`, `test_objetos_fora_do_esquema_gold_nao_entram` (tabelas de `silver`/`main` e uma view em `gold` não mudam o hash) |
+| **Tabela sem PK** | `test_reprodutibilidade__tabela_sem_pk` (2: sem restrição e só `UNIQUE NOT NULL`; erro nomeia `gold.sem_pk`) |
+| **Tipo não suportado** | `test_reprodutibilidade__tipo_nao_suportado` (11: DOUBLE, FLOAT, BIGINT, TINYINT, HUGEINT, BOOLEAN, DATE, TIMESTAMP, BLOB, `VARCHAR[]`, UINTEGER; erro nomeia `gold.fato.coluna_ruim`), `test_valor_de_tipo_python_inesperado_falha_nomeando_a_coluna` |
+| **Referência coerente com a execução** | `integration/test_reprodutibilidade_real.py`: `test_reprodutibilidade__referencia_coerente_com_a_execucao` (`data/reports/gold_fingerprint.json` = `lauda/reproducao.json`; 10 sha256 da Bronze = manifesto = disco; sha256 do manifesto fora do hash), `test_hash_da_referencia_recalculado_pelo_oraculo_do_design`, `test_referencia_cita_a_versao_do_duckdb_fixada`; `test_reprodutibilidade.py`: `test_gravar_referencia_registra_hashes_e_bronze`, `test_gravar_referencia_sem_banco_falha`, `test_gravar_referencia_com_bronze_que_nao_confere_com_o_manifesto_falha` |
+| **Reprodução idêntica** | `test_reprodutibilidade.py`: `test_reprodutibilidade__reproducao_identica` (banco com uma tabela-marcador é apagado e refeito; banco, relatórios e impressão anterior ausentes no instante da reconstrução; log "Reprodução idêntica"), `..._subprocesso` (código 0, sem `RuntimeWarning` do `runpy`); `integration/test_reprodutibilidade_real.py`: `..._reproducao_identica__bronze_real` (`--config` em `tmp_path`, Bronze versionada, referência intocada) |
+| **Reprodução divergente** | `test_reprodutibilidade__reproducao_divergente` (lista só `dim_municipio`), `test_reproducao_divergente_lista_tabelas_ausentes_e_a_mais`, `test_reproducao_divergente_so_no_hash_global` |
+| **Bronze diferente da referência** | `test_reprodutibilidade__bronze_diferente_da_referencia` (3: byte alterado, arquivo ausente, sha256 da referência alterado — código 1, arquivo nomeado, "possível revisão do IBGE"; banco e relatórios com o mesmo sha256 e mtime; reconstrução nunca chamada), `test_reproducao_com_caminho_fora_da_bronze_na_referencia` (`../config.yaml` na referência), `test_referencia_ausente_ou_malformada_falha_sem_apagar_nada` (10) |
+| **Falha da Gold durante a reprodução** | `test_reprodutibilidade__falha_da_gold_durante_a_reproducao` (subprocesso real com `sitecustomize` que derruba `src.gold.run` no neto: código ≠ 0, sem "idêntica", silver refeita, impressão anterior não reaparece), `test_reconstrucao_com_codigo_diferente_de_zero_nao_compara`, `test_falha_ao_calcular_a_impressao_digital_apos_reconstruir`, `test_falha_da_gold_nao_grava_impressao_digital` |
+| **Bronze, benchmarks e logs preservados** | `test_reprodutibilidade__bronze_benchmarks_e_logs_preservados` (sha256 da Bronze e dos benchmarks iguais; mesmos arquivos de log; o log antigo é prefixo do novo; arquivo alheio em `reports/` fica), `test_reset_outputs_remove_so_os_arquivos_da_reproducao`; e no clone (abaixo) com o alvo real `make reproduce` e `git status --porcelain data/bronze` vazio |
+| **make all a partir do estado limpo** / **Clone novo reproduz a referência** | `integration/test_reprodutibilidade_real.py`: `test_reprodutibilidade__clone_novo_reproduz_a_referencia` (`git clone --no-local` em `tmp_path`, `make setup`, `make clean`, `make all`, `make reproduce`: código 0 em todos; todo resumo de coleta é "0 baixados, 10 pulados, 0 falhos" (pipeline e célula do `01_bronze`) com as fontes inalcançáveis; os três notebooks terminam em ordem, depois da gold; hash global = referência, também pelo oráculo); `test_reprodutibilidade.py`: `test_makefile_all_e_reproduce` |
+| **Óbitos e nascidos conservados** | `integration/test_conservacao.py`: `test_reprodutibilidade__obitos_e_nascidos_conservados` (Bronze = Silver = Gold = 1.087 / 1.472 / 371.017), `test_obitos_menos_de_1_ano_conservados_por_municipio_e_ano` (Σ três faixas da Silver = "menos de 1 ano" da Bronze em 432 pares município × ano), `test_silver_por_componente_igual_ao_codigo_sidra` |
+| **Contagens e taxas por município** | `test_reprodutibilidade__contagens_e_taxas_por_municipio` (144 municípios: NV, pós-neonatal e neonatal precoce da Gold e da Silver = Bronze; \|taxa − recálculo\| ≤ 0,01 e = arredondamento exato da fração) |
+| **Domicílios conservados** | `test_reprodutibilidade__domicilios_conservados` (2: água 72129 e esgoto 46292 = soma das folhas da Silver, no estado e por município), `test_total_de_domicilios_igual_nas_duas_tabelas_do_censo` |
+| **Exposições recalculadas da fonte** | `test_reprodutibilidade__exposicoes_recalculadas_da_fonte` (144 × 2, ≤ 0,01 e igual ao arredondamento exato), `test_quartis_recalculados_da_fonte`; teste estático: `integration/test_oraculo_independente.py` (7) |
+| **Contagens por camada** | `test_reprodutibilidade__contagens_por_camada` (Silver: municipio 144, obito_infantil 1.296, nascido_vivo 432, prestador_agua 56, municipio_prestador_agua 117, sinisa_atendimento_agua 116, censo água 2.160, esgoto 1.152, dimensões 15/8/3/4; Gold 144/5/144; linhas da Bronze: óbitos 576/ano, nascidos 144/ano, água 2.592, esgoto 1.440 e a relação de cada uma com a Silver), `test_uma_linha_por_municipio_no_fato_e_na_dimensao` |
+| **Integridade genérica** | `integration/test_integridade.py`: `..._integridade_generica__catalogo` (Silver 12 PK / 12 FK, Gold 3 PK / 2 FK, toda tabela com PK), `..._sem_orfaos` (14 FKs do catálogo, cada uma exercida por linhas reais), `..._sem_duplicatas` (PKs e UNIQUEs, PK sem NULL), `test_pk_duplicada_e_recusada_em_todas_as_tabelas` (15) e `test_fk_orfa_e_recusada_em_todas_as_fks` (14; a mensagem do DuckDB cita a coluna referenciada e o valor órfão, e a mesma linha com a FK válida é aceita — controle), numa cópia do banco |
+| **Segunda execução de silver e gold** | `test_reprodutibilidade__segunda_execucao_de_silver_e_gold` (subprocesso `python -m src.pipeline --camadas silver gold` duas vezes, warehouse/reports/logs em `tmp_path`: 15 contagens e hash global iguais entre si e à referência; `git status --porcelain data/bronze` vazio antes e depois; `data/warehouse.duckdb` intocado) |
 
-Os 2 pulados são os mesmos de antes (root lê arquivo sem permissão). As 5 falhas são testes que conferiam o
-comportamento antigo e precisam ser atualizados pelo tester:
+Ressalvas das auditorias anteriores (rodada do coder, decisões 46–49), conferidas e com os testes atualizados:
 
-| Teste | Por que falha agora |
+| Ressalva | Testes |
 |---|---|
-| `test_gold_run.py::test_n_quantis_acima_do_ddl_falha_sem_gravar` | esperava `ConstraintException` na carga com `n_quantis: 5`; agora o `load_config` recusa antes, com `ConfigError` (C3) |
-| `test_gold_schema.py::test_src_silver_db_reexporta_os_utilitarios_de_src_utils_db` | importa `src.silver.db`, removido (C6) |
-| `test_gold_real.py::test_numeros_do_panorama_da_lauda_08_batem_com_o_banco` | conferia as medianas do `MEDIAN` sobre DECIMAL (2,59; 76,73); a `lauda/08` passou ao método único (2,60; 76,74) (D3) |
-| `test_gold_real.py::test_tabelas_por_quartil_da_lauda_08_batem_com_o_banco[quartil_sem_rede_agua…]` | conferia Q4 − Q1 sobre as taxas arredondadas (−0,47); a `lauda/08` passou à diferença exata (−0,48) (D2) |
-| `test_project_files.py::test_execucao_pipeline__instalacao_do_zero` (integration) | roda `make test` num clone e herda as 2 falhas unitárias acima |
+| **G1** (`COALESCE` no numerador dos percentuais) | `test_gold_run.py::test_percentual_zero_sem_linhas_das_categorias_contadas` (2, agora `passed`, sem `xfail`) |
+| **C3** (`n_quantis` ≠ 4 e id de grupo fora de 1–5 → `ConfigError`) | `test_gold_run.py`: `test_n_quantis_diferente_do_ddl_e_recusado_no_load_config` (3: 3, 5, 10; substitui `test_n_quantis_acima_do_ddl_falha_sem_gravar`, que esperava `ConstraintException` na carga), `test_n_quantis_diferente_do_ddl_via_pipeline_nao_cria_banco`, `test_id_de_grupo_acima_do_ddl_e_recusado_no_load_config` (2: 6 e 99), `test_id_de_grupo_no_limite_do_ddl_e_aceito` (1 e 5 trocados), `test_limites_do_config_espelham_os_checks_do_ddl_da_gold` (as constantes de `src/config.py` = os `CHECK` do `schema.sql`) |
+| **C5** (primitivas em `src/utils/quality.py`) | `test_utils_quality.py` (16: valores das constantes, `blocking_failures` só bloqueante + falhou, na ordem, comparação exata; `CheckResult` congelado e com `detalhe` por instância; `write_report` UTF-8 sem escape, atômico, sobrescreve, objeto não serializável não cria arquivo; Silver e Gold usam os mesmos objetos e não os redefinem) |
+| **C6** (`src/silver/db.py` removido) | `test_gold_schema.py`: `test_shim_src_silver_db_foi_removido` (substitui `test_src_silver_db_reexporta_os_utilitarios_de_src_utils_db`), `test_ninguem_importa_src_silver_db` (AST de `src/` e `tests/`, texto dos notebooks), `test_silver_e_gold_importam_de_src_utils_db` (agora também `fingerprint.py`) |
+| **D2** (Q4 − Q1 sobre as taxas exatas) | `test_gold_real.py`: `test_tabelas_por_quartil_da_lauda_08_batem_com_o_banco` (2; Q4 − Q1 de pós-neonatal e neonatal precoce pela `Fraction` exata: água −0,48 e +0,68, esgoto −1,10 e −0,80), `test_tabela_2_do_notebook_usa_q4_menos_q1_exato` (saída salva do `03_gold`) |
+| **D3** (mediana única) | `test_gold_real.py::test_numeros_do_panorama_da_lauda_08_batem_com_o_banco` (mediana exata dos valores gravados = a do relatório, 3 casas; apresentada com 2 casas meio para cima: 2,60 e 76,74) |
+
+#### Resultado (2026-12-02, Python 3.12, pytest 9.2.0, DuckDB 2.0.1; árvore de trabalho sobre `468660e`)
+
+| Comando | Resultado |
+|---|---|
+| `make run` | código 0; Bronze 0 baixados / 10 pulados / 0 falhos; impressão digital gravada com hash global `1d8dd5be102496bda19ec7d659de6bc18ff7b5cd3f11d30adb31179764622237` (= `lauda/reproducao.json`) |
+| `.venv/bin/python -m pytest tests/integration -rs` | **29 passed, 0 skipped** (código 0; 20,5 s, inclusive o clone novo com `make setup`/`make clean`/`make all`/`make reproduce`) |
+| `make test` | **935 passed, 2 skipped, 82 deselected** (código 0) |
+| `make test-all` | **1017 passed, 2 skipped** (código 0; 0 falhas) |
+
+Suíte desta change: **159 testes** novos ou reescritos (`test_reprodutibilidade.py` 99, `test_utils_quality.py` 16,
+`tests/integration/` 29, e 15 casos em `test_gold_run.py`/`test_gold_schema.py`/`test_gold_real.py` para C3, C6, D2 e
+D3, contados com os parâmetros). Os 5 testes que a rodada do coder deixou falhando foram atualizados (C3, C6, D3, D2 e,
+por consequência, `test_execucao_pipeline__instalacao_do_zero`, que roda `make test` numa cópia).
+
+Pulos (todos com motivo no `-rs`; nenhum em `tests/integration`):
+
+| Teste | Motivo |
+|---|---|
+| `test_bronze_edge_cases.py::test_arquivo_ilegivel_em_disco_e_rebaixado` | o ambiente roda como root, que lê arquivo com permissão 000; o mesmo ramo é coberto como root por `test_erro_de_leitura_ao_conferir_sha256_rebaixa_o_arquivo` (`OSError` simulado) |
+| `test_config.py::test_arquivo_sem_permissao_de_leitura_vira_config_error` | idem (root); o ramo `OSError` de `_read_yaml` (`src/config.py:548`) fica sem cobertura neste ambiente; o ramo vizinho (`UnicodeDecodeError`, arquivo fora de UTF-8) é coberto |
+
+Os testes de `tests/integration/` pulam com motivo claro só se `data/warehouse.duckdb` não existir (rode `make run`),
+se a Bronze faltar ou se `git`/`make`/`uv` não estiverem no `PATH`; após `make run`, nenhum pula.
+
+Cobertura (`.venv/bin/python -m pytest --cov=src --cov-report=term-missing`, suíte completa): **99 %** de `src/`
+(2.562 instruções, 24 não cobertas). `src/gold/fingerprint.py` **99 %** (224 instruções; só a linha 551, o
+`sys.exit(main())` do `__main__`, exercitado apenas nos testes em subprocesso), `src/utils/quality.py` **100 %**,
+`src/gold/__init__.py`, `load.py` e `quality.py` 100 %. As 24 não cobertas: `src/config.py` (14: `KeyError` de
+`GoldConfig.grupo_da_regra` e `Config.source`, inalcançáveis por construção; o ramo `OSError` de `_read_yaml` (548), que
+só o teste pulado como root alcança; e ramos de tipo inválido de chaves aninhadas), `src/bronze/checks.py` 75–76,
+`src/utils/files.py` 125–126 (erro ao remover temporário), `src/bronze/benchmark.py` 263, `src/bronze/manifest.py` 125,
+`src/utils/http.py` 254, `src/utils/notebooks.py` 200 e `src/pipeline.py` 159 (os dois últimos são `sys.exit(main())`).
+
+**Mutação dirigida** (cópia do projeto no scratchpad; `src/` do repositório intocado; testes de
+`test_reprodutibilidade.py` e `integration/test_reprodutibilidade_real.py` para a impressão digital, `test_utils_quality.py`,
+`test_silver_run.py` e `test_gold_run.py` para as primitivas): **63 mutantes, 63 mortos** (2.ª rodada). Impressão
+digital (50): tabelas fora de ordem; sem filtro do esquema `gold`; colunas por nome; qualquer tipo aceito, BIGINT ou
+DOUBLE aceitos; tabela sem PK ordenada por todas as colunas; PK em ordem invertida; `ensure_ascii` nas linhas; cabeçalho
+sem tipos ou ausente; linhas sem separador; sem `ORDER BY` ou `DESC`; hash global sem os nomes ou em outra ordem;
+DECIMAL como `float` ou normalizado; NULL como `""` ou `\N`; inteiro como texto; booleano aceito como inteiro; valor
+inesperado aceito; banco ausente criado; sha256 do manifesto fora do arquivo; caminho fora da Bronze aceito; comparação
+da Bronze invertida; fonte alterada que não interrompe; apagar antes de conferir a Bronze; não apagar o banco, o `.wal` ou
+a impressão anterior; apagar o log; código ≠ 0 da reconstrução ignorado; comparar só por tabela; divergência com código
+0; divergentes sem "ausente", sem "a mais" ou listando todas; referência sem validar `bronze_sha256` ou `hash_global`;
+exceção, config inválida → código 0; reconstrução só da silver; `--gravar-referencia` sem conferir o disco, sem a Bronze
+ou com hash errado; manifesto vazio aceito; camada gold sem gravar a impressão digital. Primitivas (13): `and` → `or`,
+sem severidade, sem status, ordem alfabética, lista sempre vazia, cada uma das quatro constantes alterada, `detalhe`
+compartilhado, `CheckResult` não congelado, `write_report` que não grava ou não atômico com escape ASCII.
+**Sobrevivente da 1.ª rodada, morto com teste novo:** abrir o banco para escrita em vez de `read_only=True`
+(`test_calculo_com_o_banco_aberto_em_leitura_por_outro_leitor`: com outro leitor aberto, o DuckDB recusa a abertura com
+configuração diferente).
+
+Defeitos: nenhum defeito de produção encontrado nesta rodada. Observações (sem efeito na Gold atual):
+
+- **F1.** Views no esquema `gold` não entram na impressão digital (`duckdb_tables()` não as lista): uma view criada a
+  mais não muda o hash (`test_objetos_fora_do_esquema_gold_nao_entram` documenta o comportamento). A spec fala de
+  "tabela ou coluna a mais", então está conforme; a Gold não tem views.
+- **F2.** Esquema `gold` ausente ou vazio tem impressão digital válida (`sha256("[]")`), sem erro; a reprodução acusaria
+  divergência com a referência (todas as tabelas "ausentes"), então não há falso positivo de "idêntica".
+- **F3.** Se o cálculo da impressão digital falhar depois do `commit` da Gold (tabela sem PK ou tipo não suportado
+  num DDL futuro), a camada termina com erro, mas o esquema `gold` novo já foi gravado e o relatório diz `ok`. Hoje é
+  inalcançável (o DDL tem PK em todas as tabelas e só tipos suportados, conferido pelos testes de esquema).
