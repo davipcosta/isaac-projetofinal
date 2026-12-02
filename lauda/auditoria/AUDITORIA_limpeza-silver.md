@@ -89,3 +89,50 @@ Ressalvas (registradas; não geram rodada própria):
 - **R4:** `ORDER BY` no `string_agg` da célula da decisão 23 do notebook.
 - **R5 / T1:** archive só depois que a suíte de aceitação do tester estiver completa e verde, incluindo `REPORTS_DIR` no teste de espelho do Makefile.
 - **S1:** teto de tamanho descompactado do membro do zip, configurável (endurecimento).
+
+## Re-auditoria 1
+
+- **Data:** 2026-12-01/02 (a sessão foi interrompida e retomada; o repositório não mudou entre as duas partes).
+- **Escopo:** correções do coder em `1346500` (B1, causa original da violação de restrição na carga — chamada aqui de
+  D2 —, S1, R2, R3, R4, decisões 32–33) e suíte de aceitação do tester em `18d43b2`. Repositório em `18d43b2`, sem
+  mudanças pendentes.
+
+### Comandos rodados (saída resumida)
+
+| # | Comando | Resultado |
+|---|---|---|
+| 1 | `make test` | **620 passed**, 2 skipped, 40 deselected (29,7 s) |
+| 2 | `make test-all` | **660 passed**, 2 skipped (66,3 s) |
+| 3 | reprodução própria do B1: planilha `.xlsx` gerada em memória → `read_atendimento` → `sinisa_tables` | sigla vazia → prestador com `sigla = None`; natureza vazia → `SilverDataError: …, linha 10, município 1504208 (Marabá): natureza jurídica ou nome do prestador vazio`; indicador vazio → `SilverDataError … indicador vazio ou não numérico (None)` |
+| 4 | mutante B1 numa cópia de `src/` e `tests/` no scratchpad (volta `from_records` sem `dtype=object` e `_split` só com `is None`) | 3 testes falham (`test_sinisa_sigla_vazia_…`, `test_sinisa_natureza_vazia_…`, `test_sigla_ausente_vira_nula_…`), ou seja, a correção está protegida |
+| 5 | mutante D2 na cópia (volta o `try/finally: con.unregister("src")` em `load._insert`) | `test_violacao_de_restricao_na_carga_e_o_erro_levantado` falha, ou seja, a correção está protegida |
+| 6 | Silver 2× num banco de rascunho com o `config.yaml` atual | exit 0 nas duas; hash do conteúdo e da ordem física = `49b908164173c161`, **igual** ao da 1ª auditoria |
+| 7 | `celldiff.py` e `pct.py` (scripts próprios, `python -I`) sobre esse banco | 0 divergências em água, esgoto, óbitos, nascidos e municípios; 112 percentuais iguais à planilha; COSANPA 52 vínculos; 0 siglas nulas |
+| 8 | `make run` / `make notebooks` | exit 0 / exit 0. Entre execuções, o diff do `02_silver.ipynb` agora é só de timestamps e durações (R4 resolvido). Notebooks restaurados com `git checkout` |
+| 9 | varredura cenário × teste (30 cenários da spec, nome do cenário em slug contra os nomes dos testes, conferida à mão) | 30/30 cenários com teste; "Rede geral como forma principal" está em `test_silver_run.py::test_limpeza_silver__rede_geral_principal` |
+| 10 | inspeção de `src/silver/readers/sinisa.py`, `load.py`, `transform.py`, `config.yaml`, spec, `lauda/04`, `lauda/09` (32–33), `tests/test_project_files.py` | ver tabela abaixo |
+
+### Itens
+
+| Item | Status | Evidência | Motivo / ação |
+|---|---|---|---|
+| **B1** Célula vazia do SINISA | ✅ | Cmds 1–4 | `dtype=object` no leitor e `_split` tolerante a `nan`; os 3 testes do tester passam e falham no mutante; reproduzido de forma independente; decisão 33 registra a hipótese errada. |
+| **D2** Causa original escondida pelo `finally` | ✅ | Cmd 5; `load._insert` | Sem o `finally`, a `ConstraintException` chega ao chamador, que faz rollback e fecha a conexão (a visão `src` some com ela). Teste dedicado, que falha no mutante. |
+| **S1** Teto do membro do zip | ✅ | `read_member(max_bytes)`, `silver.sinisa.max_bytes_membro = 52428800`, `ConfigError` se faltar (constatado no cmd 6 com um config antigo) | Confere `ZipInfo.file_size` antes de descompactar e lê no máximo teto + 1. Decisão 32. |
+| **R2** Texto do cenário | ✅ | spec, linha 44 | "uma linha de unidades (código e UF vazios, "Percentual" …)". |
+| **R3** `lauda/04` | ✅ | `lauda/04`, linhas 14 e 99 | CHECK em `municipio`; demais tabelas garantidas pela FK. |
+| **R4** `ORDER BY` no notebook | ✅ | Cmd 8 | `string_agg(DISTINCT p.nome, '; ' ORDER BY p.nome)`; saída estável. |
+| **T1** Suíte de aceitação completa, versionada e verde | ✅ | Cmds 1, 2, 9; `lauda/07_testes.md` §limpeza-silver | 5 arquivos `test_silver_*` versionados (leitores, transform, schema, run e real/integration); 30/30 cenários; os testes acharam um defeito real (B1); mutantes B1/D2 capturados. |
+| **R5** `REPORTS_DIR` no teste de espelho | ✅ | `tests/test_project_files.py:272-275` | `$(REPORTS_DIR)` conferido no espelho e no `make clean`. |
+| **O1** Ramo `sinisa.py:71` ("passou do teto ao descompactar") inalcançável com o `zipfile` da stdlib | ⚠️ | observação do tester; leitura do código | Parecer: aceitável como defesa em profundidade. O `ZipExtFile` não devolve mais que `file_size` e dá CRC/`BadZipFile` se o cabeçalho mentir, então o ramo só seria alcançado com outra implementação de zip. Ação opcional: marcar com `# pragma: no cover` e um comentário dizendo por que não é coberto, ou removê-lo. Não bloqueia. |
+| **O2** Comentário do Makefile diz "um teste confere os três primeiros" | ⚠️ | `Makefile`, linha 2 | O teste agora confere os quatro (`REPORTS_DIR` incluído). Ação: trocar por "um teste confere os quatro" na próxima change que tocar o Makefile. |
+| **O3** Notebook `02_silver` com o campo `"V"` e os caminhos da Bronze escritos direto | ⚠️ | células das decisões 15 e 29 | Só exibição (evidência das decisões), sem efeito no pipeline, mas contraria "nada hardcoded". Ação: usar `config.silver.sidra_campos.valor` e `config.paths.bronze / src.id / src.filename` (via `config.source(...)`) na próxima change que tocar o notebook (ou na `testes-e-auditoria-final`). |
+| **R1** `CLAUDE.md` × spec sobre `..`/`...`/`X` | ⚠️ (mantida) | — | Continua pendente com o usuário, porque só ele altera o `CLAUDE.md`. Não bloqueia: a spec aprovada e a decisão 15 documentam o comportamento. |
+
+### Veredito da re-auditoria 1
+
+**✅ Aprovado.** O bloqueio B1 foi corrigido e está protegido por testes que falham no mutante; a correção D2 e o
+endurecimento S1 conferem; R2–R5 estão resolvidos. A suíte de aceitação está completa, versionada e verde
+(620 passed em `make test`; 660 passed em `make test-all`). A Silver sobre a Bronze real continua idêntica à da 1ª
+auditoria (mesmo hash, 0 divergências célula a célula). Ressalvas apenas registradas: O1, O2, O3 e R1 (esta com o
+usuário). A change `limpeza-silver` está liberada para o archive.

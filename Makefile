@@ -1,5 +1,5 @@
 # Comandos do projeto. WAREHOUSE, LOGS_DIR, BENCH_DIR e REPORTS_DIR espelham config.yaml
-# (paths.warehouse, paths.logs, paths.benchmarks, paths.reports); um teste confere os três primeiros.
+# (paths.warehouse, paths.logs, paths.benchmarks, paths.reports); um teste confere os quatro.
 VENV       := .venv
 PYTHON     := $(VENV)/bin/python
 WAREHOUSE  := data/warehouse.duckdb
