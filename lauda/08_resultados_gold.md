@@ -4,9 +4,10 @@
 mostrar o que a Gold permite ver para cada hipótese e deixar claro qual análise estatística viria em seguida.
 
 Gold construída pela change `agregacao-gold` (`make run`; DDL em `src/gold/schema.sql`) a partir da Silver da Bronze de
-2026-12-01. Vitrine: `notebooks/03_gold.ipynb` (`make notebooks`), que lê **só** o esquema `gold`. Números abaixo
+2026-12-01. Vitrine: `notebooks/03_gold.ipynb` (`make notebooks`), que lê **só** o esquema `gold`; apresentação interativa:
+`make dashboard` (seção "Dashboard", abaixo). Números abaixo
 conferidos contra o banco (`data/warehouse.duckdb`) e o relatório `data/reports/gold_qualidade.json`. A Gold descrita
-aqui tem hash global `1d8dd5be102496bda19ec7d659de6bc18ff7b5cd3f11d30adb31179764622237` (impressão digital registrada em
+aqui tem hash global `f9bc7e65fc595423d4c2767e1c237dfa950178927363c258c8009a476d3b014f` (impressão digital registrada em
 `lauda/reproducao.json`; `make reproduce` confere que uma reexecução do zero chega a ela). Todos os números são
 **descritivos**: nenhum teste estatístico nem modelo foi executado (fora do escopo; ver "Análise seguinte").
 
@@ -21,34 +22,37 @@ guarda a mediana com 3 casas.
 | Tabela | Grão | Linhas | Pergunta que responde | Onde é usada (notebook) | Hipóteses |
 |---|---|---|---|---|---|
 | `fato_saneamento_mortalidade` | município | 144 | Em cada município, quanto falta de saneamento (água, esgoto), quantos nascidos vivos e óbitos neonatais precoces e pós-neonatais foram registrados no triênio 2021–2023, com que taxa, e quem presta o serviço de água? | Figuras 1–5, Tabelas 1–3 | H1, H2, H3 |
-| `dim_municipio` | município | 144 | Qual é o nome do município (para rotular extremos)? | Figuras 1 e 3 (rótulos dos 5 maiores), Tabela 1 | H1, H2 |
+| `dim_municipio` | município | 144 | Qual é o nome do município (para rotular extremos) e qual é o seu contorno (para o mapa)? | Figuras 1 e 3 (rótulos dos 5 maiores), Figura 6 (mapas), Tabela 1 | H1, H2 |
 | `dim_tipo_prestador_agua` | grupo de prestador | 5 | Qual é o rótulo de cada grupo de prestador de água? | Figura 5, Tabela 3 | H3 |
 
 Figuras e tabelas do notebook: **Figura 1** (H1, dispersões % sem rede × taxa pós-neonatal e × neonatal precoce),
 **Figura 2** (H1, taxas agregadas por quartil de água), **Figura 3** (H2, dispersões do % de esgoto precário),
 **Figura 4** (H2, taxas agregadas por quartil de esgoto), **Tabela 1** (H1/H2, 5 municípios com maior taxa
 pós-neonatal), **Tabela 2** (H1/H2, taxas agregadas por quartil e critério descritivo), **Figura 5** (H3, taxa agregada
-pós-neonatal e mediana do % sem rede por grupo de prestador, com o n), **Tabela 3** (H3, números da Figura 5 e critério).
+pós-neonatal e mediana do % sem rede por grupo de prestador, com o n), **Tabela 3** (H3, números da Figura 5 e critério),
+**Figura 6** (H1/H2, mapas coropléticos da taxa pós-neonatal e das duas exposições, a partir de
+`dim_municipio.geometria_geojson`).
 
 ### Mapa coluna → hipótese → figura/tabela do notebook
 
 | Tabela | Coluna | Hipótese | Figura/tabela do notebook | Papel |
 |---|---|---|---|---|
-| `dim_municipio` | `cod_municipio` | H1, H2, H3 | Figuras 1–5, Tabelas 1–3 (junção com o fato) | chave de junção |
+| `dim_municipio` | `cod_municipio` | H1, H2, H3 | Figuras 1–6, Tabelas 1–3 (junção com o fato; na Figura 6, com a geometria) | chave de junção |
 | `dim_municipio` | `nome_municipio` | H1, H2 | Figura 1, Figura 3 (rótulos dos 5 maiores), Tabela 1 | rótulo |
+| `dim_municipio` | `geometria_geojson` | H1, H2 | Figura 6 (contorno de cada município nos mapas coropléticos) | geometria do mapa |
 | `dim_tipo_prestador_agua` | `id_tipo_prestador` | H3 | Figura 5, Tabela 3 (ordem dos grupos) | chave de junção e ordem |
 | `dim_tipo_prestador_agua` | `descricao` | H3 | Figura 5, Tabela 3 (rótulo dos grupos); Tabela 1 (contexto) | rótulo |
 | `fato_saneamento_mortalidade` | `cod_municipio` | H1, H2, H3 | Figuras 2, 4 e 5 e Tabelas 2 e 3 (n de municípios = contagem de `cod_municipio`) | grão e contagem |
 | `fato_saneamento_mortalidade` | `id_tipo_prestador` | H3 | Figura 5, Tabela 3 | exposição de H3 |
-| `fato_saneamento_mortalidade` | `pct_dom_sem_rede_agua` | H1, H3 | Figura 1 (eixo x), Figura 2 (faixa de cada quartil), Tabela 1; Figura 5 e Tabela 3 (mediana por grupo) | exposição |
-| `fato_saneamento_mortalidade` | `pct_dom_esgoto_precario` | H2 | Figura 3 (eixo x), Figura 4 (faixa de cada quartil), Tabela 1 | exposição |
+| `fato_saneamento_mortalidade` | `pct_dom_sem_rede_agua` | H1, H3 | Figura 1 (eixo x), Figura 2 (faixa de cada quartil), Tabela 1; Figura 5 e Tabela 3 (mediana por grupo); Figura 6 (mapa central) | exposição |
+| `fato_saneamento_mortalidade` | `pct_dom_esgoto_precario` | H2 | Figura 3 (eixo x), Figura 4 (faixa de cada quartil), Tabela 1; Figura 6 (mapa da direita) | exposição |
 | `fato_saneamento_mortalidade` | `quartil_sem_rede_agua` | H1 | Figura 2, Tabela 2, Tabela 1 | exposição em quartis |
 | `fato_saneamento_mortalidade` | `quartil_esgoto_precario` | H2 | Figura 4, Tabela 2, Tabela 1 | exposição em quartis |
 | `fato_saneamento_mortalidade` | `nascidos_vivos` | H1, H2, H3 | Figuras 1 e 3 (tamanho do ponto); Figuras 2, 4 e 5 e Tabelas 2 e 3 (denominador das taxas agregadas); Tabela 1 | denominador e peso |
 | `fato_saneamento_mortalidade` | `obitos_neonatal_precoce` | H1, H2 (contraste) | Figuras 2 e 4, Tabela 2 (taxa agregada neonatal precoce), Tabela 1 | contraste |
 | `fato_saneamento_mortalidade` | `obitos_pos_neonatal` | H1, H2, H3 | Figuras 2, 4 e 5, Tabelas 2 e 3 (taxa agregada pós-neonatal), Tabela 1 | desfecho |
 | `fato_saneamento_mortalidade` | `tx_mort_neonatal_precoce` | H1, H2 (contraste) | Figura 1 e Figura 3 (painel da direita), Tabela 1 | contraste |
-| `fato_saneamento_mortalidade` | `tx_mort_pos_neonatal` | H1, H2 | Figura 1 e Figura 3 (painel da esquerda e escolha dos 5 rotulados), Tabela 1 (ordenação) | desfecho |
+| `fato_saneamento_mortalidade` | `tx_mort_pos_neonatal` | H1, H2 | Figura 1 e Figura 3 (painel da esquerda e escolha dos 5 rotulados), Tabela 1 (ordenação); Figura 6 (mapa da esquerda) | desfecho |
 
 **Taxa agregada** de um grupo de municípios (quartil ou grupo de prestador) = Σ óbitos ÷ Σ nascidos vivos × 1.000, a
 partir das contagens do fato. É por isso que o fato guarda as contagens ao lado das taxas: a média de taxas municipais
@@ -150,6 +154,23 @@ municipal 38,015 → 38,02 e Empresa privada 59,615 → 59,62.)
 Poisson ou binomial negativa de `obitos_pos_neonatal` com offset `log(nascidos_vivos)` e o grupo de prestador como
 fator (referência COSANPA), depois ajustada pelo % sem rede, para separar "quem presta" de "quanto falta de rede";
 suavização bayesiana empírica e controle por porte/urbanização (o grupo COSANPA concentra os municípios maiores).
+
+## Dashboard (change `dashboard-streamlit`)
+
+`make dashboard` abre em `http://localhost:8501` uma apresentação interativa **da mesma Gold**, só descritiva, que lê o
+esquema `gold` em modo somente leitura (nenhuma tabela nova; detalhes em `03_arquitetura.md` e `05_transformacoes.md`).
+Cada elemento usa colunas já mapeadas acima e chega aos mesmos números deste documento:
+
+| Elemento do dashboard | Colunas da Gold | Hipóteses | Equivalente no notebook |
+|---|---|---|---|
+| Aviso "taxas registradas, leitura descritiva" e KPIs do Pará (municípios, nascidos vivos, óbitos pós-neonatais, taxas pós-neonatal 2,93 e neonatal precoce 3,97) | `nascidos_vivos`, `obitos_pos_neonatal`, `obitos_neonatal_precoce` | H1, H2, H3 | Panorama do fato (`resumo_uf`) |
+| Filtros: grupo de prestador e mínimo de nascidos vivos (não recalculam quartis nem grupos) | `id_tipo_prestador`, `nascidos_vivos` | H1, H2, H3 | — (o notebook mostra sempre os 144) |
+| Mapa coroplético com métrica selecionável (taxa pós-neonatal, neonatal precoce, % sem rede, % esgoto precário) e ranking dos municípios pela mesma métrica | `geometria_geojson`, `nome_municipio` e as quatro métricas | H1, H2 | Figura 6 e Tabela 1 |
+| Abas H1 e H2: taxas agregadas por quartil (pós-neonatal e neonatal precoce lado a lado, com a taxa do Pará), Q4 − Q1, dispersão exposição × taxa com ponto ∝ nascidos vivos | `quartil_sem_rede_agua`, `quartil_esgoto_precario`, os dois percentuais, contagens e taxas | H1, H2 | Figuras 1–4, Tabela 2 |
+| Aba H3: taxa agregada pós-neonatal e mediana do % sem rede por grupo, com o n, e dispersão por grupo | `id_tipo_prestador` + `dim_tipo_prestador_agua.descricao`, `pct_dom_sem_rede_agua`, contagens | H3 | Figura 5, Tabela 3 |
+| "Análise seguinte" de cada aba | — (texto lido deste documento, parágrafos **Análise seguinte (Hn)**) | H1, H2, H3 | Seções "Análise seguinte" |
+| Ficha do município (exposições e quartis, grupo, contagens, taxas e diferença para o Pará, aviso de taxa instável abaixo de 1.000 nascidos vivos, localização no mapa) e tabela com busca e download CSV (sem a geometria) | todas as colunas do fato e de `dim_municipio` | H1, H2, H3 | Tabela 1 e dicionário |
+| Limitações, fontes e rodapé com o hash da impressão digital atual × `lauda/reproducao.json` | — | — | Validações e limitações |
 
 ## Próximos passos (fora do escopo do projeto)
 

@@ -4,7 +4,8 @@
 pode ser usada, o que cobre, como se conecta às demais e o que ela **não** mostra — com números medidos nos arquivos
 brutos da camada Bronze.
 
-Todos os volumes abaixo foram medidos nos arquivos coletados em **2026-12-01** (datas exatas de coleta, em UTC, e sha256
+Todos os volumes abaixo foram medidos nos arquivos coletados em **2026-12-01** (exceto a malha municipal
+`ibge_malha_municipal`, acrescentada pela change `dashboard-streamlit` e coletada em **2026-12-03**) (datas exatas de coleta, em UTC, e sha256
 no manifesto `data/bronze/manifest.json`; a coleta versionada no repositório é a de 19:04 UTC). Os arquivos ficam em
 `data/bronze/<fonte>/`, byte a byte como vieram, e **são versionados no git** (ver decisão 12 em
 `09_registro_decisoes.md`); as URLs exatas estão em `config.yaml` (`sources`) e repetidas no manifesto. Os números desta
@@ -17,13 +18,14 @@ coleta de 17:25 UTC usada na primeira medição). Prévia e volume de cada arqui
 | id | Órgão | Conteúdo | Período | Granularidade | Formato | Arquivos na Bronze |
 |---|---|---|---|---|---|---|
 | `ibge_municipios` | IBGE | Lista oficial dos municípios do PA | situação atual | município | JSON (API de Localidades) | 1 (59.973 bytes) |
+| `ibge_malha_municipal` | IBGE | Malha municipal do PA (contornos dos municípios), qualidade intermediária — só para os mapas | malha vigente | município | GeoJSON (API de Malhas v3) | 1 (755.558 bytes) |
 | `censo2022_agua` | IBGE | Censo 2022 — domicílios por ligação à rede geral e forma principal de abastecimento de água (SIDRA 6803) | 2022 | município × categoria | JSON (API SIDRA) | 1 (1.025.022 bytes) |
 | `censo2022_esgoto` | IBGE | Censo 2022 — domicílios por tipo de esgotamento sanitário (SIDRA 6805) | 2022 | município × categoria | JSON (API SIDRA) | 1 (505.138 bytes) |
 | `rc_obitos` | IBGE | Estatísticas do Registro Civil — óbitos de menores de 1 ano por idade, por lugar de residência (SIDRA 2654) | 2021, 2022, 2023 | município × faixa de idade × ano | JSON (API SIDRA), 1 por ano | 3 (272.991–272.992 bytes cada) |
 | `rc_nascidos` | IBGE | Estatísticas do Registro Civil — nascidos vivos por lugar de residência da mãe (SIDRA 2612) | 2021, 2022, 2023 | município × ano | JSON (API SIDRA), 1 por ano | 3 (66.938–66.942 bytes cada) |
 | `sinisa2023` | Ministério das Cidades | SINISA, Resultados ano de referência 2023 — indicadores de água por município (com prestador) | 2023 | município (× prestador) | zip com planilhas `.xlsx` | 1 (19.854.365 bytes) |
 
-Total na Bronze: 10 arquivos, 22.464.291 bytes (o zip do SINISA é 88% do volume).
+Total na Bronze: 11 arquivos, 23.219.849 bytes (o zip do SINISA é 86% do volume; sem a malha eram 10 arquivos e 22.464.291 bytes).
 
 ## Fichas das fontes
 
@@ -41,6 +43,26 @@ Total na Bronze: 10 arquivos, 22.464.291 bytes (o zip do SINISA é 88% do volume
 - **Para que serve:** é a lista de referência dos 144 municípios e a chave (código IBGE de 7 dígitos) de todas as
   junções; as demais fontes são conferidas contra ela na Silver.
 - **O que não mostra:** nenhum dado de saneamento ou saúde; não traz população.
+
+### `ibge_malha_municipal` — IBGE, API de Malhas v3 (malha municipal do Pará)
+
+- **Órgão:** Instituto Brasileiro de Geografia e Estatística (IBGE).
+- **Link:**
+  <https://servicodados.ibge.gov.br/api/v3/malhas/estados/15?formato=application/vnd.geo%2Bjson&intrarregiao=municipio&qualidade=intermediaria>
+  (documentação: <https://servicodados.ibge.gov.br/api/docs/malhas?versao=3>).
+- **Acesso:** 2026-12-03T12:55:48Z (manifesto; sha256 `88ec5a36…d9a163`).
+- **Licença/termos:** informação pública (Lei 12.527/2011); o IBGE permite a reprodução e o reuso com citação da fonte.
+- **Período e granularidade:** malha territorial vigente na data de acesso; um polígono (ou multipolígono) por
+  município, em longitude/latitude (WGS 84, ordem do GeoJSON).
+- **Volume:** 755.558 bytes; `FeatureCollection` com **144 features** (137 `Polygon` e 7 `MultiPolygon`, 161 polígonos,
+  nenhum buraco, 35.683 vértices) e uma única propriedade, `codarea` (código IBGE de 7 dígitos, como texto). Extensão:
+  longitude −58,8983 a −46,0618 e latitude −9,8412 a 2,5910, dentro da caixa configurada em `silver.geometria.bbox`.
+- **Para que serve:** só para **desenhar** os mapas coropléticos (figura 6 do notebook `03_gold` e o dashboard). Não
+  entra em nenhuma taxa, percentual ou agrupamento.
+- **O que não mostra:** nenhum dado de saneamento ou saúde, nem área, população ou nome (o nome vem de
+  `ibge_municipios`). A qualidade intermediária simplifica os contornos: serve para mapa do estado inteiro, não para
+  medir área ou distância. Os anéis seguem a regra da mão direita do GeoJSON (externo anti-horário); o dashboard
+  inverte só a ordem dos vértices para o Plotly (decisão 62 em `09_registro_decisoes.md`).
 
 ### `censo2022_agua` — IBGE, Censo Demográfico 2022, SIDRA 6803
 
@@ -150,6 +172,7 @@ A chave comum é o **código IBGE do município com 7 dígitos** (texto, `VARCHA
 | Fonte | Campo com o código | Municípios do PA no arquivo bruto |
 |---|---|---|
 | `ibge_municipios` | `id` | 144 (referência) |
+| `ibge_malha_municipal` | `properties.codarea` | 144 |
 | `censo2022_agua`, `censo2022_esgoto` | `D1C` | 144 |
 | `rc_obitos`, `rc_nascidos` (cada ano) | `D1C` | 144 |
 | `sinisa2023` (aba `Atendimento`, `UF` = PA) | `Codigo do IBGE` | 116 |
@@ -168,6 +191,10 @@ Silver (chaves estrangeiras).
 - **Eventos raros por município.** Num único ano, 46 a 54 dos 144 municípios têm zero óbito pós-neonatal registrado; no
   triênio somado, 17. Mesmo no triênio, 85 municípios têm menos de 5 óbitos pós-neonatais — a instabilidade das taxas
   municipais continua e deve ser considerada na leitura da Gold.
+- **Malha simplificada e vigente.** A malha é a da data de acesso (2026-12-03), em qualidade intermediária; a
+  alternativa `minima` (~0,2 MB) foi descartada porque deforma os municípios pequenos da Região Metropolitana de Belém
+  (decisão 52). Como só desenha o mapa, uma revisão de contornos não muda nenhum número da Gold além da própria
+  coluna de geometria.
 - **Fuso entre exposição e desfecho.** Exposição medida em 2022 (Censo) e 2023 (SINISA); desfecho em 2021–2023. Supõe-se
   que o saneamento domiciliar muda devagar nesse intervalo.
 - **DATASUS descartado (decisão da equipe).** SIM e SINASC dariam causa do óbito e melhor cobertura, mas o projeto usa só
@@ -181,6 +208,6 @@ Silver (chaves estrangeiras).
   Brasil (decisão 11 em `09_registro_decisoes.md`).
 - **Revisões das fontes.** O IBGE pode revisar séries do Registro Civil; a Bronze guarda o sha256 e a data de coleta de
   cada arquivo, é versionada no git (os bytes exatos usados pela pesquisa ficam preservados mesmo que a fonte mude) e
-  uma recoleta só acontece com `--refresh` explícito. Os sha256 dos 10 arquivos também estão em `lauda/reproducao.json`:
+  uma recoleta só acontece com `--refresh` explícito. Os sha256 dos 11 arquivos também estão em `lauda/reproducao.json`:
   se uma recoleta trouxer bytes diferentes, `make reproduce` acusa "a fonte mudou", nomeia os arquivos e não compara a
   Gold (ver `README.md`, "Passo a passo").

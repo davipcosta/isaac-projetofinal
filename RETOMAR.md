@@ -31,5 +31,5 @@ versionados e se refazem com os comandos abaixo.
 
 1. Instalar `uv` e `make` (e, para mexer nas specs, Node/npm e `npm install -g @fission-ai/openspec@2.2.0`).
 2. Na pasta do projeto: `make setup`, `make all` (pipeline + notebooks; a Bronze é pulada pelo sha256) e
-   `make reproduce` (deve dizer "Reprodução idêntica": hash global `1d8dd5be…2237` de `lauda/reproducao.json`).
+   `make reproduce` (deve dizer "Reprodução idêntica": hash global `f9bc7e65…b014f` de `lauda/reproducao.json`).
 3. Testes: `make test` (sem integração) e `make test-all` (tudo).

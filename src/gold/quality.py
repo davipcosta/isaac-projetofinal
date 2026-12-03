@@ -20,9 +20,12 @@ import duckdb
 from src.config import REGRA_NATUREZA, GoldConfig
 from src.gold.load import COMPONENTE_NEONATAL_PRECOCE, COMPONENTE_POS_NEONATAL, FATO, GOLD_TABLES
 from src.utils.db import fetch_all, fetch_dicts, scalar
-from src.utils.quality import BLOQUEANTE, STATUS_FALHOU, STATUS_OK, CheckResult
+from src.utils.quality import BLOQUEANTE, STATUS_FALHOU, STATUS_OK, CheckResult, failure_summary
 
 logger = logging.getLogger(__name__)
+
+__all__ = ["CHECKS", "GoldContext", "GoldQualityError", "failure_summary", "municipios_por_grupo", "run_checks",
+           "table_counts", "uf_summary"]
 
 _MAX_LISTED: int = 30
 
@@ -89,21 +92,6 @@ def run_checks(con: duckdb.DuckDBPyConnection, context: GoldContext) -> list[Che
         results.append(CheckResult(check.nome, BLOQUEANTE, check.descricao, status, detail))
         (logger.info if ok else logger.error)("Validação %s (%s): %s", check.nome, BLOQUEANTE, status)
     return results
-
-
-def failure_summary(results: list[CheckResult]) -> list[str]:
-    """Nome e resumo (quando houver) de cada validação que falhou, para a mensagem de erro.
-
-    Args:
-        results: Resultados de `run_checks`.
-
-    Returns:
-        Um texto por validação que falhou.
-    """
-    return [
-        f"{r.nome} ({r.detalhe['resumo']})" if r.detalhe.get("resumo") else r.nome
-        for r in results if r.status == STATUS_FALHOU
-    ]
 
 
 def table_counts(con: duckdb.DuckDBPyConnection) -> dict[str, int]:

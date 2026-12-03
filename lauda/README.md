@@ -57,10 +57,11 @@ cd isaac-projetofinal
 make setup        # cria .venv/ com Python 3.12 e as versões exatas de requirements.txt
 make all          # pipeline Bronze → Silver → Gold e os 3 notebooks de camada, com as saídas
 make reproduce    # reconstrói Silver e Gold do zero e compara com a referência versionada
+make dashboard    # dashboard Streamlit da Gold em http://localhost:8501 (Ctrl+C encerra)
 ```
 
-1. **O clone já traz a Bronze.** `data/bronze/` (10 arquivos brutos, byte a byte, e `manifest.json`) é versionado.
-   `make all` confere o sha256 de cada arquivo contra o manifesto, **pula os 10** e não faz nenhuma requisição às fontes.
+1. **O clone já traz a Bronze.** `data/bronze/` (11 arquivos brutos, byte a byte, e `manifest.json`) é versionado.
+   `make all` confere o sha256 de cada arquivo contra o manifesto, **pula os 11** e não faz nenhuma requisição às fontes.
    Silver e Gold são reconstruídas do zero no `data/warehouse.duckdb`, e os notebooks `01_bronze`, `02_silver` e
    `03_gold` são executados e salvos com as saídas.
 2. **`make reproduce` prova que a Gold é a mesma.** Ele confere o sha256 de cada arquivo da Bronze contra
@@ -68,8 +69,9 @@ make reproduce    # reconstrói Silver e Gold do zero e compara com a referênci
    (preserva `data/bronze/`, `data/benchmarks/` e `data/logs/`), reconstrói Silver e Gold e compara a impressão digital
    da Gold (sha256 do conteúdo de cada tabela e global) com a referência. Termina com código 0 e a mensagem
    "Reprodução idêntica: hash global … igual ao de referência". O hash global de referência é
-   `1d8dd5be102496bda19ec7d659de6bc18ff7b5cd3f11d30adb31179764622237`.
-3. **Recoleta é opcional e explícita.** `.venv/bin/python -m src.pipeline --refresh` baixa de novo os ~21 MiB do IBGE e
+   `f9bc7e65fc595423d4c2767e1c237dfa950178927363c258c8009a476d3b014f` (até a change `dashboard-streamlit`, que acrescentou a geometria à Gold,
+   era `1d8dd5be…622237`; decisão 64 em `09_registro_decisoes.md`).
+3. **Recoleta é opcional e explícita.** `.venv/bin/python -m src.pipeline --refresh` baixa de novo os ~22 MiB do IBGE e
    do gov.br. Se uma fonte tiver sido revisada, os bytes mudam, o `git status` mostra o diff em `data/bronze/` e o
    `make reproduce` termina com código ≠ 0 dizendo **"A fonte mudou"** e nomeando os arquivos, **sem apagar nada e sem
    comparar a Gold**: a diferença viria da fonte, não do código. Para voltar à Bronze da pesquisa,
@@ -86,6 +88,7 @@ make reproduce    # reconstrói Silver e Gold do zero e compara com a referênci
 | `make all` | `make run` e, em seguida, `make notebooks`. |
 | `make reproduce` | Reprodução do zero sobre a Bronze versionada, comparada com `lauda/reproducao.json` (ver "Passo a passo"). |
 | `make run` | Executa o pipeline completo, Bronze → Silver → Gold (equivale a `.venv/bin/python -m src.pipeline`). |
+| `make dashboard` | Abre o dashboard Streamlit (`src/dashboard/app.py`) em `http://localhost:8501`, só em `localhost` e sem telemetria (`.streamlit/config.toml`). Lê a Gold de `make run` em modo somente leitura; sem a Gold, orienta rodar `make run`. Ctrl+C encerra. |
 | `.venv/bin/python -m src.pipeline --camadas silver gold` | Executa só as camadas pedidas, sempre na ordem canônica. |
 | `.venv/bin/python -m src.pipeline --refresh` | Força a recoleta dos arquivos brutos na Bronze. |
 | `.venv/bin/python -m src.pipeline --config outro.yaml` | Usa outro arquivo de configuração. |
@@ -101,8 +104,9 @@ de qualquer camada (as camadas seguintes não rodam). O log vai para o console e
 
 Todos os parâmetros (caminhos, HTTP, paralelismo, fontes, notebooks, regras da Silver e da Gold, impressão digital e
 referência de reprodução) ficam em `config.yaml`, na raiz; nada é fixo no código. A Bronze coletada em 2026-12-01 (19:04 UTC; 10 arquivos, 22.464.291
-bytes ≈ 21,4 MiB) já vem no repositório, com o manifesto: num clone novo, `make run` só confere o sha256 e não baixa
-nada. Sem ela (ou com `--refresh`), a Bronze baixa os ~21 MiB do IBGE e do gov.br.
+bytes) e a malha municipal coletada em 2026-12-03 (755.558 bytes) — 11 arquivos, 23.219.849 bytes ≈ 22,1 MiB — já vêm
+no repositório, com o manifesto: num clone novo, `make run` só confere o sha256 e não baixa
+nada. Sem ela (ou com `--refresh`), a Bronze baixa os ~22 MiB do IBGE e do gov.br.
 
 ## Estrutura do projeto
 
@@ -117,8 +121,10 @@ src/
   bronze/             coleta dos arquivos brutos + manifesto
   silver/             limpeza e modelagem em 3FN (DuckDB, schema silver)
   gold/               tabelas analíticas (DuckDB, schema gold)
+  dashboard/          dashboard Streamlit da Gold (data.py: leitura e cálculos; app.py: a tela; static/: topologia-base local do Plotly)
   utils/              logging, HTTP com retry, escrita atômica, DuckDB, primitivas de validação, executor de notebooks
 tests/                testes (pytest)
+.streamlit/           config.toml do dashboard (sem telemetria, só localhost)
 notebooks/            notebooks de camada: 01_bronze.ipynb, 02_silver.ipynb, 03_gold.ipynb
 data/                 dados gerados
   bronze/             arquivos brutos, byte a byte, e manifest.json — versionados no git (exceto *.part)
@@ -137,12 +143,12 @@ openspec/             especificações e changes (OpenSpec)
 |---|---|
 | [`01_objetivo_e_recorte.md`](01_objetivo_e_recorte.md) | Tema, pergunta, recorte, variáveis, hipóteses H1–H3 e limitação central. |
 | [`02_datasets.md`](02_datasets.md) | Fontes de dados: órgão, link, data de acesso, licença, período, granularidade, volume e limitações. |
-| [`03_arquitetura.md`](03_arquitetura.md) | Fluxo Bronze → Silver → Gold → notebook (`notebooks/03_gold.ipynb`) e responsabilidade de cada camada. |
+| [`03_arquitetura.md`](03_arquitetura.md) | Fluxo Bronze → Silver → Gold → notebook (`notebooks/03_gold.ipynb`) e dashboard (`src/dashboard/`), e responsabilidade de cada camada. |
 | [`04_modelagem_dados.md`](04_modelagem_dados.md) | Modelo da Silver (3FN) e da Gold: tabelas, chaves, restrições e índices. |
 | [`05_transformacoes.md`](05_transformacoes.md) | O que cada camada faz (e não faz) com os dados. |
 | [`06_paralelismo.md`](06_paralelismo.md) | Onde há paralelismo, como foi feito e o ganho medido. |
 | [`07_testes.md`](07_testes.md) | Estratégia de testes, o que cada grupo de testes garante e os resultados consolidados. |
 | [`08_resultados_gold.md`](08_resultados_gold.md) | Tabelas da Gold mapeadas às hipóteses e a análise que viria em seguida. |
 | [`09_registro_decisoes.md`](09_registro_decisoes.md) | Registro de decisões: hipótese de cada ação de limpeza/junção/agregação e o que verificamos. |
-| [`reproducao.json`](reproducao.json) | Referência de reprodução: hash global e por tabela da Gold e sha256 dos 10 arquivos da Bronze. |
+| [`reproducao.json`](reproducao.json) | Referência de reprodução: hash global e por tabela da Gold e sha256 dos 11 arquivos da Bronze. |
 | [`auditoria/`](auditoria/) | Pareceres do reviewer por change (`AUDITORIA_<change>.md`) e auditoria final do projeto. |

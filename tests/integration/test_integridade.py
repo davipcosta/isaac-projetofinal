@@ -27,7 +27,7 @@ from tests.integration import oraculo_bronze as ob
 pytestmark = pytest.mark.integration
 
 ESQUEMAS = ("silver", "gold")
-ESPERADO = {"silver": {"PRIMARY KEY": 12, "FOREIGN KEY": 12}, "gold": {"PRIMARY KEY": 3, "FOREIGN KEY": 2}}
+ESPERADO = {"silver": {"PRIMARY KEY": 13, "FOREIGN KEY": 13}, "gold": {"PRIMARY KEY": 3, "FOREIGN KEY": 2}}
 
 
 def _exige_banco() -> None:
@@ -79,7 +79,7 @@ def test_reprodutibilidade__integridade_generica__catalogo(con: duckdb.DuckDBPyC
 
 def test_reprodutibilidade__integridade_generica__sem_orfaos(con: duckdb.DuckDBPyConnection) -> None:
     fks = _restricoes(con, "FOREIGN KEY")
-    assert len(fks) == 14
+    assert len(fks) == 15
     for fk in fks:
         e, t = fk["schema_name"], fk["table_name"]
         juncao = " AND ".join(f"f.{_q(c)} = r.{_q(rc)}" for c, rc in zip(fk["cols"], fk["ref_cols"], strict=True))
@@ -145,7 +145,7 @@ def _insere(con: duckdb.DuckDBPyConnection, e: str, t: str, nomes: list[str], va
 
 def test_pk_duplicada_e_recusada_em_todas_as_tabelas(copia: duckdb.DuckDBPyConnection) -> None:
     pks = _restricoes(copia, "PRIMARY KEY")
-    assert len(pks) == 15
+    assert len(pks) == 16
     for pk in pks:
         e, t = pk["schema_name"], pk["table_name"]
         nomes = [n for n, _ in _colunas(copia, e, t)]
@@ -157,7 +157,7 @@ def test_pk_duplicada_e_recusada_em_todas_as_tabelas(copia: duckdb.DuckDBPyConne
 def test_fk_orfa_e_recusada_em_todas_as_fks(copia: duckdb.DuckDBPyConnection) -> None:
     referenciadas = _referenciadas(copia)
     fks = _restricoes(copia, "FOREIGN KEY")
-    assert len(fks) == 14
+    assert len(fks) == 15
     for fk in fks:
         e, t = fk["schema_name"], fk["table_name"]
         colunas = _colunas(copia, e, t)
@@ -249,7 +249,7 @@ def test_reprodutibilidade__segunda_execucao_de_silver_e_gold(tmp_path: Path) ->
                            impressao["hashes_por_tabela"]))
 
     (cont1, hash1, tabelas1), (cont2, hash2, tabelas2) = resultados
-    assert cont1 == cont2 and len(cont1) == 15
+    assert cont1 == cont2 and len(cont1) == 16
     assert cont1["silver.obito_infantil"] == 1296 and cont1["gold.fato_saneamento_mortalidade"] == 144
     assert hash1 == hash2 and tabelas1 == tabelas2
     referencia = json.loads(ob.REFERENCIA.read_text(encoding="utf-8"))

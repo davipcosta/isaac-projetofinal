@@ -31,7 +31,7 @@ TEST_BASE_URL: str = "https://fontes.invalid"
 def _source(source_id: str, fmt: str, *, years: list[int] | None = None, member: str | None = None) -> dict[str, Any]:
     """Fonte mínima válida para os testes (URL em `fontes.invalid`)."""
     suffix = "/{ano}" if years else ""
-    extension = "zip" if fmt == "zip" else "json"
+    extension = {"zip": "zip", "geojson": "geojson"}.get(fmt, "json")
     filename = f"{source_id}_{{ano}}.{extension}" if years else f"{source_id}.{extension}"
     source: dict[str, Any] = {
         "agency": "Órgão de teste",
@@ -83,6 +83,7 @@ BASE_CONFIG: dict[str, Any] = {
     "notebooks": {"camadas": [], "timeout": 60},
     "sources": {
         "ibge_municipios": _source("ibge_municipios", "json"),
+        "ibge_malha_municipal": _source("ibge_malha_municipal", "geojson"),
         "censo2022_agua": _source("censo2022_agua", "sidra_json"),
         "censo2022_esgoto": _source("censo2022_esgoto", "sidra_json"),
         "rc_obitos": _source("rc_obitos", "sidra_json", years=[2021, 2022, 2023]),
@@ -95,6 +96,8 @@ BASE_CONFIG: dict[str, Any] = {
     "gold": _repository_section("gold"),
     # Impressão digital e referência de reprodução: as mesmas do config.yaml do repositório (testes-e-auditoria-final).
     "reproducao": _repository_section("reproducao"),
+    # Textos e parâmetros do dashboard: os mesmos do config.yaml do repositório (change dashboard-streamlit).
+    "dashboard": _repository_section("dashboard"),
 }
 
 

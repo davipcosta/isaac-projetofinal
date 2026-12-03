@@ -24,9 +24,9 @@ def test_benchmark_offline_estrutura_e_bronze_intocada(config_file: Path) -> Non
 
     result = benchmark.run_benchmark(config, parallel_workers=3, session_factory=server.session_factory)
 
-    assert len(server.calls) == 2 * 3 * 10  # 2 configurações × 3 repetições × 10 arquivos
+    assert len(server.calls) == 2 * 3 * 11  # 2 configurações × 3 repetições × 11 arquivos
     assert (config.paths.bronze / MANIFEST_FILENAME).read_bytes() == bronze_before
-    assert result["repetitions"] == 3 and result["files_count"] == 10
+    assert result["repetitions"] == 3 and result["files_count"] == 11
     assert result["sequential"]["workers"] == 1 and result["parallel"]["workers"] == 3
     for mode in ("sequential", "parallel"):
         runs = result[mode]["runs_s"]

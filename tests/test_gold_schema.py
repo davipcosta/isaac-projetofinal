@@ -22,7 +22,8 @@ TABELAS = {"dim_municipio", "dim_tipo_prestador_agua", "fato_saneamento_mortalid
 
 # Lista fechada de colunas do design (tabela "Esquema gold"): (tipo no catálogo, aceita nulo).
 COLUNAS: dict[str, dict[str, tuple[str, bool]]] = {
-    "dim_municipio": {"cod_municipio": ("VARCHAR", False), "nome_municipio": ("VARCHAR", False)},
+    "dim_municipio": {"cod_municipio": ("VARCHAR", False), "nome_municipio": ("VARCHAR", False),
+                      "geometria_geojson": ("VARCHAR", False)},
     "dim_tipo_prestador_agua": {"id_tipo_prestador": ("SMALLINT", False), "descricao": ("VARCHAR", False)},
     "fato_saneamento_mortalidade": {
         "cod_municipio": ("VARCHAR", False),
@@ -51,7 +52,7 @@ def con() -> Iterator[duckdb.DuckDBPyConnection]:
     connection = duckdb.connect()
     apply_schema(connection)
     execute(connection, """
-        INSERT INTO gold.dim_municipio VALUES ('1500107', 'Abaetetuba'), ('1501782', 'Breu Branco');
+        INSERT INTO gold.dim_municipio VALUES ('1500107', 'Abaetetuba', '{}'), ('1501782', 'Breu Branco', '{}');
         INSERT INTO gold.dim_tipo_prestador_agua VALUES (1, 'Grupo 1'), (5, 'Grupo 5');
     """)
     yield connection
@@ -154,7 +155,7 @@ def test_linha_valida_e_aceita(con: duckdb.DuckDBPyConnection) -> None:
 def test_fk_orfa_de_municipio_rejeitada_e_aceita_depois_de_existir(con: duckdb.DuckDBPyConnection) -> None:
     with pytest.raises(duckdb.ConstraintException, match="foreign key"):
         _insert_fato(con, cod_municipio="1599999")
-    con.execute("INSERT INTO gold.dim_municipio VALUES ('1599999', 'Inexistente')")
+    con.execute("INSERT INTO gold.dim_municipio VALUES ('1599999', 'Inexistente', '{}')")
     _insert_fato(con, cod_municipio="1599999")  # a recusa foi a FK, não outra regra
 
     assert fetch_all(con, "SELECT COUNT(*) FROM gold.fato_saneamento_mortalidade") == [(1,)]
@@ -170,7 +171,7 @@ def test_pk_duplicada_rejeitada(con: duckdb.DuckDBPyConnection) -> None:
     with pytest.raises(duckdb.ConstraintException):
         _insert_fato(con, id_tipo_prestador=5)
     with pytest.raises(duckdb.ConstraintException):
-        con.execute("INSERT INTO gold.dim_municipio VALUES ('1500107', 'Outro nome')")
+        con.execute("INSERT INTO gold.dim_municipio VALUES ('1500107', 'Outro nome', '{}')")
     with pytest.raises(duckdb.ConstraintException):
         con.execute("INSERT INTO gold.dim_tipo_prestador_agua VALUES (1, 'Outro rótulo')")
 
@@ -183,7 +184,7 @@ def test_descricao_do_grupo_unica(con: duckdb.DuckDBPyConnection) -> None:
 @pytest.mark.parametrize("codigo", ["1600000", "150010", "15001070", "15OO107", " 1500107", "1500107 ", "2500107"])
 def test_check_do_codigo_do_municipio(con: duckdb.DuckDBPyConnection, codigo: str) -> None:
     with pytest.raises(duckdb.Error):
-        con.execute("INSERT INTO gold.dim_municipio VALUES (?, 'X')", [codigo])
+        con.execute("INSERT INTO gold.dim_municipio VALUES (?, 'X', '{}')", [codigo])
 
 
 @pytest.mark.parametrize("id_grupo", [0, 6, -1])
@@ -241,7 +242,7 @@ def test_agregacao_gold__dicionario_com_fonte_unica(con: duckdb.DuckDBPyConnecti
     """)}
     lauda = _dicionario_lauda()
 
-    assert len(comentarios) == 15
+    assert len(comentarios) == 16
     assert all(c and c.strip() for c in comentarios.values()), comentarios
     assert set(lauda) == set(comentarios)
     divergentes = {k: (comentarios[k], lauda[k]["descricao"]) for k in comentarios

@@ -559,3 +559,31 @@ Defeitos: nenhum defeito de produção encontrado nesta rodada. Observações (s
 - **F3.** Se o cálculo da impressão digital falhar depois do `commit` da Gold (tabela sem PK ou tipo não suportado
   num DDL futuro), a camada termina com erro, mas o esquema `gold` novo já foi gravado e o relatório diz `ok`. Hoje é
   inalcançável (o DDL tem PK em todas as tabelas e só tipos suportados, conferido pelos testes de esquema).
+
+### `dashboard-streamlit` (capabilities `dashboard`, `ingestao-bronze`, `modelo-silver`, `camada-gold`, `reprodutibilidade`)
+
+A suíte de aceitação desta change (cenários da spec `dashboard` e dos deltas) é escrita e executada pelo tester; os
+resultados entram aqui na rodada dele. Antes disso, o coder ajustou só os testes existentes que fixavam contagens que a
+change muda legitimamente (11 arquivos e 7 fontes na Bronze, 13 tabelas/FKs/índices e 12 validações bloqueantes na
+Silver, 3 colunas em `dim_municipio` e 16 colunas comentadas na Gold, 16 PKs no banco) e a infraestrutura de apoio
+(Bronze sintética com uma malha GeoJSON coerente; geometria sintética na Silver da Gold; seção `dashboard` na config de
+teste):
+
+- `conftest.py`, `bronze_support.py`, `silver_support.py`, `gold_support.py` (fonte `ibge_malha_municipal`, conteúdo
+  GeoJSON sintético, `silver.municipio_geometria`, seção `dashboard`);
+- `test_bronze_edge_cases.py`, `test_bronze_collect.py`, `test_bronze_benchmark.py`, `test_bronze_preview.py`,
+  `test_bronze_real.py`, `test_layers.py`, `test_reprodutibilidade.py`, `test_notebooks.py`,
+  `integration/test_reprodutibilidade_real.py` (10 → 11 arquivos; "11 pulados");
+- `test_bronze_config.py` (`test_config_do_repositorio_declara_as_6_fontes` → `..._7_fontes`; formato `geojson`);
+- `test_silver_schema.py` (`..._12_tabelas_com_pk` → `..._13_tabelas_com_pk`, `..._12_fks` → `..._13_fks`),
+  `test_silver_run.py` (`..._grava_as_12_tabelas` → `..._grava_as_13_tabelas`; validação
+  `geometria_uma_por_municipio`);
+- `test_gold_schema.py`, `test_gold_run.py` (coluna `geometria_geojson`), `integration/test_integridade.py` (15 → 16
+  PKs e tabelas), `test_project_files.py` (12 arquivos versionados conferidos);
+- `test_config.py::test_arquivo_fora_de_utf8_vira_config_error`: os textos da seção `dashboard` têm caracteres sem
+  equivalente em Latin-1 (Σ, travessões); o teste passou a codificar com `errors="replace"`, mantendo o "á" em Latin-1
+  que torna o arquivo UTF-8 inválido.
+
+`test_project_files.py::test_execucao_pipeline__bronze_versionada_sem_arquivos_temporarios__arquivos_reais_rastreados`
+falha até o arquivo `data/bronze/ibge_malha_municipal/ibge_malha_municipal.geojson` entrar no índice do git (o commit é
+do orquestrador).

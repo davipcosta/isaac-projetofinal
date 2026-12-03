@@ -43,7 +43,7 @@ BLOQUEANTES: set[str] = {
     "municipios_esperados", "agua_folhas_somam_total", "esgoto_folhas_somam_total",
     "obitos_componentes_somam_menos_1_ano", "cobertura_censo_agua", "cobertura_censo_esgoto",
     "cobertura_obito_infantil", "cobertura_nascido_vivo", "sinisa_municipios_existem", "percentuais_entre_0_e_100",
-    "sede_coerente_com_natureza",
+    "sede_coerente_com_natureza", "geometria_uma_por_municipio",
 }
 """Validações bloqueantes do design (decisão 7)."""
 
@@ -51,7 +51,7 @@ ALERTAS: set[str] = {"municipios_sem_prestador_sinisa", "prestadores_regionais_n
                      "concordancia_censo_sinisa_agua", "nomes_municipio_entre_fontes"}
 
 CONTAGENS_MINI: dict[str, int] = {
-    "municipio": 3, "forma_abastecimento_agua": 15, "censo_domicilio_agua": 3 * 15, "tipo_esgotamento": 8,
+    "municipio": 3, "municipio_geometria": 3, "forma_abastecimento_agua": 15, "censo_domicilio_agua": 3 * 15, "tipo_esgotamento": 8,
     "censo_domicilio_esgoto": 3 * 8, "faixa_idade_obito": 3, "obito_infantil": 3 * 3 * 3, "nascido_vivo": 3 * 3,
     "natureza_juridica": 2, "prestador_agua": 2, "municipio_prestador_agua": 3, "sinisa_atendimento_agua": 2,
 }
@@ -114,7 +114,7 @@ def config(silver_config_file: Path) -> Config:
 # --- Execução e contagens --------------------------------------------------------------------------------------
 
 
-def test_silver_roda_sobre_a_bronze_sintetica_e_grava_as_12_tabelas(config: Config) -> None:
+def test_silver_roda_sobre_a_bronze_sintetica_e_grava_as_13_tabelas(config: Config) -> None:
     assert not config.paths.warehouse.exists()
 
     _run(config)
@@ -395,7 +395,7 @@ def test_limpeza_silver__relatorio_gravado(config: Config) -> None:
     assert relatorio["status"] == "ok" and relatorio["esquema_gravado"] is True
     assert relatorio["bloqueantes_que_falharam"] == []
     assert relatorio["contagens_por_tabela"] == CONTAGENS_MINI
-    assert len(relatorio["bronze_lida"]) == 10
+    assert len(relatorio["bronze_lida"]) == 11
     validacoes = {v["nome"]: v for v in relatorio["validacoes"]}
     assert set(validacoes) == BLOQUEANTES | ALERTAS
     for nome, v in validacoes.items():
@@ -746,7 +746,9 @@ def test_notebook_da_silver_mostra_der_e_hipoteses() -> None:
                                                   (PROJECT_ROOT / "lauda" / "09_registro_decisoes.md").read_text(encoding="utf-8"),
                                                   flags=re.MULTILINE)}
     citadas = {int(n) for n in re.findall(r"Decis(?:ão|ões) ([\d e,]+)", markdown) for n in re.findall(r"\d+", n)}
-    assert min(decisoes_silver) == 15 and decisoes_silver == set(range(15, max(decisoes_silver) + 1))
+    # a numeração é sequencial por change: a Silver tem o bloco 15–33 (`limpeza-silver`) e, depois, as decisões da malha
+    # municipal (`dashboard-streamlit`), por isso não é mais um intervalo contínuo até o máximo
+    assert min(decisoes_silver) == 15 and set(range(15, 34)) <= decisoes_silver
     assert set(range(15, 32)) <= decisoes_silver  # as 17 hipóteses da implementação original continuam registradas
     faltando = sorted(decisoes_silver - citadas)
     # 30 (paralelismo), 31 (caminho do relatório) e 32 (teto do zip) são decisões de engenharia, sem consulta a dados

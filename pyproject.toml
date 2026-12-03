@@ -17,6 +17,8 @@ dependencies = [
     "nbclient",
     "jupyter-client",
     "ipykernel",
+    "streamlit",
+    "plotly",
 ]
 
 [project.optional-dependencies]

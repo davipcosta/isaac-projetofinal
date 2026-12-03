@@ -155,5 +155,5 @@ def test_ingestao_bronze__notebook_da_bronze_executa(tmp_path: Path) -> None:
     notebooks.execute_notebook(copy, timeout=config.notebooks.timeout, cwd=PROJECT_ROOT)
 
     text = json.dumps(_outputs(copy), ensure_ascii=False)
-    assert "0 baixados, 10 pulados, 0 falhos" in text
+    assert "0 baixados, 11 pulados, 0 falhos" in text
     assert "sha256" in text and "SINISA_Resultados_Ref2023.zip" in text

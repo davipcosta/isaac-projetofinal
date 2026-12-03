@@ -1,7 +1,7 @@
 -- Esquema `gold` (star schema mínimo) — change agregacao-gold. Executado por src/gold/load.py dentro de uma única
 -- transação junto com a carga e as validações: se qualquer passo falhar, o esquema anterior fica intacto.
--- Um fato no grão município (fato_saneamento_mortalidade) e duas dimensões só para rotular (dim_municipio,
--- dim_tipo_prestador_agua). Toda coluna é usada no notebook notebooks/03_gold.ipynb e está mapeada a uma hipótese em
+-- Um fato no grão município (fato_saneamento_mortalidade) e duas dimensões só para rotular (dim_municipio, com a
+-- geometria do mapa coroplético desde a change dashboard-streamlit, e dim_tipo_prestador_agua). Toda coluna é usada no notebook notebooks/03_gold.ipynb e está mapeada a uma hipótese em
 -- lauda/08_resultados_gold.md. Os COMMENT ON COLUMN são a fonte única do dicionário da Gold: o notebook os lê de
 -- duckdb_columns() e lauda/04_modelagem_dados.md traz o mesmo texto.
 -- Toda coluna de FK tem um CREATE INDEX explícito (duckdb_indexes() só lista índices criados assim).
@@ -10,8 +10,9 @@ DROP SCHEMA IF EXISTS gold CASCADE;
 CREATE SCHEMA gold;
 
 CREATE TABLE gold.dim_municipio (
-    cod_municipio  VARCHAR(7) NOT NULL CHECK (regexp_full_match(cod_municipio, '15[0-9]{5}')),
-    nome_municipio VARCHAR    NOT NULL,
+    cod_municipio     VARCHAR(7) NOT NULL CHECK (regexp_full_match(cod_municipio, '15[0-9]{5}')),
+    nome_municipio    VARCHAR    NOT NULL,
+    geometria_geojson VARCHAR    NOT NULL,
     PRIMARY KEY (cod_municipio)
 );
 
@@ -44,6 +45,7 @@ COMMENT ON TABLE gold.fato_saneamento_mortalidade IS 'Exposições de saneamento
 
 COMMENT ON COLUMN gold.dim_municipio.cod_municipio IS 'Código IBGE do município (7 dígitos, UF 15).';
 COMMENT ON COLUMN gold.dim_municipio.nome_municipio IS 'Nome oficial do município (API de Localidades do IBGE).';
+COMMENT ON COLUMN gold.dim_municipio.geometria_geojson IS 'Contorno do município: objeto GeoJSON geometry (Polygon ou MultiPolygon, lon/lat WGS 84) da malha municipal do IBGE (API de Malhas v3, qualidade intermediária), em JSON canônico. Usado só nos mapas coropléticos (H1, H2).';
 COMMENT ON COLUMN gold.dim_tipo_prestador_agua.id_tipo_prestador IS 'Id fixo do grupo de prestador de água (1 a 5, na ordem de apresentação; gold.grupos_prestador do config.yaml).';
 COMMENT ON COLUMN gold.dim_tipo_prestador_agua.descricao IS 'Grupo de prestador de água de H3: Companhia estadual (COSANPA), Serviço municipal, Empresa privada, Mais de um prestador ou Sem informação no SINISA 2023.';
 COMMENT ON COLUMN gold.fato_saneamento_mortalidade.cod_municipio IS 'Município do Pará (grão do fato: uma linha por município).';

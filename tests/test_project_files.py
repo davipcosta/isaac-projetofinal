@@ -211,7 +211,7 @@ def test_execucao_pipeline__bronze_versionada_sem_arquivos_temporarios__manifest
     bronze = config.paths.bronze
     caminhos = [_caminho_relativo(bronze / MANIFEST_FILENAME)]
     caminhos += [_caminho_relativo(bronze / task.source_id / task.filename) for task in plan_downloads(config)]
-    assert len(caminhos) == 11
+    assert len(caminhos) == 12
 
     assert _git_ignorados(caminhos) == set()
 

@@ -21,7 +21,7 @@ def test_manifest_frame_e_volumes(config_file) -> None:  # type: ignore[no-untyp
     previews = {e.path: preview_file(bronze, e, expected_member=SINISA_MEMBER if e.format == "zip" else None)
                 for e in entries.values()}
 
-    assert list(frame["path"]) == [e.path for e in entries.values()] and len(frame) == 10
+    assert list(frame["path"]) == [e.path for e in entries.values()] and len(frame) == 11
     sidra = previews["rc_obitos/rc_obitos_2021.json"]
     assert (sidra.rows, sidra.columns) == (2, 3)  # cabeçalho excluído
     assert list(sidra.head.columns) == ["Nível Territorial (Código)", "Município (Código)", "Valor"]

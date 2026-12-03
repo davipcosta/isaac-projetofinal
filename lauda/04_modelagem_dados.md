@@ -4,7 +4,8 @@
 primárias e estrangeiras, restrições (NOT NULL, CHECK), índices e tipos — e justificar por que a Silver está em 3FN.
 
 > Esqueleto criado na change `setup-projeto`; Silver preenchida na change `limpeza-silver`; Gold na change
-> `agregacao-gold`.
+> `agregacao-gold`; geometria municipal (`silver.municipio_geometria` e `gold.dim_municipio.geometria_geojson`) na change
+> `dashboard-streamlit`.
 
 ## Convenções
 
@@ -19,16 +20,19 @@ primárias e estrangeiras, restrições (NOT NULL, CHECK), índices e tipos — 
 | Flags | `BOOLEAN NOT NULL`. | Classificações sem terceiro estado. |
 | Códigos de categoria | Código oficial do SIDRA como PK natural (`INTEGER`). | Estável e rastreável até a fonte. |
 | Ids substitutos | `id_natureza`, `id_prestador`: `ROW_NUMBER()` sobre a chave natural ordenada. | Mesmo id em toda execução (determinístico). |
+| Geometria | `geometria_geojson VARCHAR NOT NULL`: o objeto GeoJSON `geometry` (Polygon ou MultiPolygon, lon/lat WGS 84) em JSON canônico (`sort_keys`, sem espaços). | O DuckDB guarda texto sem extensão espacial; o mapa (Plotly/matplotlib) lê o GeoJSON direto. A forma canônica torna a Gold e a impressão digital determinísticas. |
 | Ausentes | Nenhuma imputação. Só `prestador_agua.sigla`, `prestador_agua.cod_municipio_sede` e `sinisa_atendimento_agua.pct_dom_atendidos` aceitam NULL, cada um com motivo: sigla não informada; prestador regional (sem sede); indicador "Não Calc." (o texto fica em `status_calculo`). Município sem dado do SINISA = ausência de linha, não NULL. | O motivo do ausente fica explícito no modelo. |
 | Índices | `CREATE INDEX` explícito em **toda** coluna de FK, mesmo quando ela já é a primeira coluna de uma PK composta. | `duckdb_indexes()` só lista índices criados assim; as consultas por município (Gold) usam esses índices. |
 | DDL | `src/silver/schema.sql` (versionado), executado na mesma transação da carga, começando por `DROP SCHEMA IF EXISTS silver CASCADE`. | Reconstrução completa e idempotente; se algo falha, o esquema anterior fica intacto. |
 
 ## Modelo da Silver (3FN)
 
-12 tabelas: 6 entidades de referência e 6 fatos. Contagens da execução sobre a Bronze de 2026-12-01 entre parênteses.
+13 tabelas: 6 entidades de referência, 6 fatos e 1 atributo 1:1 do município com fonte própria (`municipio_geometria`).
+Contagens da execução sobre a Bronze de 2026-12-01 (malha municipal coletada em 2026-12-03) na coluna "Linhas".
 
 ```mermaid
 erDiagram
+    municipio ||--|| municipio_geometria : "cod_municipio"
     municipio ||--o{ censo_domicilio_agua : "cod_municipio"
     forma_abastecimento_agua ||--o{ censo_domicilio_agua : "cod_forma"
     municipio ||--o{ censo_domicilio_esgoto : "cod_municipio"
@@ -46,6 +50,7 @@ erDiagram
 | Tabela | Tipo | Grão (uma linha por…) | PK | FKs | Linhas |
 |---|---|---|---|---|---|
 | `municipio` | referência | município do PA (API de Localidades) | `cod_municipio` | — | 144 |
+| `municipio_geometria` | atributo 1:1 (fonte própria) | município do PA (malha municipal do IBGE) | `cod_municipio` | `cod_municipio` → `municipio` | 144 |
 | `forma_abastecimento_agua` | referência | categoria-folha da SIDRA 6803 | `cod_forma` | — | 15 |
 | `censo_domicilio_agua` | fato | município × forma de abastecimento (Censo 2022) | (`cod_municipio`, `cod_forma`) | `cod_municipio` → `municipio`; `cod_forma` → `forma_abastecimento_agua` | 2.160 |
 | `tipo_esgotamento` | referência | categoria-folha da SIDRA 6805 | `cod_tipo` | — | 8 |
@@ -62,7 +67,7 @@ Restrições além de PK/FK: `UNIQUE` em `descricao` das 4 tabelas de categoria 
 `CHECK` do componente (`neonatal_precoce`, `neonatal_tardio`, `pos_neonatal`) e de `idade_min_dias <= idade_max_dias`;
 índice único `ux_prestador_chave ON prestador_agua (nome, COALESCE(cod_municipio_sede, ''))` (um `UNIQUE(nome,
 cod_municipio_sede)` comum aceitaria dois prestadores regionais homônimos, porque `NULL` não é igual a `NULL`).
-Índices das FKs: `ix_<tabela>_<coluna>` (12 índices) + `ux_prestador_chave`.
+Índices das FKs: `ix_<tabela>_<coluna>` (13 índices) + `ux_prestador_chave`.
 
 ### Por que está em 3FN
 
@@ -78,6 +83,11 @@ cod_municipio_sede)` comum aceitaria dois prestadores regionais homônimos, porq
   `precario` e `componente` dependem da categoria, não do fato. Nenhum valor derivado é guardado: totais por município
   saem da soma das folhas (a igualdade com o Total do SIDRA é validada, não armazenada), e percentuais e taxas são da
   Gold. O ano do Censo (2022) é uma constante das duas tabelas `censo_*`, documentada aqui, e não uma coluna repetida.
+- **Por que `municipio_geometria` é uma tabela à parte (1:1).** A geometria depende só de `cod_municipio` (a 3FN
+  aceitaria a coluna em `municipio`), mas vem de outra fonte (API de Malhas, não de Localidades), com proveniência,
+  data de coleta e validações próprias (tipo, caixa do Pará, cobertura). Separada, `municipio` continua sendo a lista
+  oficial vinda de uma só fonte, e a cobertura da malha (um polígono por município, sem códigos a mais nem repetidos) é
+  uma validação explícita, em vez de um `NULL` silencioso (decisão 58 de `09_registro_decisoes.md`).
 
 ## Modelo da Gold
 
@@ -92,7 +102,8 @@ erDiagram
     dim_tipo_prestador_agua ||--o{ fato_saneamento_mortalidade : "id_tipo_prestador"
 
     dim_municipio { VARCHAR7 cod_municipio PK
-        VARCHAR nome_municipio }
+        VARCHAR nome_municipio
+        VARCHAR geometria_geojson }
     dim_tipo_prestador_agua { SMALLINT id_tipo_prestador PK
         VARCHAR descricao UK }
     fato_saneamento_mortalidade { VARCHAR7 cod_municipio PK,FK
@@ -110,7 +121,7 @@ erDiagram
 
 | Tabela | Tipo | Grão (uma linha por…) | PK | FKs | Origem na Silver | Linhas |
 |---|---|---|---|---|---|---|
-| `dim_municipio` | dimensão | município do PA | `cod_municipio` | — | `silver.municipio` (cópia) | 144 |
+| `dim_municipio` | dimensão | município do PA | `cod_municipio` | — | `silver.municipio` + `silver.municipio_geometria` (cópia, junção 1:1) | 144 |
 | `dim_tipo_prestador_agua` | dimensão | grupo de prestador de água (H3) | `id_tipo_prestador` | — | `gold.grupos_prestador` do `config.yaml` (ids fixos 1–5) | 5 |
 | `fato_saneamento_mortalidade` | fato | município (triênio 2021–2023 fixo) | `cod_municipio` | `cod_municipio` → `dim_municipio`; `id_tipo_prestador` → `dim_tipo_prestador_agua` | ver abaixo | 144 |
 
@@ -147,6 +158,8 @@ Convenções). "PK"/"FK" indicam a participação da coluna na chave.
 |---|---|---|---|---|---|
 | `municipio` | `cod_municipio` | VARCHAR(7) | PK | NOT NULL; CHECK `15[0-9]{5}` | Código IBGE do município (7 dígitos, UF 15). |
 | `municipio` | `nome_municipio` | VARCHAR | — | NOT NULL | Nome oficial (API de Localidades), Unicode NFC. Única fonte de nomes na Silver. |
+| `municipio_geometria` | `cod_municipio` | VARCHAR(7) | PK, FK → `municipio` | NOT NULL; índice `ix_municipio_geometria_municipio` | Município (uma geometria por município, validação bloqueante `geometria_uma_por_municipio`). |
+| `municipio_geometria` | `geometria_geojson` | VARCHAR | — | NOT NULL | Objeto GeoJSON `geometry` da malha municipal do IBGE (Polygon ou MultiPolygon; toda coordenada [lon, lat] finita e dentro da caixa do Pará), em JSON canônico. |
 | `forma_abastecimento_agua` | `cod_forma` | INTEGER | PK | NOT NULL | Código da categoria-folha na classificação 1821 da SIDRA 6803. |
 | `forma_abastecimento_agua` | `descricao` | VARCHAR | — | NOT NULL; UNIQUE | Rótulo oficial da categoria (conferido com o arquivo). |
 | `forma_abastecimento_agua` | `rede_geral_principal` | BOOLEAN | — | NOT NULL | `true` só para 72144 ("Possui ligação à rede geral e a utiliza como forma principal"); define a medida de H1. |
@@ -195,6 +208,7 @@ descrição de `duckdb_columns()`). Tipos como no DDL; no catálogo, `VARCHAR(7)
 |---|---|---|---|---|---|
 | `dim_municipio` | `cod_municipio` | VARCHAR(7) | PK | NOT NULL; CHECK `15[0-9]{5}` | Código IBGE do município (7 dígitos, UF 15). |
 | `dim_municipio` | `nome_municipio` | VARCHAR | — | NOT NULL | Nome oficial do município (API de Localidades do IBGE). |
+| `dim_municipio` | `geometria_geojson` | VARCHAR | — | NOT NULL | Contorno do município: objeto GeoJSON geometry (Polygon ou MultiPolygon, lon/lat WGS 84) da malha municipal do IBGE (API de Malhas v3, qualidade intermediária), em JSON canônico. Usado só nos mapas coropléticos (H1, H2). |
 | `dim_tipo_prestador_agua` | `id_tipo_prestador` | SMALLINT | PK | NOT NULL; CHECK `BETWEEN 1 AND 5` | Id fixo do grupo de prestador de água (1 a 5, na ordem de apresentação; gold.grupos_prestador do config.yaml). |
 | `dim_tipo_prestador_agua` | `descricao` | VARCHAR | — | NOT NULL; UNIQUE | Grupo de prestador de água de H3: Companhia estadual (COSANPA), Serviço municipal, Empresa privada, Mais de um prestador ou Sem informação no SINISA 2023. |
 | `fato_saneamento_mortalidade` | `cod_municipio` | VARCHAR(7) | PK, FK → `dim_municipio` | NOT NULL; índice `ix_fato_saneamento_mortalidade_municipio` | Município do Pará (grão do fato: uma linha por município). |

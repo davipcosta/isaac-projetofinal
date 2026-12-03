@@ -257,7 +257,9 @@ def test_arquivo_fora_de_utf8_vira_config_error(tmp_path: Path, base_config: dic
 
     base_config["project"]["name"] = "Pará"
     path = tmp_path / "config.yaml"
-    path.write_bytes(yaml.safe_dump(base_config, allow_unicode=True).encode("latin-1"))
+    # caracteres sem equivalente em Latin-1 (Σ e travessões dos textos da seção dashboard) viram "?"; o "á" de
+    # "Pará" continua em Latin-1 (0xE1), que não é UTF-8 válido
+    path.write_bytes(yaml.safe_dump(base_config, allow_unicode=True).encode("latin-1", errors="replace"))
 
     with pytest.raises(ConfigError):
         load_config(path)

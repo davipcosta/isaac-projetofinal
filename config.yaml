@@ -21,7 +21,7 @@ logging:
 
 http:
   timeout: 60          # segundos por requisição (conexão e leitura)
-  max_workers: 6       # threads do download paralelo (10 arquivos na Bronze)
+  max_workers: 6       # threads do download paralelo (11 arquivos na Bronze)
   max_retries: 3       # novas tentativas após a primeira falha transitória (no máximo 1 + max_retries)
   backoff_base: 1.0    # segundos; espera = min(backoff_max, backoff_base * 2 ** (tentativa - 1))
   backoff_max: 30.0    # segundos; teto de qualquer espera, inclusive o Retry-After de um HTTP 429
@@ -41,7 +41,7 @@ notebooks:
 
 # Fontes de dados (camada Bronze). Cada fonte vira um ou mais arquivos em data/bronze/<id>/<filename>.
 # Fontes com `years` geram um arquivo por ano: `{ano}` é substituído na URL e no nome do arquivo.
-# Formatos: sidra_json (API SIDRA: lista JSON, linha 0 = cabeçalho), json (lista JSON), zip.
+# Formatos: sidra_json (API SIDRA: lista JSON, linha 0 = cabeçalho), json (lista JSON), geojson (FeatureCollection), zip.
 sources:
   ibge_municipios:
     agency: IBGE — Instituto Brasileiro de Geografia e Estatística
@@ -51,6 +51,17 @@ sources:
     filename: ibge_municipios.json
     license: Informação pública (Lei 12.527/2011); o IBGE permite a reprodução e o reuso com citação da fonte.
     page: https://servicodados.ibge.gov.br/api/docs/localidades
+
+  ibge_malha_municipal:
+    agency: IBGE — Instituto Brasileiro de Geografia e Estatística
+    description: >-
+      API de Malhas v3 — malha municipal do Pará (UF 15) em GeoJSON, um polígono por município (código IBGE de 7
+      dígitos em properties.codarea), qualidade intermediária. Usada só no mapa coroplético (notebook 03_gold e dashboard).
+    url: https://servicodados.ibge.gov.br/api/v3/malhas/estados/15?formato=application/vnd.geo%2Bjson&intrarregiao=municipio&qualidade=intermediaria
+    format: geojson
+    filename: ibge_malha_municipal.geojson
+    license: Informação pública (Lei 12.527/2011); o IBGE permite a reprodução e o reuso com citação da fonte.
+    page: https://servicodados.ibge.gov.br/api/docs/malhas?versao=3
 
   censo2022_agua:
     agency: IBGE — Instituto Brasileiro de Geografia e Estatística
@@ -213,6 +224,17 @@ silver:
     limiar_nomes_parecidos: 0.85          # alerta: pares de prestadores regionais com similaridade >= limiar
     max_bytes_membro: 52428800            # teto (50 MiB) do tamanho descompactado do membro lido do zip (o real tem ~3,2 MB)
 
+  # Malha municipal do IBGE (GeoJSON) → silver.municipio_geometria (uma geometria por município de silver.municipio).
+  # Lida só com `json` da biblioteca padrão; o tamanho do arquivo é conferido contra `max_bytes` antes de decodificar e
+  # NaN/Infinity são rejeitados. Toda coordenada tem de ser um par [lon, lat] finito dentro de `bbox` (caixa do Pará com
+  # folga; extensão real em 2026-12-03: lon −58,898 a −46,062, lat −9,841 a 2,591). Decisões em lauda/09.
+  geometria:
+    fonte: ibge_malha_municipal
+    campo_codigo: codarea                 # propriedade da feature com o código IBGE de 7 dígitos
+    tipos_aceitos: [Polygon, MultiPolygon]
+    bbox: {lon_min: -59.5, lon_max: -45.5, lat_min: -10.5, lat_max: 3.0}
+    max_bytes: 10485760                   # teto (10 MiB) do arquivo da malha (o real tem 755.558 bytes)
+
 # Camada Gold (python -m src.pipeline --camadas gold). Lê só o esquema `silver` e reconstrói o esquema `gold` do zero
 # (DDL em src/gold/schema.sql), numa transação. Regras de agregação e de agrupamento aqui; hipóteses e verificação de
 # cada uma: lauda/09_registro_decisoes.md. Colunas e mapa coluna → hipótese: lauda/08_resultados_gold.md.
@@ -257,3 +279,62 @@ gold:
 reproducao:
   impressao_digital: gold_fingerprint.json   # gravado em paths.reports
   referencia: lauda/reproducao.json          # versionado (data/reports não é); relativo à raiz do projeto
+
+# Dashboard Streamlit (change dashboard-streamlit; `make dashboard` = .venv/bin/streamlit run src/dashboard/app.py).
+# Lê só o esquema `gold` de paths.warehouse, em modo somente leitura; nada aqui muda a Gold. Textos fixos da tela (título,
+# pergunta, aviso, enunciado das hipóteses, rótulos das métricas) ficam aqui; os números vêm todos da Gold. A "Análise
+# seguinte" de cada hipótese é lida, em tempo de execução, de `resultados_gold` (parágrafos "**Análise seguinte (Hn):**").
+dashboard:
+  titulo: Saneamento e mortalidade pós-neonatal no Pará
+  subtitulo: Censo 2022 (saneamento) · SINISA 2023 (prestador de água) · Registro Civil 2021–2023 (óbitos e nascidos vivos)
+  pergunta: >-
+    Nos 144 municípios do Pará, municípios com menor acesso domiciliar à rede geral de água e maior proporção de
+    esgotamento sanitário precário (Censo 2022) apresentam maior taxa de mortalidade pós-neonatal (óbitos de 28 a 364
+    dias por 1.000 nascidos vivos, triênio 2021–2023)?
+  aviso: >-
+    Taxas registradas, leitura descritiva. Óbitos e nascimentos vêm do Registro Civil (cartórios), com sub-registro
+    relevante no Norte, sobretudo de óbitos infantis em municípios pequenos e ribeirinhos. Se o sub-registro for maior
+    onde o saneamento é pior, as associações ficam atenuadas ou até invertidas. Nenhum teste estatístico ou modelo é
+    executado aqui.
+  resultados_gold: lauda/08_resultados_gold.md   # relativo à raiz do projeto
+  nv_minimo_padrao: 0          # filtro "mínimo de nascidos vivos no triênio" ao abrir (0 = todos os municípios)
+  nv_minimo_maximo: 5000       # limite do controle deslizante desse filtro
+  nv_minimo_passo: 100         # passo do controle deslizante
+  ranking_n: 15                # municípios no ranking
+  # Endereço (relativo à página) de onde o Plotly busca a topologia-base da projeção `geo`. O arquivo é o
+  # src/dashboard/static/world_110m.json do próprio projeto (topologia vazia, servida pelo Streamlit com
+  # server.enableStaticServing): sem ele o navegador buscaria o mapa-múndi na CDN do Plotly (decisão 62).
+  topojson_url: app/static/
+  nv_alerta_instavel: 1000     # na ficha, avisa que a taxa é instável abaixo deste nº de nascidos vivos (48 municípios)
+  # Métricas do mapa e do ranking (colunas do fato da Gold), na ordem do seletor. `escala` = escala sequencial do Plotly.
+  metricas:
+    tx_mort_pos_neonatal: {rotulo: Taxa pós-neonatal, unidade: por 1.000 nascidos vivos, escala: OrRd}
+    tx_mort_neonatal_precoce: {rotulo: Taxa neonatal precoce (contraste), unidade: por 1.000 nascidos vivos, escala: Greys}
+    pct_dom_sem_rede_agua: {rotulo: Domicílios sem rede geral de água, unidade: "% dos domicílios", escala: Blues}
+    pct_dom_esgoto_precario: {rotulo: Domicílios com esgotamento precário, unidade: "% dos domicílios", escala: Purples}
+  # Enunciado de cada hipótese (resumo de lauda/01_objetivo_e_recorte.md, a fonte da verdade).
+  hipoteses:
+    H1: >-
+      Quanto maior o % de domicílios sem rede geral de água como forma principal, maior a taxa de mortalidade
+      pós-neonatal (e associação mais fraca com a neonatal precoce).
+    H2: >-
+      Quanto maior o % de domicílios com esgotamento precário, maior a taxa de mortalidade pós-neonatal (e associação
+      mais fraca com a neonatal precoce).
+    H3: >-
+      Municípios atendidos pela companhia estadual (COSANPA) têm menor acesso à rede de água e maior mortalidade
+      pós-neonatal que os de serviço municipal ou privado.
+  # Limitações exibidas na aba "Limitações e fontes" (resumo de lauda/01 e lauda/08).
+  limitacoes:
+    - >-
+      Sub-registro do Registro Civil: as taxas são de óbitos e nascimentos registrados em cartório. Se o sub-registro
+      for maior onde o saneamento é pior, as associações de H1/H2 ficam atenuadas ou invertidas; um resultado nulo ou
+      negativo é inconclusivo.
+    - >-
+      Municípios pequenos: com 145 a 45.770 nascidos vivos no triênio, as taxas municipais são instáveis. Por isso as
+      comparações usam taxas agregadas (Σ óbitos ÷ Σ nascidos vivos × 1.000) e o filtro de mínimo de nascidos vivos.
+    - >-
+      Associação ecológica: o grão é o município; nada aqui liga um óbito ao domicílio da criança.
+    - >-
+      Sem covariáveis: renda, escolaridade e urbanização confundem saneamento e mortalidade e ficam fora da Gold.
+    - >-
+      H3: o SINISA 2023 não cobre 28 municípios ("Sem informação") e o grupo "Mais de um prestador" tem n = 1.

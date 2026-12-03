@@ -2,7 +2,7 @@
 
 Cada camada declara as próprias validações (`src.silver.quality`, `src.gold.quality`); este módulo guarda só o que é
 genérico: o formato do resultado de uma validação (`CheckResult`), as constantes de severidade e de status, a lista das
-bloqueantes que falharam e a gravação atômica do relatório JSON em `paths.reports`.
+bloqueantes que falharam (com o resumo de cada uma) e a gravação atômica do relatório JSON em `paths.reports`.
 """
 
 from __future__ import annotations
@@ -55,6 +55,21 @@ def blocking_failures(results: list[CheckResult]) -> list[str]:
         Os nomes, na ordem em que as validações foram executadas.
     """
     return [r.nome for r in results if r.severidade == BLOQUEANTE and r.status == STATUS_FALHOU]
+
+
+def failure_summary(results: list[CheckResult]) -> list[str]:
+    """Nome e resumo (`detalhe["resumo"]`, quando houver) de cada validação bloqueante que falhou, para a mensagem de erro.
+
+    Args:
+        results: Resultados das validações de uma camada.
+
+    Returns:
+        Um texto por validação bloqueante que falhou, na ordem de execução.
+    """
+    return [
+        f"{r.nome} ({r.detalhe['resumo']})" if r.detalhe.get("resumo") else r.nome
+        for r in results if r.severidade == BLOQUEANTE and r.status == STATUS_FALHOU
+    ]
 
 
 def write_report(path: Path, report: dict[str, Any]) -> None:

@@ -145,10 +145,10 @@ def test_ingestao_bronze__paralelo_igual_ao_sequencial__latencias_e_ordem_de_che
 
     (files_1, manifest_1), (files_6, manifest_6) = snapshots
     assert finish_orders[0] != finish_orders[1], "o paralelo deveria ter recebido as respostas fora de ordem"
-    assert files_1 == files_6 and len(files_1) == 10
+    assert files_1 == files_6 and len(files_1) == 11
     assert manifest_1 == manifest_6
     keys = [(e["source_id"], e["filename"]) for e in manifest_6]
-    assert keys == sorted(keys) and len(keys) == len(set(keys)) == 10
+    assert keys == sorted(keys) and len(keys) == len(set(keys)) == 11
 
 
 def test_manifesto_ordenado_mesmo_com_tarefas_fora_de_ordem(config: Config) -> None:
@@ -199,7 +199,7 @@ def test_ingestao_bronze__falha_definitiva_de_um_arquivo__varias_falhas_com_vari
 
     report = _collect(config, server, workers=6)
 
-    assert report.count(Outcome.FAILED) == 3 and report.count(Outcome.DOWNLOADED) == 7
+    assert report.count(Outcome.FAILED) == 3 and report.count(Outcome.DOWNLOADED) == 8
     assert sorted(r.task.filename for r in report.failures) == sorted(failing)
     assert sorted(e["filename"] for e in _manifest_raw(config)) == sorted(
         t.filename for t in plan_downloads(config) if t.filename not in failing
@@ -272,7 +272,7 @@ def test_resposta_200_com_html_e_reprovada_e_repetida_via_coleta(
     with caplog.at_level(logging.WARNING, logger="src.utils.http"):
         report = _collect(config, server, workers=3)
 
-    assert report.count(Outcome.DOWNLOADED) == 10
+    assert report.count(Outcome.DOWNLOADED) == 11
     for task in (sidra, sinisa):
         result = next(r for r in report.results if r.task == task)
         assert result.attempts == 2
@@ -330,7 +330,7 @@ def test_apenas_get_e_usado(config: Config) -> None:
 
     report = _collect(config, server)
 
-    assert report.count(Outcome.DOWNLOADED) == 10
+    assert report.count(Outcome.DOWNLOADED) == 11
     assert not hasattr(server.sessions[0], "head")
 
 
@@ -484,7 +484,7 @@ def test_ingestao_bronze__gravacao_atomica__erro_de_disco_via_coleta(
     assert [r.task for r in report.failures] == [task]
     assert "erro ao gravar" in (report.failures[0].error or "")
     assert not _path(config, task).exists()
-    assert len(_manifest_raw(config)) == 9
+    assert len(_manifest_raw(config)) == 10
 
 
 @pytest.mark.parametrize("desfecho", ["baixado", "pulado", "falhou"])
@@ -539,7 +539,7 @@ def test_part_residual_varios_niveis_log_e_so_arquivos(config: Config, caplog: p
     with caplog.at_level(logging.WARNING, logger="src.bronze.collect"):
         report = _collect(config, server)
 
-    assert report.count(Outcome.SKIPPED) == 10
+    assert report.count(Outcome.SKIPPED) == 11
     assert not any(p.exists() for p in stale)
     assert all(p.read_bytes() == b"manter" for p in keep_files) and keep_dir.is_dir()
     assert outside.read_bytes() == b"fora da bronze"
@@ -576,7 +576,7 @@ def test_part_residual_que_nao_pode_ser_removido_nao_derruba_a_coleta(
                for r in caplog.records)
     monkeypatch.setattr(Path, "unlink", real_unlink)
     report = _collect(config, server)
-    assert report.count(Outcome.DOWNLOADED) == 10 and not report.failures
+    assert report.count(Outcome.DOWNLOADED) == 11 and not report.failures
     assert _path(config, _task(config, "rc_obitos_2021.json")).read_bytes() == contents[
         _task(config, "rc_obitos_2021.json").url]
 
@@ -604,7 +604,7 @@ def test_erro_de_leitura_ao_conferir_sha256_rebaixa_o_arquivo(config: Config, mo
         report = _collect(config, server)
 
     assert next(r for r in report.results if r.task == task).outcome is Outcome.DOWNLOADED
-    assert report.count(Outcome.SKIPPED) == 9
+    assert report.count(Outcome.SKIPPED) == 10
     assert _path(config, task).read_bytes() == contents[task.url]
     assert any("Não foi possível ler" in r.getMessage() for r in caplog.records)
 
@@ -631,12 +631,12 @@ def test_manifesto_corrompido_ou_ilegivel_rebaixa_tudo_e_regrava(config: Config,
 
     report = _collect(config, server)
 
-    assert report.count(Outcome.DOWNLOADED) == 10 and len(server.calls) == calls_before + 10
+    assert report.count(Outcome.DOWNLOADED) == 11 and len(server.calls) == calls_before + 11
     raw = _manifest_raw(config)
-    assert len(raw) == 10 and len({(e["source_id"], e["filename"]) for e in raw}) == 10
+    assert len(raw) == 11 and len({(e["source_id"], e["filename"]) for e in raw}) == 11
     for entry in raw:
         assert entry["sha256"] == sha256_file(config.paths.bronze / entry["path"])
-    assert len(_files(config.paths.bronze)) == 10  # nenhum arquivo duplicado
+    assert len(_files(config.paths.bronze)) == 11  # nenhum arquivo duplicado
 
 
 def test_manifesto_com_entradas_malformadas(config: Config) -> None:
@@ -659,11 +659,11 @@ def test_manifesto_com_entradas_malformadas(config: Config) -> None:
 
     report = _collect(config, server)
 
-    assert report.count(Outcome.DOWNLOADED) == 3 and report.count(Outcome.SKIPPED) == 7
+    assert report.count(Outcome.DOWNLOADED) == 3 and report.count(Outcome.SKIPPED) == 8
     assert len(server.calls) == calls_before + 3
     new_raw = _manifest_raw(config)
     keys = [(e["source_id"], e["filename"]) for e in new_raw]
-    assert len(keys) == len(set(keys)) == 10
+    assert len(keys) == len(set(keys)) == 11
     assert all(isinstance(e["size_bytes"], int) and not isinstance(e["size_bytes"], bool) for e in new_raw)
 
 
@@ -674,8 +674,8 @@ def test_ingestao_bronze__arquivo_sem_entrada_no_manifesto__manifesto_apagado(co
 
     report = _collect(config, server)
 
-    assert report.count(Outcome.DOWNLOADED) == 10
-    assert len(_manifest_raw(config)) == 10 and len(_files(config.paths.bronze)) == 10
+    assert report.count(Outcome.DOWNLOADED) == 11
+    assert len(_manifest_raw(config)) == 11 and len(_files(config.paths.bronze)) == 11
 
 
 def test_entrada_sem_arquivo_em_disco_e_removida_ou_rebaixada(config: Config) -> None:
@@ -694,7 +694,7 @@ def test_entrada_sem_arquivo_em_disco_e_removida_ou_rebaixada(config: Config) ->
     assert [r.task for r in report.failures] == [gone]
     names = [e["filename"] for e in _manifest_raw(config)]
     assert "rc_nascidos_2021.json" in names and "rc_nascidos_2022.json" not in names
-    assert len(names) == 9
+    assert len(names) == 10
 
 
 def test_ingestao_bronze__recoleta_falha_com_versao_anterior_valida__varios_motivos(
@@ -725,7 +725,7 @@ def test_ingestao_bronze__recoleta_falha_com_versao_anterior_valida__varios_moti
 
     assert sorted(r.task.filename for r in report.failures) == sorted([html.filename, refused.filename, disk.filename])
     new_raw = {e["filename"]: e for e in _manifest_raw(config)}
-    assert len(new_raw) == 10
+    assert len(new_raw) == 11
     for task in (html, refused, disk):
         assert _path(config, task).read_bytes() == contents[task.url]
         assert _path(config, task).stat().st_mtime_ns == old_stat[task.filename]
@@ -768,9 +768,9 @@ def test_ingestao_bronze__segunda_execucao__manifesto_byte_a_byte_e_sem_duplicar
 
     for _ in range(2):
         report = _collect(config, server, workers=6)
-        assert report.count(Outcome.SKIPPED) == 10 and report.count(Outcome.DOWNLOADED) == 0
+        assert report.count(Outcome.SKIPPED) == 11 and report.count(Outcome.DOWNLOADED) == 0
 
-    assert len(server.calls) == 10
+    assert len(server.calls) == 11
     assert (config.paths.bronze / MANIFEST_FILENAME).read_bytes() == manifest_before
     assert _files(config.paths.bronze) == files_before
     assert sorted(p.name for p in config.paths.bronze.iterdir()) == sorted(
@@ -797,7 +797,7 @@ def test_ingestao_bronze__recoleta_forcada__bytes_novos_substituem(config: Confi
 
     report = _collect(config, server2, refresh=True)
 
-    assert report.count(Outcome.DOWNLOADED) == 10 and len(server2.calls) == 10
+    assert report.count(Outcome.DOWNLOADED) == 11 and len(server2.calls) == 11
     for task in plan_downloads(config):
         assert _path(config, task).read_bytes() == new_contents[task.url]
     for entry in _manifest_raw(config):
@@ -822,7 +822,7 @@ def test_ingestao_bronze__log_de_uma_coleta_com_um_arquivo_pulado__bytes_reais(
         expected = "pulado" if task == skipped else "baixado"
         assert line.startswith(f"[{expected}] ")
     summaries = [m for m in lines if m.startswith("Resumo da coleta Bronze")]
-    assert len(summaries) == 1 and "9 baixados, 1 pulados, 0 falhos" in summaries[0]
+    assert len(summaries) == 1 and "10 baixados, 1 pulados, 0 falhos" in summaries[0]
 
 
 def test_log_com_falha_conta_falhos_no_resumo(config: Config, caplog: pytest.LogCaptureFixture) -> None:
@@ -835,7 +835,7 @@ def test_log_com_falha_conta_falhos_no_resumo(config: Config, caplog: pytest.Log
 
     errors = [r for r in caplog.records if r.name == "src.bronze.collect" and r.levelno == logging.ERROR]
     assert len(errors) == 2 and all(r.getMessage().startswith("[falhou] rc_obitos/") for r in errors)
-    assert any("8 baixados, 0 pulados, 2 falhos" in r.getMessage() for r in caplog.records)
+    assert any("9 baixados, 0 pulados, 2 falhos" in r.getMessage() for r in caplog.records)
 
 
 # --- Benchmark ---------------------------------------------------------------------------------------------
@@ -872,8 +872,8 @@ def test_benchmark_com_config_real_nao_toca_a_bronze_do_pipeline(monkeypatch: py
     assert len(set(used_dirs)) == len(used_dirs)  # diretório novo a cada execução
     for directory in used_dirs:
         assert not directory.is_relative_to(bronze) and not directory.exists()
-    assert result["files_count"] == 10 and result["parallel"]["workers"] == 4
-    assert len(server.calls) == 2 * config.benchmark.repetitions * 10
+    assert result["files_count"] == 11 and result["parallel"]["workers"] == 4
+    assert len(server.calls) == 2 * config.benchmark.repetitions * 11
 
 
 def test_benchmark_fora_da_suite_padrao__nenhum_teste_unitario_acessa_a_rede(_bloqueia_rede: list[str]) -> None:
@@ -1111,14 +1111,14 @@ def test_entrada_fora_do_plano_so_e_mantida_se_o_arquivo_continua_integro(config
 
     report = _collect(config, server)
 
-    assert len(server.calls) == calls_before and report.count(Outcome.SKIPPED) == 10  # fora do plano: nada baixado
+    assert len(server.calls) == calls_before and report.count(Outcome.SKIPPED) == 11  # fora do plano: nada baixado
     raw = _manifest_raw(config)
     kept = [e for e in raw if e["source_id"] == "fonte_antiga"]
     if estado == "intacto":
-        assert kept == [orphan] and len(raw) == 11
+        assert kept == [orphan] and len(raw) == 12
         assert [(e["source_id"], e["filename"]) for e in raw] == sorted((e["source_id"], e["filename"]) for e in raw)
     else:
-        assert kept == [] and len(raw) == 10
+        assert kept == [] and len(raw) == 11
     if estado == "alterado":
         assert orphan_path.read_bytes() == b'[{"id": 2}]'  # a Bronze não apaga nem reescreve arquivos fora do plano
 
@@ -1154,7 +1154,7 @@ def test_skip_exige_mesmo_formato_e_mesma_url_do_manifesto(config: Config, campo
 
     assert server.calls_to(task.url) == calls_before + 1
     assert next(r for r in report.results if r.task == task).outcome is Outcome.DOWNLOADED
-    assert report.count(Outcome.SKIPPED) == 9
+    assert report.count(Outcome.SKIPPED) == 10
     entry = load_manifest(config.paths.bronze / MANIFEST_FILENAME)[task.key]
     assert entry.format == task.format and entry.url == task.url
     assert _path(config, task).read_bytes() == contents[task.url]
@@ -1181,7 +1181,7 @@ def test_ingestao_bronze__chave_repetida_no_manifesto(config: Config, ordem: str
 
     assert server.calls_to(task.url) == calls_before + 1, "chave repetida deveria forçar nova coleta do arquivo"
     assert next(r for r in report.results if r.task == task).outcome is Outcome.DOWNLOADED
-    assert report.count(Outcome.SKIPPED) == 9
+    assert report.count(Outcome.SKIPPED) == 10
     entries = [e for e in _manifest_raw(config) if e["filename"] == task.filename]
     assert len(entries) == 1 and entries[0]["sha256"] == sha256_bytes(contents[task.url])
     assert entries[0]["collected_at_utc"] != "2000-01-01T00:00:00Z"
@@ -1216,7 +1216,7 @@ def test_benchmark_main_grava_resultado_e_load_result_le(config_file: Path, monk
     result = benchmark.load_result(config)
     assert result is not None
     assert result == json.loads((config.paths.benchmarks / "bronze_download.json").read_text(encoding="utf-8"))
-    assert result["parallel"]["workers"] == 3 and result["files_count"] == 10
+    assert result["parallel"]["workers"] == 3 and result["files_count"] == 11
     assert any("speedup" in r.getMessage() for r in caplog.records)
     assert _files(config.paths.bronze) == bronze_before
     assert (config.paths.bronze / MANIFEST_FILENAME).read_bytes() == manifest_before

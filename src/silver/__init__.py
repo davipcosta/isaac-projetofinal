@@ -4,7 +4,7 @@ Ponto de entrada da camada para o orquestrador (`src.pipeline`): `run(config, op
 
 1. confere cada arquivo da Bronze contra o manifesto (existência e sha256) — falha antes de tocar no banco;
 2. lê e transforma as fontes em memória (`src.silver.build`), com as regras da seção `silver` do `config.yaml`;
-3. numa única transação: recria o esquema (`schema.sql`), insere as 12 tabelas em ordem de dependência e roda as
+3. numa única transação: recria o esquema (`schema.sql`), insere as 13 tabelas em ordem de dependência e roda as
    validações (`src.silver.quality`);
 4. grava o relatório de qualidade em `paths.reports`; se alguma validação bloqueante falhou, desfaz a transação
    (o esquema anterior fica intacto) e termina com erro que nomeia as validações; senão, confirma.
@@ -34,7 +34,7 @@ from src.silver.quality import (
     unregister_references,
 )
 from src.utils.files import display_path
-from src.utils.quality import CheckResult, blocking_failures, write_report
+from src.utils.quality import CheckResult, blocking_failures, failure_summary, write_report
 from src.utils.run_options import RunOptions
 
 logger = logging.getLogger(__name__)
@@ -49,8 +49,8 @@ def run(config: Config, options: RunOptions) -> None:
 
     Raises:
         BronzeInputError: Arquivo da Bronze ausente ou com sha256 diferente do manifesto (nada é alterado).
-        SidraFormatError, LocalidadesFormatError, SinisaFormatError, SilverDataError: Dados que contrariam as
-            regras configuradas (nada é alterado).
+        SidraFormatError, LocalidadesFormatError, SinisaFormatError, MalhaFormatError, SilverDataError: Dados que
+            contrariam as regras configuradas (nada é alterado).
         SilverQualityError: Validação bloqueante falhou (relatório gravado; esquema anterior mantido).
     """
     start = time.perf_counter()
@@ -83,7 +83,8 @@ def run(config: Config, options: RunOptions) -> None:
     report_path = display_path(config.silver_report_file, config.root)
     if failed:
         raise SilverQualityError(
-            f"Validação(ões) bloqueante(s) da Silver falharam: {', '.join(failed)}. Esquema silver anterior mantido; "
+            f"Validação(ões) bloqueante(s) da Silver falharam: {', '.join(failure_summary(results))}. "
+            "Esquema silver anterior mantido; "
             f"detalhes em {report_path}"
         )
     logger.info(

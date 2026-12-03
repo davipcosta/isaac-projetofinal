@@ -548,7 +548,7 @@ def test_gravar_referencia_registra_hashes_e_bronze(repro: tuple[Path, Config]) 
     assert ref["hash_global"] == impressao["hash_global"] == _fp(config.paths.warehouse).hash_global
     assert ref["hashes_por_tabela"] == impressao["hashes_por_tabela"]
     assert ref["bronze_sha256"] == {e["path"]: e["sha256"] for e in entradas}
-    assert len(ref["bronze_sha256"]) == 10
+    assert len(ref["bronze_sha256"]) == 11
     for relativo, sha in ref["bronze_sha256"].items():
         assert hashlib.sha256((config.paths.bronze / relativo).read_bytes()).hexdigest() == sha
     assert set(ref["fora_do_hash"]) == {"duckdb_versao", "gerado_em_utc"}
@@ -593,7 +593,7 @@ def test_reprodutibilidade__reproducao_identica(repro: tuple[Path, Config], monk
     assert existentes_na_reconstrucao == []  # banco, relatórios e impressão anterior apagados antes de reconstruir
     log = _log(config)
     assert f"Reprodução idêntica: hash global {_referencia(config)['hash_global']} igual ao de referência" in log
-    assert "Bronze confere com a referência (10 arquivos)" in log
+    assert "Bronze confere com a referência (11 arquivos)" in log
     tabelas = duckdb.connect(str(config.paths.warehouse), read_only=True)
     try:
         assert tabelas.execute("SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = 'marcador_antigo'"

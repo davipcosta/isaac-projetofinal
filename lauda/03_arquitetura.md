@@ -1,6 +1,6 @@
 # 03 — Arquitetura
 
-**Objetivo do documento:** mostrar o caminho dos dados, das fontes oficiais até o notebook da Gold, e a
+**Objetivo do documento:** mostrar o caminho dos dados, das fontes oficiais até o notebook e o dashboard da Gold, e a
 responsabilidade de cada camada e de cada componente do pipeline.
 
 ## Fluxo de dados
@@ -9,6 +9,7 @@ responsabilidade de cada camada e de cada componente do pipeline.
 flowchart LR
     subgraph Fontes["Fontes oficiais"]
         F1["IBGE — API de Localidades<br/>municípios do PA"]
+        F5["IBGE — API de Malhas v3<br/>malha municipal do PA (só mapas)"]
         F2["IBGE — SIDRA 6803 / 6805<br/>Censo 2022: água e esgoto"]
         F3["IBGE — SIDRA 2654 / 2612<br/>Registro Civil 2021–2023: óbitos e nascidos vivos"]
         F4["Ministério das Cidades — SINISA 2023<br/>zip com indicadores de água"]
@@ -18,14 +19,17 @@ flowchart LR
     S["Silver<br/>DuckDB — schema silver<br/>tabelas limpas em 3FN"]
     G["Gold<br/>DuckDB — schema gold<br/>tabelas analíticas por município"]
     N["notebooks/03_gold.ipynb<br/>leitura da Gold por hipótese"]
+    D["Dashboard Streamlit<br/>src/dashboard/ — make dashboard<br/>somente leitura da Gold"]
 
     F1 --> B
+    F5 --> B
     F2 --> B
     F3 --> B
     F4 --> B
     B --> S
     S --> G
     G --> N
+    G --> D
 ```
 
 O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config.yaml`) com os schemas `silver` e `gold`.
@@ -38,6 +42,7 @@ O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config
 | **Silver** | Limpar, tipar e modelar em 3FN: toda tabela com PRIMARY KEY, todo relacionamento com FOREIGN KEY declarada, índices nas FKs, código IBGE `VARCHAR(7)`, percentuais/taxas `DECIMAL`, contagens `INTEGER`. | DuckDB, schema `silver` | Reconstrução completa e determinística a cada execução. |
 | **Gold** | Só as tabelas usadas no notebook e mapeadas a uma hipótese em `08_resultados_gold.md`, no grão município. | DuckDB, schema `gold` | Reconstrução completa e determinística a cada execução. |
 | **Notebook** | Ler a Gold e mostrar, por hipótese, o que ela permite ver e qual análise viria em seguida. | `notebooks/03_gold.ipynb` | Executado a partir da Gold (`make notebooks`, depois de `01_bronze` e `02_silver`). |
+| **Dashboard** | Apresentar a Gold de forma interativa (KPIs, mapa, abas H1–H3, ficha e tabela), só descritivo, com a mesma conta do notebook. | `src/dashboard/` | `make dashboard`, depois de `make run`; lê o esquema `gold` em modo somente leitura e nunca escreve. |
 
 ## Orquestração
 
@@ -76,7 +81,7 @@ flowchart LR
 - Ao fim de cada execução bem-sucedida da Gold, `src/gold/fingerprint.py` grava a impressão digital do conteúdo do
   esquema `gold` em `paths.reports/reproducao.impressao_digital` (`data/reports/gold_fingerprint.json`).
 - A referência `reproducao.referencia` (`lauda/reproducao.json`) é versionada: hash global, hashes por tabela e sha256
-  de cada um dos 10 arquivos da Bronze. Um clone do repositório traz a Bronze e a referência, então qualquer pessoa
+  de cada um dos 11 arquivos da Bronze. Um clone do repositório traz a Bronze e a referência, então qualquer pessoa
   confere a Gold sem depender de `data/reports/` (não versionado).
 - `make reproduce` (`python -m src.gold.fingerprint --reproduzir`) segue o fluxo acima. Se a reconstrução falhar, termina
   com código ≠ 0 sem declarar hash idêntico. `data/bronze/`, `data/benchmarks/` e `data/logs/` são preservados (o log
@@ -91,7 +96,7 @@ flowchart LR
 | `src/bronze/__init__.py` | `run(config, options)`: planeja, coleta e termina com erro listando os arquivos que falharam. |
 | `src/bronze/plan.py` | `plan_downloads(config)`: expande `sources` (e cada `{ano}`) em `DownloadTask` imutáveis, ordenadas por (fonte, arquivo). |
 | `src/bronze/collect.py` | Coleta paralela (`ThreadPoolExecutor`), limpeza de `.part` residuais, pulo de arquivos íntegros, gravação atômica, montagem do manifesto na thread principal, log por arquivo e resumo. O pacote `src.bronze` não reexporta a função `collect` (o nome `src.bronze.collect` é o submódulo). |
-| `src/bronze/checks.py` | Checagens estruturais `sidra_json`, `json` e `zip` (membro esperado em NFC), sem alterar bytes nem extrair o zip. |
+| `src/bronze/checks.py` | Checagens estruturais `sidra_json`, `json`, `geojson` (`FeatureCollection` com `features` não vazia) e `zip` (membro esperado em NFC), sem alterar bytes nem extrair o zip. |
 | `src/bronze/manifest.py` | Leitura tolerante (entrada malformada ou chave repetida é descartada e o arquivo é recoletado) e gravação atômica e ordenada de `data/bronze/manifest.json`. |
 | `src/bronze/preview.py` | Volume e prévia de cada arquivo bruto, só para exibição no notebook. |
 | `src/bronze/benchmark.py` | `python -m src.bronze.benchmark`: mede 1 worker × N workers e grava `data/benchmarks/bronze_download.json`. |
@@ -106,16 +111,16 @@ flowchart LR
 |---|---|
 | `src/silver/__init__.py` | `run(config, options)`: confere a Bronze, lê e limpa em memória, recria e carrega o esquema `silver` e valida numa única transação; grava o relatório e faz `ROLLBACK` se uma validação bloqueante falhar. |
 | `src/silver/bronze_input.py` | Confere cada arquivo do plano da Bronze (existência + sha256 do manifesto) antes de qualquer leitura. |
-| `src/silver/readers/` | Leitores: `sidra.py` (JSON do SIDRA: cabeçalho, símbolos, tipos), `localidades.py` (municípios), `sinisa.py` (membro do zip em memória + aba da planilha com `openpyxl` somente leitura). |
+| `src/silver/readers/` | Leitores: `sidra.py` (JSON do SIDRA: cabeçalho, símbolos, tipos), `localidades.py` (municípios), `malha.py` (GeoJSON da malha só com `json`: teto de bytes antes de ler, `NaN`/`Infinity` rejeitados, tipo e coordenadas validados, geometria em JSON canônico), `sinisa.py` (membro do zip em memória + aba da planilha com `openpyxl` somente leitura). |
 | `src/silver/codes.py` | Código do município → texto de 7 dígitos; normalização de textos (NFC, espaços). |
 | `src/silver/transform.py` | Regras por fonte: folhas do Censo, componentes dos óbitos, nascidos, prestadores múltiplos, chave natural do prestador, indicador do SINISA. |
 | `src/silver/build.py` | Monta, a partir da Bronze, todas as linhas da Silver e as referências de validação (sem tocar no banco). |
-| `src/silver/schema.sql` | DDL das 12 tabelas (PK, FK, NOT NULL, CHECK, índices nas FKs). |
+| `src/silver/schema.sql` | DDL das 13 tabelas (PK, FK, NOT NULL, CHECK, índices nas FKs), inclusive `municipio_geometria` (1:1 com `municipio`). |
 | `src/silver/load.py` | Executa o DDL e insere as tabelas em ordem de dependência; ids substitutos por `ROW_NUMBER()` sobre a chave natural. |
-| `src/silver/quality.py` | Validações declaradas (11 bloqueantes, 4 alertas) e relatório `data/reports/silver_qualidade.json`. |
+| `src/silver/quality.py` | Validações declaradas (12 bloqueantes, 4 alertas; a 12.ª, `geometria_uma_por_municipio`, confere uma geometria por município) e relatório `data/reports/silver_qualidade.json`. |
 | `src/utils/db.py` | Comandos e consultas ao DuckDB que sempre consomem o resultado (exigência do DuckDB 2.x); usado pela Silver, pela Gold e pelos notebooks. |
 | `src/utils/quality.py` | Primitivas comuns das validações da Silver e da Gold: `CheckResult`, severidades (`bloqueante`, `alerta`), status (`ok`, `falhou`), `blocking_failures` e gravação atômica do relatório. |
-| `notebooks/02_silver.ipynb` | Vitrine da Silver: DER, execução da camada, catálogo de chaves, contagem e amostra de cada tabela, relatório de qualidade e evidência de cada hipótese operacional (decisões 15–33). |
+| `notebooks/02_silver.ipynb` | Vitrine da Silver: DER, execução da camada, catálogo de chaves, contagem e amostra de cada tabela, relatório de qualidade e evidência de cada hipótese operacional (decisões 15–33 e, da malha, 54–58). |
 
 ### Gold (change `agregacao-gold`)
 
@@ -126,4 +131,24 @@ flowchart LR
 | `src/gold/load.py` | Conferência da Silver (tabelas, componentes, domicílios > 0, natureza mapeada) e `INSERT … SELECT` das dimensões e do fato: percentuais, quartis (`NTILE`), soma do triênio, taxas e grupo de prestador. |
 | `src/gold/quality.py` | 8 validações bloqueantes (linhas, conservação de totais, domínios, quartis, taxas, FK órfã, sigla exigida, soma dos grupos) e o conteúdo do relatório `data/reports/gold_qualidade.json`. |
 | `src/gold/fingerprint.py` | Impressão digital da Gold (sha256 por tabela e global sobre uma serialização canônica), gravada em `data/reports/gold_fingerprint.json` ao fim da camada; linha de comando `--gravar-referencia` (grava `lauda/reproducao.json`) e `--reproduzir` (`make reproduce`). |
-| `notebooks/03_gold.ipynb` | Vitrine da Gold: tabelas, dicionário (lido de `duckdb_columns()`), mapa hipótese → colunas, figuras e tabelas descritivas por hipótese (com o contraste neonatal precoce e o n por grupo), análise seguinte e limitações. Só lê o esquema `gold` (somente leitura) e o relatório da camada. |
+| `notebooks/03_gold.ipynb` | Vitrine da Gold: tabelas, dicionário (lido de `duckdb_columns()`), mapa hipótese → colunas, figuras e tabelas descritivas por hipótese (com o contraste neonatal precoce e o n por grupo), mapa coroplético (figura 6, H1/H2), análise seguinte e limitações. Só lê o esquema `gold` (somente leitura) e o relatório da camada. |
+
+### Dashboard (change `dashboard-streamlit`)
+
+| Componente | Responsabilidade |
+|---|---|
+| `src/dashboard/data.py` | Funções puras sobre a Gold: `load_gold` (conexão `read_only=True`, lê as 3 tabelas para DataFrames e fecha), KPIs, taxas agregadas por quartil e por grupo (Σ óbitos ÷ Σ NV × 1.000, arredondadas no fim), filtros que não recalculam quartis nem grupos, ranking com desempate por código, ficha, FeatureCollection do mapa (e `orientacao_d3` para o Plotly), extração da "Análise seguinte" de `08_resultados_gold.md`, hashes da impressão digital e formatação pt-BR. |
+| `src/dashboard/app.py` | A tela (Streamlit + Plotly), sem cálculo próprio: cabeçalho com a pergunta e o aviso, KPIs, filtros na barra lateral, mapa em projeção `geo` com ranking, abas H1, H2, H3, ficha do município, tabela com CSV, limitações e fontes, rodapé com os hashes. `main(config_path)` aceita outro `config.yaml` (testes). |
+| `src/dashboard/static/world_110m.json` | Topologia-base vazia que o Plotly busca para a projeção `geo`, servida pelo próprio Streamlit (`server.enableStaticServing`), para o navegador não ir à CDN do Plotly (decisão 62). |
+| `.streamlit/config.toml` | Sem telemetria, só `localhost`, headless, arquivos estáticos do app e tema claro. |
+| `config.yaml` (`dashboard`) | Textos fixos (título, pergunta, aviso, hipóteses, limitações), métricas do mapa e suas escalas, filtro de NV, tamanho do ranking, endereço da topologia local e caminho de `08_resultados_gold.md`. |
+
+```mermaid
+flowchart LR
+    W["data/warehouse.duckdb<br/>schema gold"] -- "read_only, fecha após ler" --> L["data.load_gold"]
+    L --> C["st.cache_data<br/>(chave: mtime e tamanho do banco)"]
+    C --> A["app.py<br/>KPIs · mapa · H1–H3 · ficha · tabela"]
+    R["lauda/08_resultados_gold.md"] -- "Análise seguinte (Hn)" --> A
+    T["src/dashboard/static/<br/>world_110m.json"] -- "app/static/" --> P["Plotly no navegador"]
+    A --> P
+```

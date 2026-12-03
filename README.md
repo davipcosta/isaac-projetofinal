@@ -30,12 +30,13 @@ O que sustentaria e o que refutaria cada uma: [`lauda/01_objetivo_e_recorte.md`]
 ## Datasets
 
 Fontes públicas do IBGE e do Ministério das Cidades (nenhuma do DATASUS, por decisão da equipe), ligadas pelo código
-IBGE de 7 dígitos do município. Os 10 arquivos brutos (22,5 MB, coletados em 2026-12-01) estão versionados em
+IBGE de 7 dígitos do município. Os 11 arquivos brutos (23,2 MB, coletados em 2026-12-01; a malha municipal, em 2026-12-03) estão versionados em
 `data/bronze/` com o manifesto de proveniência (URL, data de coleta, sha256).
 
 | Dataset | Órgão | Uso |
 |---|---|---|
 | API de Localidades — municípios do PA | IBGE | Cadastro dos 144 municípios |
+| API de Malhas v3 — malha municipal do PA (qualidade intermediária) | IBGE | Só para desenhar os mapas (notebook e dashboard) |
 | SIDRA 6803 — Censo 2022, abastecimento de água | IBGE | Exposição de H1 e H3 |
 | SIDRA 6805 — Censo 2022, esgotamento sanitário | IBGE | Exposição de H2 |
 | SIDRA 2654 e 2612 — Registro Civil 2021–2023, óbitos infantis e nascidos vivos por residência | IBGE | Desfecho (taxas) |
@@ -67,8 +68,9 @@ notebook [`notebooks/03_gold.ipynb`](notebooks/03_gold.ipynb).
 | Camada | O que guarda | Onde |
 |---|---|---|
 | **Bronze** | Arquivos brutos byte a byte + manifesto; coleta paralela com retry | `data/bronze/`, `src/bronze/`, `notebooks/01_bronze.ipynb` |
-| **Silver** | 12 tabelas em 3FN, com PK, FK, índices e validações de qualidade | schema `silver`, `src/silver/`, `notebooks/02_silver.ipynb` |
-| **Gold** | `dim_municipio`, `dim_tipo_prestador_agua`, `fato_saneamento_mortalidade` (1 linha por município) | schema `gold`, `src/gold/`, `notebooks/03_gold.ipynb` |
+| **Silver** | 13 tabelas em 3FN, com PK, FK, índices e validações de qualidade | schema `silver`, `src/silver/`, `notebooks/02_silver.ipynb` |
+| **Gold** | `dim_municipio` (com o contorno do município), `dim_tipo_prestador_agua`, `fato_saneamento_mortalidade` (1 linha por município) | schema `gold`, `src/gold/`, `notebooks/03_gold.ipynb` |
+| **Dashboard** | Apresentação interativa e só descritiva da Gold: KPIs, mapa, abas H1–H3, ficha do município, tabela com CSV | `src/dashboard/`, `make dashboard` |
 
 ## Como reproduzir
 
@@ -78,10 +80,11 @@ Requisitos: `make` e [`uv`](https://docs.astral.sh/uv/) (o `uv` instala o Python
 make setup      # cria .venv/ com as versões exatas de requirements.txt
 make all        # Bronze → Silver → Gold e os 3 notebooks (a Bronze versionada é pulada pelo sha256)
 make reproduce  # refaz Silver e Gold do zero e compara com lauda/reproducao.json
+make dashboard  # abre o dashboard em http://localhost:8501 (somente leitura da Gold; Ctrl+C encerra)
 make test-all   # todos os testes
 ```
 
-`make reproduce` deve terminar com "Reprodução idêntica" (hash global da Gold `1d8dd5be…2237`). Instalação sem `uv`,
+`make reproduce` deve terminar com "Reprodução idêntica" (hash global da Gold `f9bc7e65…b014f`). Instalação sem `uv`,
 recoleta das fontes e como interpretar cada falha: [`lauda/README.md`](lauda/README.md).
 
 ## Qualidade

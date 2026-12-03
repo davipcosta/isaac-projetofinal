@@ -5,6 +5,7 @@ As checagens só leem os bytes; nunca os alteram, nunca executam nada e nunca ex
 - `sidra_json`: lista JSON cujo primeiro item (cabeçalho do SIDRA) tem a chave `V` e com ao menos uma linha
   de dados depois dele;
 - `json`: lista JSON não vazia (API de Localidades);
+- `geojson`: objeto JSON com `type` igual a `FeatureCollection` e lista `features` não vazia (API de Malhas);
 - `zip`: arquivo zip válido que contém o membro esperado, comparando nomes após normalização Unicode NFC.
 
 Um conteúdo reprovado levanta `StructureError` (subclasse de `ContentCheckError`), que o download trata como
@@ -58,6 +59,22 @@ def check_json(content: bytes) -> None:
     """
     if not isinstance(rows := _load_json(content), list) or not rows:
         raise StructureError("esperava uma lista JSON não vazia")
+
+
+def check_geojson(content: bytes) -> None:
+    """Exige um GeoJSON `FeatureCollection` com uma lista `features` não vazia.
+
+    Só a estrutura de topo é conferida; tipos de geometria, coordenadas e códigos são validados na Silver.
+
+    Raises:
+        StructureError: Se o conteúdo não for JSON, não for uma `FeatureCollection` ou não tiver features.
+    """
+    document = _load_json(content)
+    if not isinstance(document, dict) or document.get("type") != "FeatureCollection":
+        raise StructureError("esperava um objeto GeoJSON com type = 'FeatureCollection'")
+    features = document.get("features")
+    if not isinstance(features, list) or not features:
+        raise StructureError("a FeatureCollection não tem uma lista 'features' não vazia")
 
 
 def check_zip(content: bytes, expected_member: str) -> None:
@@ -125,6 +142,8 @@ def _checker(task: DownloadTask) -> Callable[[bytes], None]:
         return check_sidra_json
     if task.format == "json":
         return check_json
+    if task.format == "geojson":
+        return check_geojson
     if task.format == "zip" and task.expected_member:
         member = task.expected_member
         return lambda content: check_zip(content, member)

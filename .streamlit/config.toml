@@ -1,0 +1,25 @@
+# Configuração do Streamlit para `make dashboard` (lida do diretório de trabalho, a raiz do projeto).
+# Sem telemetria e escutando só em localhost; headless = não abre navegador nem pergunta e-mail.
+# enableStaticServing serve src/dashboard/static/ em app/static/: a topologia-base vazia que o Plotly busca para a
+# projeção `geo` dos mapas (sem ela o navegador iria à CDN do Plotly; decisão 62 de lauda/09).
+
+[browser]
+gatherUsageStats = false
+
+[server]
+address = "localhost"
+headless = true
+enableStaticServing = true
+
+[runner]
+magicEnabled = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#1F5F8B"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6F9"
+textColor = "#1B2631"

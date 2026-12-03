@@ -783,7 +783,7 @@ def test_contagem_de_insercao_divergente_levanta_gold_load_error() -> None:
     try:
         apply_schema(con)
         with pytest.raises(GoldLoadError, match=r"gold\.dim_municipio: 1 linhas gravadas, 2 esperadas"):
-            _insert(con, "dim_municipio", 2, "INSERT INTO gold.dim_municipio VALUES ('1500107', 'Abaetetuba')")
+            _insert(con, "dim_municipio", 2, "INSERT INTO gold.dim_municipio VALUES ('1500107', 'Abaetetuba', '{}')")
     finally:
         con.close()
 

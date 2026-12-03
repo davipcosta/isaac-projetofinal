@@ -25,6 +25,7 @@ SCHEMA_FILE: Path = Path(__file__).resolve().with_name("schema.sql")
 
 SILVER_TABLES: tuple[str, ...] = (
     "municipio",
+    "municipio_geometria",
     "forma_abastecimento_agua",
     "censo_domicilio_agua",
     "tipo_esgotamento",
@@ -37,7 +38,7 @@ SILVER_TABLES: tuple[str, ...] = (
     "municipio_prestador_agua",
     "sinisa_atendimento_agua",
 )
-"""As 12 tabelas da Silver, em ordem de dependência (referenciadas antes de quem as referencia)."""
+"""As 13 tabelas da Silver, em ordem de dependência (referenciadas antes de quem as referencia)."""
 
 
 class SilverLoadError(RuntimeError):
@@ -75,6 +76,8 @@ def load_tables(con: duckdb.DuckDBPyConnection, data: SilverInput, *, ano_refere
     steps: list[tuple[str, pd.DataFrame, str]] = [
         ("municipio", data.municipios,
          "SELECT cod_municipio, nome_municipio FROM src ORDER BY cod_municipio"),
+        ("municipio_geometria", data.geometria.geometrias,
+         "SELECT cod_municipio, geometria_geojson FROM src ORDER BY cod_municipio"),
         ("forma_abastecimento_agua", data.agua.categorias,
          "SELECT codigo, descricao, marcada FROM src ORDER BY codigo"),
         ("censo_domicilio_agua", data.agua.domicilios,

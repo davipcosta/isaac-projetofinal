@@ -35,6 +35,12 @@ ANOS: tuple[int, int, int] = (2021, 2022, 2023)
 NATUREZAS_LOCAIS: frozenset[str] = frozenset({"Município", "Autarquia"})
 
 
+GEOMETRIA_PADRAO: str = (
+    '{"coordinates":[[[-48.5,-1.5],[-48.4,-1.5],[-48.4,-1.4],[-48.5,-1.4],[-48.5,-1.5]]],"type":"Polygon"}'
+)
+"""Geometria GeoJSON canônica gravada em `silver.municipio_geometria` para todo município sintético."""
+
+
 @dataclass
 class Mun:
     """Um município da Silver sintética.
@@ -74,6 +80,7 @@ def build_silver(path: Path, muns: Sequence[Mun]) -> None:
         prestadores: dict[tuple[str, str | None], int] = {}
         for m in muns:
             con.execute("INSERT INTO silver.municipio VALUES (?, ?)", [m.cod, m.nome])
+            con.execute("INSERT INTO silver.municipio_geometria VALUES (?, ?)", [m.cod, GEOMETRIA_PADRAO])
             for forma, n in m.agua.items():
                 con.execute("INSERT INTO silver.censo_domicilio_agua VALUES (?, ?, ?)", [m.cod, forma, n])
             for tipo, n in m.esgoto.items():

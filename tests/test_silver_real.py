@@ -113,7 +113,8 @@ def test_limpeza_silver__cobertura_completa(con: duckdb.DuckDBPyConnection) -> N
     contagens = {t: _q(con, f"SELECT COUNT(*) FROM silver.{t}")[0][0] for t in SILVER_TABLES}
 
     assert contagens == {
-        "municipio": 144, "forma_abastecimento_agua": 15, "censo_domicilio_agua": 144 * 15, "tipo_esgotamento": 8,
+        "municipio": 144, "municipio_geometria": 144, "forma_abastecimento_agua": 15, "censo_domicilio_agua": 144 * 15,
+        "tipo_esgotamento": 8,
         "censo_domicilio_esgoto": 144 * 8, "faixa_idade_obito": 3, "obito_infantil": 144 * 3 * 3,
         "nascido_vivo": 144 * 3, "natureza_juridica": 4, "prestador_agua": 56, "municipio_prestador_agua": 117,
         "sinisa_atendimento_agua": 116,

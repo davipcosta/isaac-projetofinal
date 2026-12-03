@@ -14,8 +14,9 @@ dados**: ela coleta, confere e guarda. Passo a passo:
    meio da gravação (processo morto, queda de energia), com um aviso no log por arquivo. O caminho final nunca é afetado
    por um `.part`; a limpeza só garante que a Bronze saia de qualquer execução sem arquivos parciais.
 1. **Planeja** os arquivos a partir de `sources` do `config.yaml` (`plan_downloads`): uma tarefa por fonte e, nas fontes
-   anuais (`rc_obitos`, `rc_nascidos`), uma por ano, com `{ano}` substituído na URL e no nome do arquivo. Resultado: 10
-   arquivos, ordenados por (fonte, nome do arquivo).
+   anuais (`rc_obitos`, `rc_nascidos`), uma por ano, com `{ano}` substituído na URL e no nome do arquivo. Resultado: 11
+   arquivos (10 até a change `dashboard-streamlit`, que acrescentou a malha municipal), ordenados por (fonte, nome do
+   arquivo).
 2. **Pula** o que já está íntegro: arquivo em `data/bronze/<fonte>/<arquivo>` **e** entrada no manifesto com a mesma
    URL, o mesmo formato e o mesmo sha256 do arquivo em disco. Arquivo alterado, sem entrada ou com URL diferente é
    baixado de novo. Entrada malformada é ignorada; chave (fonte, arquivo) **repetida** no manifesto torna-o ambíguo para
@@ -23,7 +24,8 @@ dados**: ela coleta, confere e guarda. Passo a passo:
 3. **Baixa** os demais em paralelo (`ThreadPoolExecutor`, `http.max_workers` threads, só GET, retry com backoff
    exponencial; detalhes em `06_paralelismo.md`).
 4. **Confere a estrutura** na chegada, sem alterar os bytes: JSON do SIDRA = lista cujo item 0 é o cabeçalho (chave `V`)
-   e com ao menos uma linha de dados; Localidades = lista JSON não vazia; SINISA = zip válido que contém o membro
+   e com ao menos uma linha de dados; Localidades = lista JSON não vazia; malha municipal = objeto JSON com
+   `type = FeatureCollection` e lista `features` não vazia; SINISA = zip válido que contém o membro
    `SINISA_Resultados_Ref2023/Água - Base Municipal/SINISA_AGUA_Indicadores_Base Municipal_2023.xlsx` (nomes comparados em
    Unicode NFC). Resposta reprovada (por exemplo, HTML de erro com status 200) conta como tentativa falha e é repetida.
 5. **Grava de forma atômica**: os bytes vão para `<arquivo>.part`, o sha256 do que foi escrito é conferido com o dos
@@ -38,18 +40,18 @@ dados**: ela coleta, confere e guarda. Passo a passo:
 O que a Bronze **não** faz (fica para a Silver): converter tipos; interpretar os símbolos do SIDRA (`-` = zero absoluto;
 `..`, `...`, `X` = não disponível); descartar a linha 0 (cabeçalho) dos JSON do SIDRA; filtrar categorias, idades ou
 municípios; somar os anos do triênio; extrair o zip ou ler a planilha do SINISA; tratar os textos "Não Calc." do SINISA.
-O conteúdo baixado nunca é executado: é lido só como dados (JSON e metadados do zip).
+O conteúdo baixado nunca é executado: é lido só como dados (JSON, GeoJSON e metadados do zip).
 
 Volumes medidos nos arquivos brutos e limitações de cada fonte: `02_datasets.md`. Vitrine da camada:
 `notebooks/01_bronze.ipynb` (`make notebooks`).
 
 ## Silver
 
-A Silver (`src/silver/`, executada por `make run` ou `python -m src.pipeline --camadas silver`) transforma os 10
-arquivos da Bronze no modelo relacional do esquema `silver` (12 tabelas em 3FN; ver `04_modelagem_dados.md`). Lê
+A Silver (`src/silver/`, executada por `make run` ou `python -m src.pipeline --camadas silver`) transforma os 11
+arquivos da Bronze no modelo relacional do esquema `silver` (13 tabelas em 3FN; ver `04_modelagem_dados.md`). Lê
 **só** a Bronze local, nunca a rede. Toda regra está na seção `silver` do `config.yaml` (códigos de categoria, rótulos,
 marcações, símbolos, colunas do SINISA); o código não tem nenhum desses valores fixo. Cada regra tem a hipótese e a
-verificação registradas em `09_registro_decisoes.md` (decisões 15–33).
+verificação registradas em `09_registro_decisoes.md` (decisões 15–33; as da malha municipal, 54–58).
 
 ### Passo a passo
 
@@ -60,7 +62,7 @@ verificação registradas em `09_registro_decisoes.md` (decisões 15–33).
    as regras interrompe a camada com mensagem que identifica arquivo, linha/célula e valor.
 3. **Recria e carrega o esquema numa transação** (`load.py`): executa `schema.sql` (`DROP SCHEMA IF EXISTS silver
    CASCADE` + DDL) e insere as tabelas em ordem de dependência, conferindo o número de linhas de cada inserção.
-4. **Valida** (`quality.py`) dentro da mesma transação: 11 validações bloqueantes e 4 alertas. Grava o relatório
+4. **Valida** (`quality.py`) dentro da mesma transação: 12 validações bloqueantes e 4 alertas. Grava o relatório
    `paths.reports/silver.relatorio_qualidade` (= `data/reports/silver_qualidade.json`). Se uma bloqueante falhar, faz
    `ROLLBACK` (o esquema anterior fica) e termina com erro que nomeia as validações; senão, `COMMIT`.
 
@@ -73,6 +75,20 @@ inseridas ordenadas pela PK e os ids substitutos saem de `ROW_NUMBER()` sobre a 
 dígitos; o nome é normalizado (NFC, sem espaços extras). Todo código precisa começar por `silver.uf_codigo` (15) e não
 pode repetir; o total precisa ser `silver.municipios_esperados` (144, validação bloqueante). É a **única** fonte de
 nomes: os nomes que o SIDRA e o SINISA repetem só são conferidos (alerta `nomes_municipio_entre_fontes`).
+
+**API de Malhas → `municipio_geometria`.** Lido só com `json` da biblioteca padrão (`readers/malha.py`), nunca
+executado. Antes de decodificar, o tamanho do arquivo é conferido contra `silver.geometria.max_bytes` (10 MiB; a malha
+tem 755.558 bytes) e a leitura para no teto; `NaN`, `Infinity` e `-Infinity` são rejeitados (`parse_constant`). O
+arquivo precisa ser uma `FeatureCollection`; de cada feature, o código vem de `properties.codarea`
+(`silver.geometria.campo_codigo`, mesma conversão de código das demais fontes) e a geometria precisa ser `Polygon` ou
+`MultiPolygon` (`silver.geometria.tipos_aceitos`), com anéis de ao menos 4 posições e toda posição um par
+(longitude, latitude) de números finitos — não booleanos — dentro da caixa do Pará (`silver.geometria.bbox`: lon −59,5
+a −45,5; lat −10,5 a 3,0). Qualquer violação interrompe a camada nomeando o município (código e nome) e o problema,
+antes de abrir o banco. A geometria é gravada como texto JSON **canônico** (`sort_keys`, sem espaços, `allow_nan=False`),
+para a Gold e a impressão digital serem determinísticas; nenhuma coordenada é alterada (decisões 54–58). A cobertura —
+uma feature por município da lista de referência, nenhum código a mais nem repetido — é a validação bloqueante
+`geometria_uma_por_municipio`. Na Bronze de 2026-12-03: 144 features (137 `Polygon`, 7 `MultiPolygon`), 144
+geometrias gravadas.
 
 **Código do município (todas as fontes).** Aceita inteiro (`1500107`), float integral (`1500107.0`) ou texto
 (`"1500107"`, `"1500107.0"`) e grava `"1500107"`. Não há preenchimento com zeros à esquerda: um código de 6 dígitos é
@@ -128,6 +144,7 @@ executado). Aba `Atendimento`; nomes das colunas na linha 8 (`silver.sinisa.linh
 | Validação | Severidade | Resultado em 2026-12-01 |
 |---|---|---|
 | `municipios_esperados` | bloqueante | 144 = 144 |
+| `geometria_uma_por_municipio` | bloqueante | 144 features, 144 geometrias (137 `Polygon`, 7 `MultiPolygon`); 0 sem geometria, 0 a mais, 0 repetidas (Bronze de 2026-12-03) |
 | `agua_folhas_somam_total` / `esgoto_folhas_somam_total` | bloqueante | 0 divergências em 144 municípios; total do PA 2.444.319 domicílios nas duas |
 | `obitos_componentes_somam_menos_1_ano` | bloqueante | 0 divergências em 432 pares município × ano |
 | `cobertura_censo_agua` / `_esgoto` / `_obito_infantil` / `_nascido_vivo` | bloqueante | 2.160 / 1.152 / 1.296 / 432 linhas (= produto das dimensões) |
@@ -167,14 +184,14 @@ código não tem rótulos de grupo nem naturezas fixos. As hipóteses operaciona
 
 ### Passo a passo
 
-1. **Confere a entrada** (`load.py`): o banco e as 11 tabelas da Silver lidas pela Gold existem (senão: erro "execute a
+1. **Confere a entrada** (`load.py`): o banco e as 12 tabelas da Silver lidas pela Gold existem (senão: erro "execute a
    camada silver antes da gold"); os componentes `neonatal_precoce` e `pos_neonatal` existem em
    `silver.faixa_idade_obito`; todo município tem domicílios (> 0) no Censo de água e no de esgoto; todo município com
    **um** prestador tem natureza jurídica mapeada a um grupo de `gold.grupos_prestador`. Qualquer violação interrompe a
    camada com erro que nomeia o município (código e nome) e o valor, **antes** de alterar o esquema `gold`.
 2. **Recria e carrega o esquema numa transação**: executa `schema.sql` (`DROP SCHEMA IF EXISTS gold CASCADE` + DDL +
    `COMMENT ON` de toda tabela e coluna) e insere, por `INSERT … SELECT` sobre a Silver, `dim_municipio` (cópia de
-   `silver.municipio`), `dim_tipo_prestador_agua` (grupos do config, ids fixos) e `fato_saneamento_mortalidade`,
+   `silver.municipio` com a geometria de `silver.municipio_geometria`), `dim_tipo_prestador_agua` (grupos do config, ids fixos) e `fato_saneamento_mortalidade`,
    conferindo o número de linhas de cada inserção (144, 5, 144).
 3. **Valida** (`quality.py`) dentro da mesma transação: 8 validações, todas bloqueantes. Grava o relatório
    `paths.reports/gold.relatorio_qualidade` (= `data/reports/gold_qualidade.json`) com o status e o detalhe numérico de
@@ -232,3 +249,23 @@ a guarda com 3 casas (exata: 2,595) e o notebook e a `lauda/` a apresentam com 2
 
 Vitrine da camada: `notebooks/03_gold.ipynb` (`make notebooks`), que só lê o esquema `gold` (somente leitura) e o
 relatório da camada.
+
+## Dashboard (change `dashboard-streamlit`)
+
+O dashboard (`make dashboard`, `src/dashboard/`) **não grava nada**: lê as três tabelas do esquema `gold` com
+`read_only=True`, fecha a conexão e trabalha sobre os DataFrames (decisão 60). Os cálculos são os do notebook
+`03_gold`, sem nenhum novo:
+
+- **KPIs do Pará** e taxas agregadas por quartil e por grupo de prestador: Σ óbitos ÷ Σ nascidos vivos × 1.000,
+  arredondadas a 2 casas (meio para cima) só no fim; a diferença Q4 − Q1 também sai das taxas exatas (decisão 47). Sem
+  filtro: 371.017 nascidos vivos, 1.087 óbitos pós-neonatais, taxas 2,93 e 3,97, iguais ao `resumo_uf` da Gold.
+- **Filtros** (grupo de prestador e mínimo de nascidos vivos) só escolhem municípios: quartis e grupos continuam os
+  gravados na Gold, nada é recalculado (decisão 61). Os KPIs do topo ficam sempre no Pará inteiro; a seleção aparece
+  numa linha à parte.
+- **Mediana** do % sem rede por grupo: média dos dois centrais quando n é par, 2 casas meio para cima (decisão 48).
+- **Ranking**: ordenado pela métrica, desempate pelo código do município, ausentes por último.
+- **Mapa**: a FeatureCollection usa `dim_municipio.geometria_geojson`; para o Plotly, só a ordem dos vértices de cada
+  anel é invertida (decisão 62). Nada é suavizado, projetado ou simplificado no código.
+- Nenhuma correlação, teste, modelo, linha de tendência ou novo agrupamento (`.corr(`, `qcut`, `NTILE`, `trendline`
+  não aparecem em `src/dashboard/`); a "Análise seguinte" de cada hipótese é só texto lido de `08_resultados_gold.md`
+  (decisão 63).

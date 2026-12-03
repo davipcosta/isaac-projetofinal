@@ -5,6 +5,9 @@ então cada execução reconstrói o esquema do zero e, se algo falhar, o `ROLLB
 
 Regras (parâmetros na seção `gold` do `config.yaml`; hipóteses em `lauda/09_registro_decisoes.md`):
 
+- dimensão de município: código e nome de `silver.municipio` e a geometria de `silver.municipio_geometria` (1:1; um
+  município sem geometria faz a contagem de linhas divergir e interrompe a carga);
+
 - exposições: 100 × domicílios das categorias-folha **sem** a marcação `rede_geral_principal` (água) ou **com** a
   marcação `precario` (esgoto) ÷ soma das folhas do município, calculadas em DOUBLE e gravadas com
   `CAST(ROUND(valor, 2) AS DECIMAL(5,2))`; sem nenhuma linha das categorias contadas o numerador é 0 (`COALESCE`), não
@@ -50,6 +53,7 @@ do domínio `COMPONENTES_OBITO` (CHECK de `silver.faixa_idade_obito`); `check_in
 
 SILVER_TABLES_LIDAS: tuple[str, ...] = (
     "municipio",
+    "municipio_geometria",
     "forma_abastecimento_agua",
     "censo_domicilio_agua",
     "tipo_esgotamento",
@@ -171,7 +175,9 @@ def load_tables(con: duckdb.DuckDBPyConnection, gold: GoldConfig) -> dict[str, i
     counts = {
         "dim_municipio": _insert(con, "dim_municipio", municipios, """
             INSERT INTO gold.dim_municipio
-            SELECT cod_municipio, nome_municipio FROM silver.municipio ORDER BY cod_municipio
+            SELECT m.cod_municipio, m.nome_municipio, g.geometria_geojson
+            FROM silver.municipio AS m JOIN silver.municipio_geometria AS g USING (cod_municipio)
+            ORDER BY m.cod_municipio
         """),
         "dim_tipo_prestador_agua": _insert_groups(con, gold),
     }

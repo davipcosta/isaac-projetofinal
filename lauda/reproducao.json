@@ -1,8 +1,8 @@
 {
   "descricao": "Referência de reprodução da Gold: hash global e por tabela da impressão digital (src/gold/fingerprint.py) e sha256 de cada arquivo da Bronze usado para obtê-los. Gerada por `python -m src.gold.fingerprint --gravar-referencia`; conferida por `make reproduce`.",
-  "hash_global": "1d8dd5be102496bda19ec7d659de6bc18ff7b5cd3f11d30adb31179764622237",
+  "hash_global": "f9bc7e65fc595423d4c2767e1c237dfa950178927363c258c8009a476d3b014f",
   "hashes_por_tabela": {
-    "dim_municipio": "54b42a25a5607cf2c06d732db4474f454c503b29fd9e16eae5650cc4ddfe24f8",
+    "dim_municipio": "dd9194a4cbbc2cd6fe8638a0fe876fc6f67d509d07f6ef38a6bab81165b4edc7",
     "dim_tipo_prestador_agua": "af8546446d5c8b97c6ee6abe515853049b329325b7f02d5ab78123451959a61e",
     "fato_saneamento_mortalidade": "b66ca07b01896bd48698e6f1eff5703555f3f13d8e28b96ae4aad81178af2acc"
   },
@@ -14,6 +14,7 @@
   "bronze_sha256": {
     "censo2022_agua/censo2022_agua.json": "ce53dd86b3c9dc3fc524b94ce0bb9a6ff5781368a9b3b581ffdb62b7ed1f2025",
     "censo2022_esgoto/censo2022_esgoto.json": "003b10c585e2da5408674e7e170864b076ac6fb14073bce18572a0c554bbfa73",
+    "ibge_malha_municipal/ibge_malha_municipal.geojson": "88ec5a369b5e29c86bf6c9a71d1f77e9176f52d94e99f0b155dab851bed9a163",
     "ibge_municipios/ibge_municipios.json": "734d69f1c4e123d6fa37df6074c361cc5379c57e6f570627b0804ecf63314b9d",
     "rc_nascidos/rc_nascidos_2021.json": "5970fec483ef524058cc62a5351891da74cdc824d8dd7316c8c284dc6f4f5b60",
     "rc_nascidos/rc_nascidos_2022.json": "e1baf1cd2ac058b893e4e76b29165325c43f9fc1ada6e88f59cbfc2c155d7691",
@@ -25,6 +26,6 @@
   },
   "fora_do_hash": {
     "duckdb_versao": "2.0.1",
-    "gerado_em_utc": "2026-12-02T01:31:40Z"
+    "gerado_em_utc": "2026-12-03T13:33:23Z"
   }
 }

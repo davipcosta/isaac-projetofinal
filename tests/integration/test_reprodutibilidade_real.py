@@ -82,7 +82,7 @@ def test_reprodutibilidade__referencia_coerente_com_a_execucao() -> None:
     assert impressao["linhas_por_tabela"] == referencia["linhas_por_tabela"] == {
         "dim_municipio": 144, "dim_tipo_prestador_agua": 5, "fato_saneamento_mortalidade": 144}
     assert referencia["bronze_sha256"] == _manifesto()
-    assert len(referencia["bronze_sha256"]) == 10
+    assert len(referencia["bronze_sha256"]) == 11
     for relativo, sha in referencia["bronze_sha256"].items():
         assert hashlib.sha256((ob.BRONZE / relativo).read_bytes()).hexdigest() == sha, relativo
     assert impressao["fora_do_hash"]["manifesto_bronze_sha256"] == hashlib.sha256(
@@ -171,10 +171,10 @@ def test_reprodutibilidade__clone_novo_reproduz_a_referencia(tmp_path: Path) -> 
     tudo = _make("all", clone, sem_rede)
     assert tudo.returncode == 0, tudo.stdout[-3000:] + tudo.stderr[-3000:]
     log = (clone / "data" / "logs" / "pipeline.log").read_text(encoding="utf-8")
-    # a camada bronze do pipeline e a célula de coleta do notebook 01_bronze: as duas pulam os 10 arquivos
+    # a camada bronze do pipeline e a célula de coleta do notebook 01_bronze: as duas pulam os 11 arquivos
     resumos = re.findall(r"Resumo da coleta Bronze: (\d+) baixados, (\d+) pulados, (\d+) falhos", log)
-    assert resumos and set(resumos) == {("0", "10", "0")}, resumos
-    assert log.count("[pulado]") == 10 * len(resumos) and "[baixado]" not in log and "[falhou]" not in log
+    assert resumos and set(resumos) == {("0", "11", "0")}, resumos
+    assert log.count("[pulado]") == 11 * len(resumos) and "[baixado]" not in log and "[falhou]" not in log
     for camada in ("bronze", "silver", "gold"):
         assert f"Camada {camada}: fim" in log
     saida = tudo.stderr + log

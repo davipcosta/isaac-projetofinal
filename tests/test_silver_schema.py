@@ -23,6 +23,7 @@ from tests.conftest import PROJECT_ROOT
 
 PKS: dict[str, tuple[str, ...]] = {
     "municipio": ("cod_municipio",),
+    "municipio_geometria": ("cod_municipio",),
     "forma_abastecimento_agua": ("cod_forma",),
     "censo_domicilio_agua": ("cod_municipio", "cod_forma"),
     "tipo_esgotamento": ("cod_tipo",),
@@ -37,6 +38,7 @@ PKS: dict[str, tuple[str, ...]] = {
 }
 
 FKS: set[tuple[str, str, str, str]] = {
+    ("municipio_geometria", "cod_municipio", "municipio", "cod_municipio"),
     ("censo_domicilio_agua", "cod_municipio", "municipio", "cod_municipio"),
     ("censo_domicilio_agua", "cod_forma", "forma_abastecimento_agua", "cod_forma"),
     ("censo_domicilio_esgoto", "cod_municipio", "municipio", "cod_municipio"),
@@ -55,6 +57,8 @@ FKS: set[tuple[str, str, str, str]] = {
 COLUNAS: dict[tuple[str, str], tuple[str, bool]] = {
     ("municipio", "cod_municipio"): ("VARCHAR", False),
     ("municipio", "nome_municipio"): ("VARCHAR", False),
+    ("municipio_geometria", "cod_municipio"): ("VARCHAR", False),
+    ("municipio_geometria", "geometria_geojson"): ("VARCHAR", False),
     ("forma_abastecimento_agua", "cod_forma"): ("INTEGER", False),
     ("forma_abastecimento_agua", "descricao"): ("VARCHAR", False),
     ("forma_abastecimento_agua", "rede_geral_principal"): ("BOOLEAN", False),
@@ -115,7 +119,7 @@ def _seed(con: duckdb.DuckDBPyConnection) -> None:
 # --- Catálogo ---------------------------------------------------------------------------------------------------
 
 
-def test_limpeza_silver__catalogo_de_restricoes__12_tabelas_com_pk(con: duckdb.DuckDBPyConnection) -> None:
+def test_limpeza_silver__catalogo_de_restricoes__13_tabelas_com_pk(con: duckdb.DuckDBPyConnection) -> None:
     tabelas = {r[0] for r in fetch_all(con, "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'silver'")}
     pks = {
         r[0]: tuple(r[1])
@@ -124,19 +128,19 @@ def test_limpeza_silver__catalogo_de_restricoes__12_tabelas_com_pk(con: duckdb.D
     }
 
     assert tabelas == set(PKS)
-    assert len(tabelas) == 12
+    assert len(tabelas) == 13
     assert pks == PKS
     assert set(SILVER_TABLES) == set(PKS)
 
 
-def test_limpeza_silver__catalogo_de_restricoes__12_fks(con: duckdb.DuckDBPyConnection) -> None:
+def test_limpeza_silver__catalogo_de_restricoes__13_fks(con: duckdb.DuckDBPyConnection) -> None:
     rows = fetch_all(con, """
         SELECT table_name, constraint_column_names, referenced_table, referenced_column_names
         FROM duckdb_constraints() WHERE schema_name = 'silver' AND constraint_type = 'FOREIGN KEY'
     """)
     fks = [(t, c[0], rt, rc[0]) for t, c, rt, rc in rows if len(c) == 1 and len(rc) == 1]
 
-    assert len(rows) == 12 and len(fks) == 12
+    assert len(rows) == 13 and len(fks) == 13
     assert set(fks) == FKS
 
 
@@ -146,7 +150,7 @@ def test_limpeza_silver__catalogo_de_restricoes__indice_explicito_em_toda_fk(con
 
     faltando = sorted((t, c) for t, c, _, _ in FKS if (t, c) not in simples)
     assert faltando == []
-    assert len(simples) == 12  # um índice por coluna de FK, nenhum a mais
+    assert len(simples) == 13  # um índice por coluna de FK, nenhum a mais
 
 
 def test_ordem_de_carga_respeita_dependencias() -> None:
@@ -333,7 +337,7 @@ def test_schema_sql_usa_varchar_7_para_todo_codigo_de_municipio() -> None:
     ddl = (PROJECT_ROOT / "src" / "silver" / "schema.sql").read_text(encoding="utf-8")
     colunas = re.findall(r"^\s+(cod_municipio\w*)\s+(\S+)", ddl, flags=re.MULTILINE)
 
-    assert len(colunas) == 8  # 7 tabelas com cod_municipio + cod_municipio_sede
+    assert len(colunas) == 9  # 8 tabelas com cod_municipio + cod_municipio_sede
     assert {tipo for _, tipo in colunas} == {"VARCHAR(7)"}
     assert "CHECK (regexp_full_match(cod_municipio, '15[0-9]{5}'))" in ddl
 
@@ -341,4 +345,4 @@ def test_schema_sql_usa_varchar_7_para_todo_codigo_de_municipio() -> None:
 def test_schema_sql_e_arquivo_unico_versionado() -> None:
     path = PROJECT_ROOT / "src" / "silver" / "schema.sql"
     assert path.is_file()
-    assert Path(path).read_text(encoding="utf-8").count("CREATE TABLE silver.") == 12
+    assert Path(path).read_text(encoding="utf-8").count("CREATE TABLE silver.") == 13

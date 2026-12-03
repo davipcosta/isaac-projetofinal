@@ -85,6 +85,21 @@ def _localidades() -> bytes:
     return json.dumps([{"id": int(code), "nome": name} for code, name in MINI_MUNICIPIOS], ensure_ascii=False).encode()
 
 
+def mini_geometry(index: int) -> dict[str, Any]:
+    """Geometria GeoJSON sintética (quadrado anti-horário dentro do Pará) do município de posição `index`."""
+    lon, lat = -50.0 + index, -3.0
+    ring = [[lon, lat], [lon + 0.5, lat], [lon + 0.5, lat + 0.5], [lon, lat + 0.5], [lon, lat]]
+    return {"type": "Polygon", "coordinates": [ring]}
+
+
+def malha_bytes(features: list[dict[str, Any]] | None = None) -> bytes:
+    """GeoJSON no formato da API de Malhas (`properties.codarea`) com um polígono por município de `MINI_MUNICIPIOS`."""
+    if features is None:
+        features = [{"type": "Feature", "geometry": mini_geometry(index), "properties": {"codarea": code}}
+                    for index, (code, _) in enumerate(MINI_MUNICIPIOS)]
+    return json.dumps({"type": "FeatureCollection", "features": features}).encode("utf-8")
+
+
 SINISA_ROWS: tuple[tuple[Any, ...], ...] = (
     # (código, município, UF, natureza, prestador, sigla, % domicílios atendidos)
     (1100023, "Ariquemes", "RO", "Empresa privada", "Águas de Ariquemes", "AA", 46.8),
@@ -129,6 +144,8 @@ def silver_content(config: Config, source_id: str, year: int | None, member: str
     silver = config.silver
     if source_id == "ibge_municipios":
         return _localidades()
+    if source_id == silver.geometria.fonte:
+        return malha_bytes()
     if source_id == silver.censo_agua.fonte:
         return _censo(silver.censo_agua, 2022)
     if source_id == silver.censo_esgoto.fonte:

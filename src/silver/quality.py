@@ -9,8 +9,9 @@ banco (SQL do DuckDB, dentro da transação da carga) e devolve se passou e um d
   O status de um alerta é `falhou` quando ele encontra ocorrências (por exemplo, municípios sem prestador) e `ok`
   quando não encontra; alertas puramente descritivos (concordância entre fontes) têm sempre status `ok`.
 
-Os totais de referência do SIDRA (Total da água e do esgoto, óbitos "menos de 1 ano") e os nomes de município como
-cada fonte os escreve são registrados como visões temporárias (`ref_*`) só para estas validações; não são gravados.
+Os totais de referência do SIDRA (Total da água e do esgoto, óbitos "menos de 1 ano"), os nomes de município como
+cada fonte os escreve e os códigos de todas as features da malha municipal são registrados como visões temporárias
+(`ref_*`) só para estas validações; não são gravados.
 
 O formato do resultado (`CheckResult`), as severidades, os status e a gravação do relatório são comuns à Silver e à
 Gold e ficam em `src.utils.quality`.
@@ -83,11 +84,19 @@ def register_references(con: duckdb.DuckDBPyConnection, data: SilverInput) -> No
     con.register("ref_total_obitos", data.obitos.totais)
     con.register("ref_sinisa_municipios", data.sinisa.atendimento[["cod_municipio"]])
     con.register("ref_nomes_fontes", data.nomes_fontes)
+    con.register("ref_malha_codigos", data.geometria.codigos)
+
+
+REFERENCE_VIEWS: tuple[str, ...] = (
+    "ref_total_agua", "ref_total_esgoto", "ref_total_obitos", "ref_sinisa_municipios", "ref_nomes_fontes",
+    "ref_malha_codigos",
+)
+"""Visões temporárias registradas por `register_references`."""
 
 
 def unregister_references(con: duckdb.DuckDBPyConnection) -> None:
     """Remove as visões registradas por `register_references`."""
-    for name in ("ref_total_agua", "ref_total_esgoto", "ref_total_obitos", "ref_sinisa_municipios", "ref_nomes_fontes"):
+    for name in REFERENCE_VIEWS:
         con.unregister(name)
 
 
@@ -128,6 +137,40 @@ def table_counts(con: duckdb.DuckDBPyConnection) -> dict[str, int]:
 
 _scalar = scalar
 _rows = fetch_dicts
+
+
+def _geometry_coverage(con: duckdb.DuckDBPyConnection, context: QualityContext) -> tuple[bool, dict[str, Any]]:
+    """Uma feature da malha por município de `silver.municipio`: nenhum código a menos, a mais ou repetido."""
+    missing = [r["cod_municipio"] for r in _rows(con, """
+        SELECT cod_municipio FROM silver.municipio
+        WHERE cod_municipio NOT IN (SELECT cod_municipio FROM ref_malha_codigos) ORDER BY 1
+    """)]
+    extra = [r["cod_municipio"] for r in _rows(con, """
+        SELECT DISTINCT cod_municipio FROM ref_malha_codigos
+        WHERE cod_municipio NOT IN (SELECT cod_municipio FROM silver.municipio) ORDER BY 1
+    """)]
+    repeated = [r["cod_municipio"] for r in _rows(con, """
+        SELECT cod_municipio FROM ref_malha_codigos GROUP BY 1 HAVING COUNT(*) > 1 ORDER BY 1
+    """)]
+    stored = int(_scalar(con, "SELECT COUNT(*) FROM silver.municipio_geometria"))
+    municipios = int(_scalar(con, "SELECT COUNT(*) FROM silver.municipio"))
+    by_type = _rows(con, """
+        SELECT json_extract_string(geometria_geojson, '$.type') AS tipo, COUNT(*) AS municipios
+        FROM silver.municipio_geometria GROUP BY 1 ORDER BY 1
+    """)
+    ok = not missing and not extra and not repeated and stored == municipios
+    detail: dict[str, Any] = {
+        "features_na_malha": int(_scalar(con, "SELECT COUNT(*) FROM ref_malha_codigos")),
+        "municipios": municipios, "geometrias_gravadas": stored, "por_tipo": by_type,
+        "sem_geometria": missing[:_MAX_LISTED], "codigos_a_mais": extra[:_MAX_LISTED],
+        "codigos_repetidos": repeated[:_MAX_LISTED],
+    }
+    if not ok:
+        parts = [f"{label}: {', '.join(codes[:_MAX_LISTED])}"
+                 for label, codes in (("municípios sem geometria", missing), ("códigos fora de silver.municipio", extra),
+                                      ("códigos repetidos na malha", repeated)) if codes]
+        detail["resumo"] = "; ".join(parts) or f"{stored} geometrias gravadas para {municipios} municípios"
+    return ok, detail
 
 
 def _municipios(con: duckdb.DuckDBPyConnection, context: QualityContext) -> tuple[bool, dict[str, Any]]:
@@ -328,6 +371,9 @@ def _name_conference(con: duckdb.DuckDBPyConnection, context: QualityContext) ->
 CHECKS: tuple[Check, ...] = (
     Check("municipios_esperados", BLOQUEANTE,
           "silver.municipio tem exatamente os municípios esperados da API de Localidades", _municipios),
+    Check("geometria_uma_por_municipio", BLOQUEANTE,
+          "A malha municipal tem exatamente uma feature por município de silver.municipio (nenhum código a menos, a "
+          "mais ou repetido)", _geometry_coverage),
     Check("agua_folhas_somam_total", BLOQUEANTE,
           "Por município, a soma das folhas de água é igual ao Total do SIDRA 6803",
           _leaves_sum("censo_domicilio_agua", "ref_total_agua")),

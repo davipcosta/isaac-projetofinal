@@ -2,12 +2,13 @@
 # (paths.warehouse, paths.logs, paths.benchmarks, paths.reports); um teste confere os quatro.
 VENV       := .venv
 PYTHON     := $(VENV)/bin/python
+STREAMLIT  := $(VENV)/bin/streamlit
 WAREHOUSE  := data/warehouse.duckdb
 LOGS_DIR   := data/logs
 BENCH_DIR  := data/benchmarks
 REPORTS_DIR := data/reports
 
-.PHONY: setup run notebooks all reproduce test test-all clean
+.PHONY: setup run notebooks all reproduce dashboard test test-all clean
 
 ## Cria o ambiente virtual com Python 3.12 e instala as dependências fixadas
 setup:
@@ -33,6 +34,11 @@ all:
 ## reconstrói Silver e Gold e compara a impressão digital da Gold com a referência. Código 0 só se o hash for idêntico.
 reproduce:
 	$(PYTHON) -m src.gold.fingerprint --reproduzir
+
+## Dashboard Streamlit sobre a Gold (src/dashboard/app.py): só leitura do esquema gold de paths.warehouse, só em
+## localhost e sem telemetria (.streamlit/config.toml). Requer `make run` antes. Ctrl+C encerra.
+dashboard:
+	$(STREAMLIT) run src/dashboard/app.py
 
 ## Testes unitários (sem os marcados como integration)
 test:

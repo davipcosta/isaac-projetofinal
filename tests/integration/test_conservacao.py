@@ -159,7 +159,7 @@ def test_quartis_recalculados_da_fonte(oraculo: ob.Oraculo, con: duckdb.DuckDBPy
 
 
 SILVER_ESPERADO = {
-    "municipio": 144, "obito_infantil": 1296, "nascido_vivo": 432, "prestador_agua": 56,
+    "municipio": 144, "municipio_geometria": 144, "obito_infantil": 1296, "nascido_vivo": 432, "prestador_agua": 56,
     "municipio_prestador_agua": 117, "sinisa_atendimento_agua": 116,
     "censo_domicilio_agua": 2160, "censo_domicilio_esgoto": 1152, "forma_abastecimento_agua": 15,
     "tipo_esgotamento": 8, "faixa_idade_obito": 3, "natureza_juridica": 4,

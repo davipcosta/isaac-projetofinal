@@ -180,7 +180,7 @@ def test_ingestao_bronze__membro_configurado_confere_com_o_zip_real__membro_legi
 
 
 def test_ingestao_bronze__segunda_execucao__bronze_real_em_copia(real: Config, tmp_path: Path) -> None:
-    """Copia a Bronze real para `tmp_path` e roda a coleta com um servidor que responde 404 a tudo: os 10 arquivos
+    """Copia a Bronze real para `tmp_path` e roda a coleta com um servidor que responde 404 a tudo: os 11 arquivos
     são pulados (sha256 confere), nenhuma requisição é feita e o manifesto continua igual."""
     copy = tmp_path / "bronze"
     shutil.copytree(real.paths.bronze, copy)
@@ -190,7 +190,7 @@ def test_ingestao_bronze__segunda_execucao__bronze_real_em_copia(real: Config, t
     report = collect(plan_downloads(real), copy, CollectSettings.from_http(real.http),
                      session_factory=server.session_factory, sleep=lambda s: None)
 
-    assert report.count(Outcome.SKIPPED) == 10 and server.calls == []
+    assert report.count(Outcome.SKIPPED) == 11 and server.calls == []
     assert json.loads((copy / MANIFEST_FILENAME).read_bytes()) == json.loads(before)
 
 
@@ -201,8 +201,8 @@ def _task_by_name(real: Config, filename: str) -> DownloadTask:
 def test_ingestao_bronze__recoleta_falha_com_versao_anterior_valida__bronze_real_em_copia(
     real: Config, tmp_path: Path
 ) -> None:
-    """--refresh numa cópia da Bronze real com a rede simulada fora do ar (503): tudo falha, mas os 10 arquivos
-    e as 10 entradas do manifesto ficam exatamente como estavam."""
+    """--refresh numa cópia da Bronze real com a rede simulada fora do ar (503): tudo falha, mas os 11 arquivos
+    e as 11 entradas do manifesto ficam exatamente como estavam."""
     copy = tmp_path / "bronze"
     shutil.copytree(real.paths.bronze, copy)
     before_manifest = json.loads((copy / MANIFEST_FILENAME).read_bytes())
@@ -212,7 +212,7 @@ def test_ingestao_bronze__recoleta_falha_com_versao_anterior_valida__bronze_real
     report = collect(plan_downloads(real), copy, CollectSettings.from_http(real.http), refresh=True,
                      session_factory=server.session_factory, sleep=lambda s: None)
 
-    assert report.count(Outcome.FAILED) == 10
+    assert report.count(Outcome.FAILED) == 11
     assert json.loads((copy / MANIFEST_FILENAME).read_bytes()) == before_manifest
     assert {path: sha256_file(copy / path) for path in before_files} == before_files
     assert _task_by_name(real, "rc_obitos_2021.json").relative_path in {r.task.relative_path for r in report.failures}
