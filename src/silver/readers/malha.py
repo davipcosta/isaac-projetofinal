@@ -1,8 +1,10 @@
 """Leitor da malha municipal do IBGE (API de Malhas v3, GeoJSON `FeatureCollection`).
 
 O arquivo é dado não confiável: é lido só com `json` da biblioteca padrão, depois de conferir o tamanho contra o teto
-`silver.geometria.max_bytes` (sem decodificar nada acima dele), e `NaN`/`Infinity` são rejeitados na decodificação.
-Cada feature precisa ter o código do município na propriedade configurada (`campo_codigo`), uma geometria de tipo
+`silver.geometria.max_bytes` (sem decodificar nada acima dele). `NaN`/`Infinity`/`-Infinity` são decodificados como
+`float` não finito e rejeitados na validação de posição, com uma mensagem que nomeia a feature e o município (como
+`1e400`, que o `json` converte em `inf`); a serialização canônica usa `allow_nan=False`, então nada não finito chega à
+Silver. JSON aninhado a ponto de estourar a recursão do decodificador vira `MalhaFormatError`. Cada feature precisa ter o código do município na propriedade configurada (`campo_codigo`), uma geometria de tipo
 aceito (`Polygon` ou `MultiPolygon`) e só coordenadas `[lon, lat]` numéricas, finitas e dentro da caixa do Pará.
 
 A geometria é regravada de forma canônica (`json.dumps(..., sort_keys=True, separators=(",", ":"))`), para que a
@@ -56,9 +58,10 @@ def read_malha(
         repetidos ou fora de `silver.municipio` são apontados depois, pela validação da camada).
 
     Raises:
-        MalhaFormatError: Se o arquivo passar do teto (sem decodificar), não for JSON válido (inclusive `NaN` ou
-            `Infinity`), não for uma `FeatureCollection` com features, ou se uma feature tiver código inválido, tipo
-            de geometria não aceito ou coordenada fora do formato ou da caixa (a mensagem nomeia o município).
+        MalhaFormatError: Se o arquivo passar do teto (sem decodificar), não for JSON válido (ou for aninhado demais
+            para decodificar), não for uma `FeatureCollection` com features, ou se uma feature tiver código inválido,
+            tipo de geometria não aceito ou coordenada fora do formato, não finita (`NaN`, `Infinity`, `1e400`) ou fora
+            da caixa (a mensagem nomeia a feature e o município).
     """
     document = _load(path, label, regras.max_bytes)
     if not isinstance(document, dict) or document.get("type") != "FeatureCollection":
@@ -84,7 +87,7 @@ def canonical_json(value: Any) -> str:
 
 
 def _load(path: Path, label: str, max_bytes: int) -> Any:
-    """Confere o tamanho (antes de ler) e decodifica o JSON rejeitando `NaN`/`Infinity`."""
+    """Confere o tamanho (antes de ler) e decodifica o JSON (`NaN`/`Infinity` viram `float` não finito)."""
     try:
         size = path.stat().st_size
         if size > max_bytes:
@@ -102,11 +105,24 @@ def _load(path: Path, label: str, max_bytes: int) -> Any:
         return json.loads(content.decode("utf-8-sig"), parse_constant=_reject_constant)
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise MalhaFormatError(f"{label}: não é um JSON válido ({exc})") from exc
+    except RecursionError as exc:
+        raise MalhaFormatError(f"{label}: não é um JSON válido (aninhamento profundo demais para decodificar)") from exc
 
 
 def _reject_constant(name: str) -> float:
-    """`parse_constant` do `json.loads`: recusa `NaN`, `Infinity` e `-Infinity`."""
-    raise ValueError(f"valor não finito no JSON: {name}")
+    """`parse_constant` do `json.loads`: decodifica `NaN`, `Infinity` e `-Infinity` como `float` não finito.
+
+    O valor não é aceito: segue até `_position_problem`, que o rejeita como "coordenada não finita" nomeando a feature
+    e o município (decisão 54 de `lauda/09_registro_decisoes.md`). Fora das coordenadas, a serialização canônica
+    (`allow_nan=False`) o recusa, também nomeando o município.
+
+    Args:
+        name: Constante encontrada pelo decodificador (`NaN`, `Infinity` ou `-Infinity`).
+
+    Returns:
+        O `float` correspondente (`nan`, `inf` ou `-inf`).
+    """
+    return float(name)
 
 
 def _record(
@@ -132,7 +148,12 @@ def _record(
     problem = _coordinates_problem(kind, geometry.get("coordinates"), regras.bbox)
     if problem:
         raise MalhaFormatError(f"{where}, {municipio}: {problem}")
-    return code, canonical_json(geometry)
+    try:
+        return code, canonical_json(geometry)
+    except (ValueError, RecursionError) as exc:  # não finito ou aninhado demais fora das coordenadas
+        raise MalhaFormatError(
+            f"{where}, {municipio}: geometria não serializável de forma canônica ({exc.__class__.__name__}: {exc})"
+        ) from exc
 
 
 def _coordinates_problem(kind: str, coordinates: Any, bbox: CaixaGeografica) -> str | None:

@@ -141,7 +141,7 @@ flowchart LR
 | `src/dashboard/app.py` | A tela (Streamlit + Plotly), sem cálculo próprio: cabeçalho com a pergunta e o aviso, KPIs, filtros na barra lateral, mapa em projeção `geo` com ranking, abas H1, H2, H3, ficha do município, tabela com CSV, limitações e fontes, rodapé com os hashes. `main(config_path)` aceita outro `config.yaml` (testes). |
 | `src/dashboard/static/world_110m.json` | Topologia-base vazia que o Plotly busca para a projeção `geo`, servida pelo próprio Streamlit (`server.enableStaticServing`), para o navegador não ir à CDN do Plotly (decisão 62). |
 | `.streamlit/config.toml` | Sem telemetria, só `localhost`, headless, arquivos estáticos do app e tema claro. |
-| `config.yaml` (`dashboard`) | Textos fixos (título, pergunta, aviso, hipóteses, limitações), métricas do mapa e suas escalas, filtro de NV, tamanho do ranking, endereço da topologia local e caminho de `08_resultados_gold.md`. |
+| `config.yaml` (`dashboard`) | Textos fixos (título, pergunta, aviso, hipóteses, limitações), métricas do mapa e suas escalas sequenciais (sem tons de cinza, reservados aos municípios fora do filtro, e recortadas a partir de `escala_inicio` para os menores valores não sumirem no fundo branco), filtro de NV, tamanho do ranking, endereço da topologia local e caminho de `08_resultados_gold.md`. |
 
 ```mermaid
 flowchart LR

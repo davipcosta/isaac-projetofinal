@@ -78,8 +78,10 @@ nomes: os nomes que o SIDRA e o SINISA repetem só são conferidos (alerta `nome
 
 **API de Malhas → `municipio_geometria`.** Lido só com `json` da biblioteca padrão (`readers/malha.py`), nunca
 executado. Antes de decodificar, o tamanho do arquivo é conferido contra `silver.geometria.max_bytes` (10 MiB; a malha
-tem 755.558 bytes) e a leitura para no teto; `NaN`, `Infinity` e `-Infinity` são rejeitados (`parse_constant`). O
-arquivo precisa ser uma `FeatureCollection`; de cada feature, o código vem de `properties.codarea`
+tem 755.558 bytes) e a leitura para no teto; `NaN`, `Infinity` e `-Infinity` são decodificados como número não finito
+(`parse_constant`) e recusados na validação de coordenadas, como o `1e400`, nomeando o município; JSON aninhado demais
+para decodificar também é erro de formato (decisão 54). O arquivo precisa ser uma `FeatureCollection`; de cada
+feature, o código vem de `properties.codarea`
 (`silver.geometria.campo_codigo`, mesma conversão de código das demais fontes) e a geometria precisa ser `Polygon` ou
 `MultiPolygon` (`silver.geometria.tipos_aceitos`), com anéis de ao menos 4 posições e toda posição um par
 (longitude, latitude) de números finitos — não booleanos — dentro da caixa do Pará (`silver.geometria.bbox`: lon −59,5
@@ -184,7 +186,7 @@ código não tem rótulos de grupo nem naturezas fixos. As hipóteses operaciona
 
 ### Passo a passo
 
-1. **Confere a entrada** (`load.py`): o banco e as 12 tabelas da Silver lidas pela Gold existem (senão: erro "execute a
+1. **Confere a entrada** (`load.py`): o banco e as 13 tabelas da Silver lidas pela Gold existem (senão: erro "execute a
    camada silver antes da gold"); os componentes `neonatal_precoce` e `pos_neonatal` existem em
    `silver.faixa_idade_obito`; todo município tem domicílios (> 0) no Censo de água e no de esgoto; todo município com
    **um** prestador tem natureza jurídica mapeada a um grupo de `gold.grupos_prestador`. Qualquer violação interrompe a

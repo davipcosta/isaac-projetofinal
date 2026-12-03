@@ -49,7 +49,9 @@ anéis externos em sentido anti-horário (RFC 7946); extensão lon −58,898 a �
      coordenada é par numérico finito dentro de uma caixa do Pará configurável (`silver.geometria.bbox`, lon −59,5 a
      −45,5 e lat −10,5 a 3,0, com folga). O código vem de `properties.codarea` (nome do campo no config).
    - Antes do `json.loads`, o tamanho do arquivo é conferido contra `silver.geometria.max_bytes` (10 MiB); o
-     `json.loads` usa `parse_constant` que rejeita `NaN`/`Infinity`.
+     `json.loads` usa `parse_constant` que decodifica `NaN`/`Infinity`/`-Infinity` como `float` não finito, recusado
+     depois pela validação de coordenadas nomeando a feature e o município (como `1e400`); a serialização canônica usa
+     `allow_nan=False`. JSON aninhado a ponto de estourar a recursão do decodificador também é erro de formato.
    - A tabela separada (1:1 com `municipio`) se justifica em 3FN por ter fonte e proveniência próprias (registrar
      em `lauda/09`).
 4. **Gold `dim_municipio.geometria_geojson`** (`VARCHAR NOT NULL`), copiada da Silver, com `COMMENT ON COLUMN`.
@@ -94,8 +96,8 @@ anéis externos em sentido anti-horário (RFC 7946); extensão lon −58,898 a �
 
 ## Risks / Trade-offs
 
-- [GeoJSON é dado não confiável] → só `json.loads` com `NaN`/`Infinity` rejeitados, teto de tamanho
-  `silver.geometria.max_bytes` antes de ler, validação de tipo e de coordenadas, nenhuma execução.
+- [GeoJSON é dado não confiável] → só `json.loads`, teto de tamanho `silver.geometria.max_bytes` antes de ler,
+  validação de tipo e de coordenadas (`NaN`/`Infinity` recusados nela, nomeando o município), nenhuma execução.
 - [Mapa pesado no navegador] → qualidade intermediária (0,75 MB para 144 polígonos) e uma figura por vez.
 - [Números do dashboard divergirem do notebook] → mesmas fórmulas em `data.py`, com teste comparando com o relatório
   da Gold e com os números de `lauda/08`.

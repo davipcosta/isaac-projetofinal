@@ -317,6 +317,50 @@ def filtrar(municipios: pd.DataFrame, grupos: Iterable[int] | None = None, nv_mi
     return municipios.loc[mascara].copy()
 
 
+def municipios_por_grupo(municipios: pd.DataFrame) -> dict[int, int]:
+    """Número de municípios em cada grupo de prestador da Gold (rótulos do filtro da barra lateral).
+
+    Args:
+        municipios: `GoldData.municipios` (os 144, sem filtro).
+
+    Returns:
+        `{id_tipo_prestador: número de municípios}`; grupos sem município não aparecem.
+    """
+    contagem = municipios["id_tipo_prestador"].value_counts()
+    return {int(grupo): int(n) for grupo, n in contagem.items()}
+
+
+def faixa_metrica(municipios: pd.DataFrame, coluna: str) -> tuple[float, float]:
+    """Mínimo e máximo da métrica entre os municípios dados (a faixa de cores do mapa e do ranking).
+
+    Args:
+        municipios: Municípios selecionados.
+        coluna: Métrica (coluna do fato).
+
+    Returns:
+        `(mínimo, máximo)`; `(0.0, 1.0)` se não houver valor (seleção vazia ou só ausentes).
+    """
+    valores = municipios[coluna].dropna()
+    if valores.empty:
+        return 0.0, 1.0
+    return float(valores.min()), float(valores.max())
+
+
+def diferenca_para(valor: float | None, referencia: float | None) -> float | None:
+    """Diferença descritiva entre a taxa de um município e a do Pará (município − Pará), arredondada no fim.
+
+    Args:
+        valor: Taxa do município (coluna do fato; pode ser ausente).
+        referencia: Taxa agregada do Pará (`kpis`).
+
+    Returns:
+        A diferença com 2 casas, ou `None` se algum dos dois valores for ausente.
+    """
+    if valor is None or referencia is None or pd.isna(valor) or pd.isna(referencia):
+        return None
+    return arredondar(float(valor) - float(referencia))
+
+
 def buscar(municipios: pd.DataFrame, texto: str) -> pd.DataFrame:
     """Filtra pelo nome do município, sem diferenciar maiúsculas nem acentos (vazio devolve tudo).
 

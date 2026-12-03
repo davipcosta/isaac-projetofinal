@@ -48,6 +48,9 @@ COR_FORA: str = "#E5E8EB"
 COR_CONTORNO_FORA: str = "#AEB6BF"
 """Contorno dos municípios fora do filtro no mapa."""
 
+PONTOS_ESCALA: int = 11
+"""Pontos amostrados da escala sequencial ao recortá-la a partir de `dashboard.escala_inicio`."""
+
 CORES_GRUPOS: tuple[str, ...] = tuple(px.colors.qualitative.Safe)
 """Paleta qualitativa (segura para daltonismo) dos grupos de prestador de H3."""
 
@@ -167,7 +170,7 @@ def _filtros(config: Config, gold: data.GoldData) -> pd.DataFrame:
     """Filtros da barra lateral (grupo de prestador e mínimo de nascidos vivos); devolve os municípios selecionados."""
     painel = config.dashboard
     grupos = dict(zip(gold.grupos["id_tipo_prestador"].astype(int), gold.grupos["descricao"], strict=True))
-    contagem = gold.municipios["id_tipo_prestador"].value_counts().to_dict()
+    contagem = data.municipios_por_grupo(gold.municipios)
     with st.sidebar:
         st.header("Filtros")
         escolhidos = st.multiselect(
@@ -229,17 +232,17 @@ def _mapa_e_ranking(config: Config, gold: data.GoldData, selecao: pd.DataFrame) 
     with esquerda:
         if selecao.empty:
             st.info("Nenhum município atende aos filtros. Amplie a seleção na barra lateral.")
-        st.plotly_chart(_figura_mapa(gold, selecao, metrica), width="stretch", key="mapa",
-                        config=_config_mapa(config))
+        st.plotly_chart(_figura_mapa(gold, selecao, metrica, inicio=painel.escala_inicio), width="stretch",
+                        key="mapa", config=_config_mapa(config))
         st.caption("Malha municipal do IBGE (qualidade intermediária). Passe o mouse sobre um município para ver os "
                    "valores; municípios fora do filtro aparecem em cinza.")
     with direita:
         ordem = st.radio("Ranking", options=["Maiores valores", "Menores valores"], horizontal=True,
                          key="ordem_ranking", label_visibility="collapsed")
         top = data.ranking(selecao, coluna, painel.ranking_n, crescente=ordem == "Menores valores")
-        faixa = (float(selecao[coluna].min()), float(selecao[coluna].max())) if len(selecao) else (0.0, 1.0)
-        st.plotly_chart(_figura_ranking(top, metrica, ordem, faixa), width="stretch", key="ranking",
-                        config={"displaylogo": False})
+        faixa = data.faixa_metrica(selecao, coluna)
+        st.plotly_chart(_figura_ranking(top, metrica, ordem, faixa, inicio=painel.escala_inicio), width="stretch",
+                        key="ranking", config={"displaylogo": False})
 
 
 def _config_mapa(config: Config) -> dict[str, Any]:
@@ -250,6 +253,21 @@ def _config_mapa(config: Config) -> dict[str, Any]:
     (`src/dashboard/static/`), em vez da CDN do Plotly (decisão 62).
     """
     return {"displaylogo": False, "scrollZoom": False, "topojsonURL": config.dashboard.topojson_url}
+
+
+def _escala(metrica: MetricaDashboard, inicio: float) -> list[list[Any]]:
+    """Escala sequencial da métrica recortada a partir de `inicio` (sem o trecho quase branco do começo).
+
+    Args:
+        metrica: Métrica do mapa (o nome da escala do Plotly vem do `config.yaml`).
+        inicio: `dashboard.escala_inicio` (0 = escala inteira).
+
+    Returns:
+        Escala do Plotly (`[[posição, cor], ...]`) que vai de `inicio` a 1 da escala original.
+    """
+    passos = PONTOS_ESCALA - 1
+    cores = px.colors.sample_colorscale(metrica.escala, [inicio + (1 - inicio) * i / passos for i in range(passos + 1)])
+    return [[i / passos, cor] for i, cor in enumerate(cores)]
 
 
 def _hover(frame: pd.DataFrame, metrica: MetricaDashboard) -> pd.DataFrame:
@@ -281,10 +299,11 @@ def _template_hover(metrica: MetricaDashboard) -> str:
 
 
 def _figura_mapa(gold: data.GoldData, selecao: pd.DataFrame, metrica: MetricaDashboard,
-                 destaque: str | None = None, altura: int = ALTURA_MAPA) -> go.Figure:
+                 destaque: str | None = None, altura: int = ALTURA_MAPA, *, inicio: float = 0.0) -> go.Figure:
     """Mapa coroplético (projeção `geo`, sem mapa de fundo): selecionados na escala da métrica, os demais em cinza.
 
     Com `destaque`, desenha só o município destacado na cor da taxa pós-neonatal e os demais em cinza (ficha).
+    `inicio` recorta o começo da escala (`dashboard.escala_inicio`).
     """
     fig = go.Figure()
     if destaque is not None:
@@ -308,7 +327,7 @@ def _figura_mapa(gold: data.GoldData, selecao: pd.DataFrame, metrica: MetricaDas
             geojson=data.orientacao_d3(data.feature_collection(foco, gold.geometrias, metrica.coluna)),
             locations=foco["cod_municipio"],
             z=foco[metrica.coluna],
-            colorscale=[[0, COR_POS], [1, COR_POS]] if destaque_trace else metrica.escala,
+            colorscale=[[0, COR_POS], [1, COR_POS]] if destaque_trace else _escala(metrica, inicio),
             showscale=not destaque_trace,
             marker={"line": {"color": "#FFFFFF", "width": 0.5}}, customdata=_hover(foco, metrica),
             hovertemplate=_template_hover(metrica),
@@ -324,7 +343,7 @@ def _figura_mapa(gold: data.GoldData, selecao: pd.DataFrame, metrica: MetricaDas
 
 
 def _figura_ranking(top: pd.DataFrame, metrica: MetricaDashboard, ordem: str,
-                    faixa: tuple[float, float]) -> go.Figure:
+                    faixa: tuple[float, float], *, inicio: float = 0.0) -> go.Figure:
     """Barras horizontais do ranking (1.º no topo), coloridas pela mesma escala e faixa de cores do mapa.
 
     Args:
@@ -332,12 +351,13 @@ def _figura_ranking(top: pd.DataFrame, metrica: MetricaDashboard, ordem: str,
         metrica: Métrica do mapa.
         ordem: Rótulo da ordem ("Maiores valores" ou "Menores valores").
         faixa: Mínimo e máximo da métrica entre os municípios selecionados (a faixa de cores do mapa).
+        inicio: Fração em que começa a escala (`dashboard.escala_inicio`), a mesma do mapa.
     """
     rotulos = [f"{p}. {n}" for p, n in zip(top["posicao"], top["nome_municipio"], strict=True)]
     fig = go.Figure(go.Bar(
         x=top[metrica.coluna], y=rotulos, orientation="h",
-        marker={"color": top[metrica.coluna], "colorscale": metrica.escala, "cmin": faixa[0], "cmax": faixa[1],
-                "line": {"width": 0}},
+        marker={"color": top[metrica.coluna], "colorscale": _escala(metrica, inicio), "cmin": faixa[0],
+                "cmax": faixa[1], "line": {"width": 0}},
         text=top[metrica.coluna].map(data.fmt_num), textposition="outside", cliponaxis=False,
         textfont={"color": "#1B2631"}, hoverlabel={"bgcolor": "#FFFFFF"},
         customdata=top["nascidos_vivos"].map(data.fmt_int),
@@ -646,13 +666,14 @@ def _aba_ficha(config: Config, gold: data.GoldData) -> None:
 
 
 def _delta_para(valor: float | None, referencia: float | None) -> str | None:
-    """Diferença descritiva entre a taxa do município e a do Pará, em texto pt-BR com sinal (ou `None`).
+    """Texto pt-BR com sinal da diferença município − Pará (`data.diferenca_para`), ou `None` sem valor.
 
     Usa o hífen-menos ASCII: é por ele que o `st.metric` decide a seta e a cor do delta.
     """
-    if valor is None or referencia is None or pd.isna(valor):
+    diferenca = data.diferenca_para(valor, referencia)
+    if diferenca is None:
         return None
-    return f"{_sinal(data.arredondar(float(valor) - float(referencia))).replace('−', '-')} vs Pará"
+    return f"{_sinal(diferenca).replace('−', '-')} vs Pará"
 
 
 def _aba_tabela(selecao: pd.DataFrame) -> None:

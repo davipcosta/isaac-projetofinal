@@ -306,10 +306,15 @@ dashboard:
   # server.enableStaticServing): sem ele o navegador buscaria o mapa-múndi na CDN do Plotly (decisão 62).
   topojson_url: app/static/
   nv_alerta_instavel: 1000     # na ficha, avisa que a taxa é instável abaixo deste nº de nascidos vivos (48 municípios)
-  # Métricas do mapa e do ranking (colunas do fato da Gold), na ordem do seletor. `escala` = escala sequencial do Plotly.
+  # Fração da escala sequencial em que começam as cores do mapa e do ranking (0 = escala inteira). Corta o trecho quase
+  # branco do começo das escalas: sem isso, as barras dos menores valores somem no fundo branco e os municípios de
+  # valor baixo se confundem com o cinza "fora do filtro".
+  escala_inicio: 0.3
+  # Métricas do mapa e do ranking (colunas do fato da Gold), na ordem do seletor. `escala` = escala sequencial do Plotly,
+  # sem tons de cinza (o cinza é reservado aos municípios fora do filtro).
   metricas:
     tx_mort_pos_neonatal: {rotulo: Taxa pós-neonatal, unidade: por 1.000 nascidos vivos, escala: OrRd}
-    tx_mort_neonatal_precoce: {rotulo: Taxa neonatal precoce (contraste), unidade: por 1.000 nascidos vivos, escala: Greys}
+    tx_mort_neonatal_precoce: {rotulo: Taxa neonatal precoce (contraste), unidade: por 1.000 nascidos vivos, escala: Teal}
     pct_dom_sem_rede_agua: {rotulo: Domicílios sem rede geral de água, unidade: "% dos domicílios", escala: Blues}
     pct_dom_esgoto_precario: {rotulo: Domicílios com esgotamento precário, unidade: "% dos domicílios", escala: Purples}
   # Enunciado de cada hipótese (resumo de lauda/01_objetivo_e_recorte.md, a fonte da verdade).

@@ -525,6 +525,9 @@ class DashboardConfig:
         ranking_n: Municípios exibidos no ranking.
         topojson_url: Endereço (relativo à página) da topologia-base local do Plotly (`config.topojsonURL`).
         nv_alerta_instavel: Abaixo deste número de nascidos vivos, a ficha avisa que a taxa municipal é instável.
+        escala_inicio: Fração (0 a <1) da escala sequencial em que começam as cores do mapa e do ranking; corta o
+            trecho quase branco do começo das escalas, que some sobre o fundo e se confunde com o cinza "fora do
+            filtro".
         metricas: Métricas do mapa, na ordem do seletor.
         hipoteses: Enunciado de cada hipótese (H1, H2, H3).
         limitacoes: Limitações exibidas no dashboard.
@@ -541,6 +544,7 @@ class DashboardConfig:
     ranking_n: int
     topojson_url: str
     nv_alerta_instavel: int
+    escala_inicio: float
     metricas: tuple[MetricaDashboard, ...]
     hipoteses: dict[str, str]
     limitacoes: tuple[str, ...]
@@ -723,6 +727,14 @@ def _positive_float(section: Mapping[str, Any], key: str, prefix: str) -> float:
     value = _require(section, key, prefix)
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value <= 0:
         raise ConfigError(f"A chave '{prefix}.{key}' deve ser um número finito > 0, recebido: {value!r}")
+    return float(value)
+
+
+def _fraction(section: Mapping[str, Any], key: str, prefix: str) -> float:
+    """Lê uma fração: número (int ou float, não booleano) finito em [0, 1)."""
+    value = _require(section, key, prefix)
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or not 0 <= value < 1:
+        raise ConfigError(f"A chave '{prefix}.{key}' deve ser um número em [0, 1), recebido: {value!r}")
     return float(value)
 
 
@@ -1270,6 +1282,7 @@ def _parse_dashboard(section: Mapping[str, Any], root: Path) -> DashboardConfig:
         ranking_n=_int(section, "ranking_n", prefix, minimum=1),
         topojson_url=_str(section, "topojson_url", prefix),
         nv_alerta_instavel=_int(section, "nv_alerta_instavel", prefix, minimum=0),
+        escala_inicio=_fraction(section, "escala_inicio", prefix),
         metricas=_parse_metricas(_mapping(section, "metricas", prefix), f"{prefix}.metricas"),
         hipoteses=hipoteses,
         limitacoes=_parse_textos(section, "limitacoes", prefix),

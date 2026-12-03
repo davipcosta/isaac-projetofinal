@@ -151,8 +151,10 @@ def _checker(task: DownloadTask) -> Callable[[bytes], None]:
 
 
 def _load_json(content: bytes) -> Any:
-    """Decodifica JSON (UTF-8, com ou sem BOM) ou levanta `StructureError`."""
+    """Decodifica JSON (UTF-8, com ou sem BOM) ou levanta `StructureError` (inclusive se aninhado demais)."""
     try:
         return json.loads(content.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise StructureError(f"conteúdo não é JSON válido ({exc.__class__.__name__}: {exc})") from exc
+    except RecursionError as exc:
+        raise StructureError("conteúdo não é JSON válido (aninhamento profundo demais para decodificar)") from exc
