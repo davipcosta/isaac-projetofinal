@@ -805,3 +805,42 @@ Observações sobre o código de produção (nenhuma corrigida pelo tester):
   → `data.arquivos_bronze` devolve 12 linhas.
 - **O3 — informativa.** Com `conteudo.yaml` inválido, o diagrama de ligação continua com todas as fontes, mas sem as
   arestas das regras, porque as ligações vêm do conteúdo. As tabelas e números continuam, como pede o cenário.
+
+### `migracao-postgresql` (capability nova `banco-de-dados`; ajustes em todas as outras)
+
+Todos os testes passaram a rodar contra um servidor PostgreSQL (decisão 80): a fixture autouse `_banco_temporario`
+(`tests/conftest.py`) põe em `PGDATABASE` um banco exclusivo por teste (`saneamento_teste_<pid>_<n>`), criado sob demanda
+e apagado no fim; fixtures de módulo (ambiente sintético do dashboard, Silver/Gold reais) usam bancos `…_env<n>`
+(`tests/db_support.banco_compartilhado`), apagados no fim da sessão. Sem servidor acessível, a sessão termina com
+"PostgreSQL indisponível" e a orientação do `.env`. Os testes de `tests/integration/` leem o banco do projeto
+(`tests/integration/banco_real.py`, só psycopg e stdlib) e pulam com motivo se a Gold não existir.
+
+O que mudou nos testes (o que eles verificam não mudou; nenhum foi removido):
+
+- catálogo: `duckdb_tables()`/`duckdb_columns()`/`duckdb_constraints()`/`duckdb_indexes()` → `information_schema`,
+  `pg_constraint`, `pg_index`, `pg_attribute` (`tests/db_support.catalogo`, que expõe o tipo canônico e o declarado,
+  `VARCHAR(7)`);
+- mensagens de erro do PostgreSQL ("violates check constraint", "not-null constraint", "duplicate key", "is not
+  present in table");
+- "o banco não mudou": sha256 do arquivo → `estado_do_banco` (OID e md5 do conteúdo de cada tabela); cópias do banco
+  por `CREATE DATABASE … TEMPLATE`;
+- dashboard: banco bloqueado = outro processo com `LOCK TABLE … ACCESS EXCLUSIVE` nas tabelas da Gold (a leitura desiste
+  após `lock_timeout`); sessão somente leitura recusa escrita; conexão fechada conferida em `pg_stat_activity`.
+
+Testes novos: `tests/test_db.py` (cenários "Banco criado uma vez" — UTF8 e ordenação `C`, sem recriar —, "Servidor
+inacessível" — código 1, rótulo `postgresql://…@localhost:9/…`, sem a senha no log —, `--limpar` só apaga `silver` e
+`gold`, config inválida, sessão somente leitura); em `tests/test_config.py`, precedência das variáveis `PG*` (vazias
+não valem), chave `password` recusada, porta inválida, nenhuma senha no `config.yaml`; em `tests/test_project_files.py`,
+`.env` ignorado, `.env.example` com as cinco variáveis e `PGPASSWORD` vazio, `Makefile` com `-include .env` e export só
+das `PG*` definidas, nenhuma senha em `src/`, alvo `db`.
+
+#### Resultado (2026-12-03, Python 3.12, pytest 9.2.0, PostgreSQL 16.15, psycopg 3.3.9; sobre `7fbdd0b`)
+
+- `make test-all`: **1.727 passed, 2 skipped** em 7 min 37 s (os 2 pulados são os de sempre: root lê arquivo sem
+  permissão). Inclui `test_execucao_pipeline__instalacao_do_zero` (cópia limpa do repositório, `make setup` + `make test`).
+- `make reproduce`: "Reprodução idêntica: hash global f9bc7e65…b014f igual ao de referência".
+- Primeira rodada de `make test-all`: 3 falhas, todas dos testes e corrigidas. (1) O subprocesso que bloqueia a Gold lia
+  `PGHOST`/`PGUSER` vazios exportados pelo `Makefile` e caía no socket local como `root`; o `Makefile` passou a exportar
+  só as `PG*` definidas e não vazias, e o subprocesso recebe host, porta e usuário explícitos. (2) A mesma causa
+  derrubava o `make test` da instalação do zero. (3) `test_integridade` não mapeava o tipo `UNIQUE` para o `contype`
+  `u`; agora confere as 6 restrições UNIQUE (5 na Silver, 1 na Gold) e que nenhuma tem duplicata.

@@ -92,7 +92,8 @@ recoleta das fontes e como interpretar cada falha: [`lauda/README.md`](lauda/REA
 
 ## Qualidade
 
-- `make test-all`: 1.704 testes passando, 0 falhas (2 pulados: testes de permissão que não se reproduzem como root).
+- `make test-all`: 1.727 testes passando, 0 falhas (2 pulados: testes de permissão que não se reproduzem como root), com um
+  servidor PostgreSQL acessível (cada teste usa um banco temporário próprio).
 - Cobertura de `src/`: 99 %. Testes de ponta a ponta recalculam tudo da Bronze com um oráculo independente do código.
 - Cada camada foi especificada com OpenSpec e auditada por um revisor:
   [`lauda/auditoria/AUDITORIA_FINAL.md`](lauda/auditoria/AUDITORIA_FINAL.md) (aprovada, com ressalvas opcionais).
