@@ -17,7 +17,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -301,6 +300,6 @@ def test_camada_gold__mapa_no_notebook__144_contornos(tmp_path: Path) -> None:
     saidas = [o for c in executado.cells if c.cell_type == "code" for o in c.get("outputs", [])]
     assert not any(o.get("output_type") == "error" for o in saidas)
     assert any("MAPA_OK 144" in (o.get("text") or "") for o in saidas)
-    texto = json.dumps(saidas, ensure_ascii=False)
-    assert re.search(r"Figura 6 \(H1, H2\) — 144 municípios", texto) or "image/png" in texto
+    mapa = next(c for c in executado.cells if c.cell_type == "code" and "geometria_geojson" in c.source)
+    assert any("image/png" in o.get("data", {}) for o in mapa.get("outputs", []))
     assert _sha(BANCO) == sha_antes
