@@ -20,6 +20,7 @@ estatísticos/modelos; a Gold deve deixar claro qual análise viria em seguida p
 | id | Fonte | Acesso |
 |---|---|---|
 | `ibge_municipios` | IBGE API de Localidades — municípios do PA | `https://servicodados.ibge.gov.br/api/v1/localidades/estados/15/municipios` |
+| `ibge_malha_municipal` | IBGE API de Malhas v3 — malha municipal do PA (GeoJSON, qualidade intermediária; só para os mapas do notebook 03_gold e do dashboard) | `https://servicodados.ibge.gov.br/api/v3/malhas/estados/15?formato=application/vnd.geo%2Bjson&intrarregiao=municipio&qualidade=intermediaria` |
 | `censo2022_agua` | IBGE SIDRA tabela 6803 (Censo 2022) | `https://apisidra.ibge.gov.br/values/t/6803/n6/in%20n3%2015/v/381/p/all/c1821/all` |
 | `censo2022_esgoto` | IBGE SIDRA tabela 6805 (Censo 2022) | `https://apisidra.ibge.gov.br/values/t/6805/n6/in%20n3%2015/v/381/p/all/c11558/all` |
 | `rc_obitos` | IBGE SIDRA 2654 (Registro Civil), óbitos por idade e **lugar de residência**; 1 requisição por ano | `.../t/2654/n6/in%20n3%2015/v/343/p/{ano}/c244/0/c1836/0/c2/0/c260/5922,5923,5931,5935/c257/0` |
@@ -41,7 +42,8 @@ Fatos já verificados sobre os dados (2026-12-01):
 - Comando único: `make run` (= `python -m src.pipeline`); `make notebooks` executa os notebooks de camada
   (`notebooks/01_bronze.ipynb`, `02_silver.ipynb`, `03_gold.ipynb`, que só chamam `src/` e exibem); `make all` = `run` +
   `notebooks`; `make reproduce` refaz Silver e Gold do zero e compara a impressão digital da Gold com
-  `lauda/reproducao.json`; `make test` roda pytest (sem integração), `make test-all` roda tudo.
+  `lauda/reproducao.json`; `make test` roda pytest (sem integração), `make test-all` roda tudo; `make dashboard` abre o
+  dashboard Streamlit (`src/dashboard/`, somente leitura da Gold, só `localhost`).
 - Configuração centralizada em `config.yaml` (URLs, ids de tabela, anos, caminhos, workers, retries). Nada hardcoded no código.
 - `logging` (nunca `print`), type hints, docstrings, funções pequenas.
 - Bronze: arquivo bruto **byte a byte** como veio + manifesto (url, data/hora de coleta UTC, sha256, tamanho, formato). Reexecução não duplica (pula se já existe, `--refresh` recoleta).
