@@ -280,10 +280,12 @@ reproducao:
   impressao_digital: gold_fingerprint.json   # gravado em paths.reports
   referencia: lauda/reproducao.json          # versionado (data/reports não é); relativo à raiz do projeto
 
-# Dashboard Streamlit (change dashboard-streamlit; `make dashboard` = .venv/bin/streamlit run src/dashboard/app.py).
-# Lê só o esquema `gold` de paths.warehouse, em modo somente leitura; nada aqui muda a Gold. Textos fixos da tela (título,
-# pergunta, aviso, enunciado das hipóteses, rótulos das métricas) ficam aqui; os números vêm todos da Gold. A "Análise
-# seguinte" de cada hipótese é lida, em tempo de execução, de `resultados_gold` (parágrafos "**Análise seguinte (Hn):**").
+# Dashboard Streamlit (changes dashboard-streamlit e dashboard-apresentacao; `make dashboard` =
+# .venv/bin/streamlit run src/dashboard/app.py). Lê só o esquema `gold` de paths.warehouse, em modo somente leitura;
+# nada aqui muda a Gold. Textos fixos curtos da tela (título, pergunta, aviso, enunciado das hipóteses, rótulos das
+# métricas e das seções) ficam aqui; os textos longos das seções ficam em `conteudo`; os números vêm todos da Gold. A
+# "Análise seguinte" de cada hipótese é lida, em tempo de execução, de `resultados_gold` (parágrafos
+# "**Análise seguinte (Hn):**").
 dashboard:
   titulo: Saneamento e mortalidade pós-neonatal no Pará
   subtitulo: Censo 2022 (saneamento) · SINISA 2023 (prestador de água) · Registro Civil 2021–2023 (óbitos e nascidos vivos)
@@ -297,6 +299,30 @@ dashboard:
     onde o saneamento é pior, as associações ficam atenuadas ou até invertidas. Nenhum teste estatístico ou modelo é
     executado aqui.
   resultados_gold: lauda/08_resultados_gold.md   # relativo à raiz do projeto
+  # Textos longos das seções (contexto, mecanismo de cada hipótese, pontos de leitura, uso de cada fonte, regras e mapa
+  # de ligação). Relativo à raiz do projeto. O load_config só resolve o caminho (o pipeline não lê este arquivo); o
+  # dashboard o lê e valida (src.dashboard.data.carregar_conteudo) e, se faltar ou for inválido, avisa e segue sem eles.
+  conteudo: src/dashboard/conteudo.yaml
+  # Seções da apresentação, nesta ordem (ids fixos: intro, dados, H1, H2, H3, municipios). `apresentador` aparece no
+  # cabeçalho da seção; a seção Municípios não tem apresentador.
+  secoes:
+    - {id: intro, rotulo: Introdução, apresentador: Rafael da Cruz Diniz}
+    - {id: dados, rotulo: Dados e ligações, apresentador: Rafael da Cruz Diniz}
+    - {id: H1, rotulo: H1 — Água, apresentador: Ramon Silva de Souza}
+    - {id: H2, rotulo: H2 — Esgoto, apresentador: Thiago Gomes Beltrão Pamplona}
+    - {id: H3, rotulo: H3 — Prestador de água, apresentador: Davi Pimentel Costa}
+    - {id: municipios, rotulo: Municípios}
+  # Cores fixas (#RRGGBB, paleta do Bootstrap 5). Uma cor só por medida: o desfecho (taxa pós-neonatal) é rosa em todo
+  # o app; o contraste (neonatal precoce) é o cinza "secondary"; a exposição de água é azul. `fora` = municípios fora do
+  # filtro nos mapas (cinza neutro, saturação 0, mais escuro que o rosa-claro do início da escala do desfecho).
+  # `grupos` = uma cor por grupo de prestador (ordem de gold.grupos_prestador), sem rosa nem vermelho (matiz fora de
+  # 300°–360°): índigo, verde, laranja, amarelo e ciano.
+  cores:
+    desfecho: "#D63384"
+    contraste: "#6C757D"
+    agua: "#0D6EFD"
+    fora: "#D3D3D3"
+    grupos: ["#6610F2", "#198754", "#FD7E14", "#FFC107", "#0DCAF0"]
   nv_minimo_padrao: 0          # filtro "mínimo de nascidos vivos no triênio" ao abrir (0 = todos os municípios)
   nv_minimo_maximo: 5000       # limite do controle deslizante desse filtro
   nv_minimo_passo: 100         # passo do controle deslizante
@@ -306,14 +332,19 @@ dashboard:
   # server.enableStaticServing): sem ele o navegador buscaria o mapa-múndi na CDN do Plotly (decisão 62).
   topojson_url: app/static/
   nv_alerta_instavel: 1000     # na ficha, avisa que a taxa é instável abaixo deste nº de nascidos vivos (48 municípios)
-  # Fração da escala sequencial em que começam as cores do mapa e do ranking (0 = escala inteira). Corta o trecho quase
-  # branco do começo das escalas: sem isso, as barras dos menores valores somem no fundo branco e os municípios de
-  # valor baixo se confundem com o cinza "fora do filtro".
+  # Fração da escala sequencial **nomeada** em que começam as cores do mapa e do ranking (0 = escala inteira). Corta o
+  # trecho quase branco do começo das escalas do Plotly: sem isso, as barras dos menores valores somem no fundo branco e
+  # os municípios de valor baixo se confundem com o cinza "fora do filtro". Não vale para escalas dadas como lista de
+  # cores (elas já começam numa cor visível).
   escala_inicio: 0.3
-  # Métricas do mapa e do ranking (colunas do fato da Gold), na ordem do seletor. `escala` = escala sequencial do Plotly,
-  # sem tons de cinza (o cinza é reservado aos municípios fora do filtro).
+  # Métricas do mapa e do ranking (colunas do fato da Gold), na ordem do seletor. `escala` = nome de uma escala
+  # sequencial do Plotly ou lista de cores #RRGGBB (da mais clara para a mais escura), sem tons de cinza (o cinza é
+  # reservado aos municípios fora do filtro). A taxa pós-neonatal usa o rosa do Bootstrap (pink-100 a pink-500).
   metricas:
-    tx_mort_pos_neonatal: {rotulo: Taxa pós-neonatal, unidade: por 1.000 nascidos vivos, escala: OrRd}
+    tx_mort_pos_neonatal:
+      rotulo: Taxa pós-neonatal
+      unidade: por 1.000 nascidos vivos
+      escala: ["#F7D6E6", "#EFADCE", "#E685B5", "#DE5C9D", "#D63384"]
     tx_mort_neonatal_precoce: {rotulo: Taxa neonatal precoce (contraste), unidade: por 1.000 nascidos vivos, escala: Teal}
     pct_dom_sem_rede_agua: {rotulo: Domicílios sem rede geral de água, unidade: "% dos domicílios", escala: Blues}
     pct_dom_esgoto_precario: {rotulo: Domicílios com esgotamento precário, unidade: "% dos domicílios", escala: Purples}
@@ -328,7 +359,7 @@ dashboard:
     H3: >-
       Municípios atendidos pela companhia estadual (COSANPA) têm menor acesso à rede de água e maior mortalidade
       pós-neonatal que os de serviço municipal ou privado.
-  # Limitações exibidas na aba "Limitações e fontes" (resumo de lauda/01 e lauda/08).
+  # Limitações gerais exibidas no fim da Introdução (resumo de lauda/01 e lauda/08).
   limitacoes:
     - >-
       Sub-registro do Registro Civil: as taxas são de óbitos e nascimentos registrados em cartório. Se o sub-registro

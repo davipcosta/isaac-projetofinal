@@ -42,7 +42,7 @@ O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config
 | **Silver** | Limpar, tipar e modelar em 3FN: toda tabela com PRIMARY KEY, todo relacionamento com FOREIGN KEY declarada, índices nas FKs, código IBGE `VARCHAR(7)`, percentuais/taxas `DECIMAL`, contagens `INTEGER`. | DuckDB, schema `silver` | Reconstrução completa e determinística a cada execução. |
 | **Gold** | Só as tabelas usadas no notebook e mapeadas a uma hipótese em `08_resultados_gold.md`, no grão município. | DuckDB, schema `gold` | Reconstrução completa e determinística a cada execução. |
 | **Notebook** | Ler a Gold e mostrar, por hipótese, o que ela permite ver e qual análise viria em seguida. | `notebooks/03_gold.ipynb` | Executado a partir da Gold (`make notebooks`, depois de `01_bronze` e `02_silver`). |
-| **Dashboard** | Apresentar a Gold de forma interativa (KPIs, mapa, abas H1–H3, ficha e tabela), só descritivo, com a mesma conta do notebook. | `src/dashboard/` | `make dashboard`, depois de `make run`; lê o esquema `gold` em modo somente leitura e nunca escreve. |
+| **Dashboard** | Apresentar a Gold de forma interativa para a apresentação oral (seções Introdução, Dados e ligações, H1, H2, H3 e Municípios, com apresentador), só descritivo, com a mesma conta do notebook. | `src/dashboard/` | `make dashboard`, depois de `make run`; lê o esquema `gold` em modo somente leitura e nunca escreve. |
 
 ## Orquestração
 
@@ -133,22 +133,40 @@ flowchart LR
 | `src/gold/fingerprint.py` | Impressão digital da Gold (sha256 por tabela e global sobre uma serialização canônica), gravada em `data/reports/gold_fingerprint.json` ao fim da camada; linha de comando `--gravar-referencia` (grava `lauda/reproducao.json`) e `--reproduzir` (`make reproduce`). |
 | `notebooks/03_gold.ipynb` | Vitrine da Gold: tabelas, dicionário (lido de `duckdb_columns()`), mapa hipótese → colunas, figuras e tabelas descritivas por hipótese (com o contraste neonatal precoce e o n por grupo), mapa coroplético (figura 6, H1/H2), análise seguinte e limitações. Só lê o esquema `gold` (somente leitura) e o relatório da camada. |
 
-### Dashboard (change `dashboard-streamlit`)
+### Dashboard (changes `dashboard-streamlit` e `dashboard-apresentacao`)
 
 | Componente | Responsabilidade |
 |---|---|
-| `src/dashboard/data.py` | Funções puras sobre a Gold: `load_gold` (conexão `read_only=True`, lê as 3 tabelas para DataFrames e fecha), KPIs, taxas agregadas por quartil e por grupo (Σ óbitos ÷ Σ NV × 1.000, arredondadas no fim), filtros que não recalculam quartis nem grupos, ranking com desempate por código, ficha, FeatureCollection do mapa (e `orientacao_d3` para o Plotly), extração da "Análise seguinte" de `08_resultados_gold.md`, hashes da impressão digital e formatação pt-BR. |
-| `src/dashboard/app.py` | A tela (Streamlit + Plotly), sem cálculo próprio: cabeçalho com a pergunta e o aviso, KPIs, filtros na barra lateral, mapa em projeção `geo` com ranking, abas H1, H2, H3, ficha do município, tabela com CSV, limitações e fontes, rodapé com os hashes. `main(config_path)` aceita outro `config.yaml` (testes). |
+| `src/dashboard/data.py` | Funções puras sobre a Gold: `load_gold` (conexão `read_only=True`, lê as 3 tabelas para DataFrames e fecha), KPIs, taxas agregadas por quartil e por grupo (Σ óbitos ÷ Σ NV × 1.000, arredondadas no fim), filtros que não recalculam quartis nem grupos, ranking com desempate por código, ficha, FeatureCollection do mapa (e `orientacao_d3` para o Plotly), extração da "Análise seguinte" de `08_resultados_gold.md`, hashes da impressão digital e formatação pt-BR. Desde `dashboard-apresentacao`: `escala_cores` (escala nomeada ou lista de cores), `criterio_quartis` e `criterio_prestador` (critério descritivo com taxas exatas, estados `atendido`/`nao_atendido`/`indisponivel`), `como_medimos`, `desfecho`, `campos_codigo` e `cobertura_fontes` (lidos do config e da Gold), `arquivos_bronze` (leitor próprio do manifesto), `diagrama_ligacao` (DOT fonte → Silver → Gold), `carregar_conteudo` (validação de `conteudo.yaml`) e `marcadores` (números dos textos, calculados da Gold sem filtro). |
+| `src/dashboard/app.py` | A tela (Streamlit + Plotly), sem cálculo próprio: barra de navegação, barra de filtros no topo, seções em `st.tabs` na ordem de `dashboard.secoes` com cabeçalho e apresentador; Introdução (contexto, pergunta, hipóteses, KPIs, mapa panorama + ranking, limitações), Dados e ligações (fontes, arquivos da Bronze, chave, diagrama), H1/H2/H3 em cinco cartões (hipótese, como medimos, onde, o que os dados mostram, leitura com o critério), Municípios (ficha, tabela com CSV) e rodapé com os hashes. Mapas em `st.cache_data`. `main(config_path)` aceita outro `config.yaml` (testes). |
+| `src/dashboard/estilo.py` | CSS do próprio projeto inspirado no Bootstrap 5 (navbar escura, pílulas sobre `st.tabs`, cartões, badges, alertas, `lead`), sem `<link>`, `@import`, `<script>` nem endereço externo; esconde cabeçalho, rodapé e barra lateral padrão do Streamlit. |
+| `src/dashboard/conteudo.yaml` | Textos longos em pt-BR (contexto, recorte, hipóteses em cinco blocos, critério, fontes, regras de ligação) e o mapeamento `ligacoes` fonte → Silver → Gold; números só como marcadores `{nome}` de um conjunto fechado. Só o dashboard lê este arquivo; `load_config` apenas resolve o caminho. |
 | `src/dashboard/static/world_110m.json` | Topologia-base vazia que o Plotly busca para a projeção `geo`, servida pelo próprio Streamlit (`server.enableStaticServing`), para o navegador não ir à CDN do Plotly (decisão 62). |
-| `.streamlit/config.toml` | Sem telemetria, só `localhost`, headless, arquivos estáticos do app e tema claro. |
-| `config.yaml` (`dashboard`) | Textos fixos (título, pergunta, aviso, hipóteses, limitações), métricas do mapa e suas escalas sequenciais (sem tons de cinza, reservados aos municípios fora do filtro, e recortadas a partir de `escala_inicio` para os menores valores não sumirem no fundo branco), filtro de NV, tamanho do ranking, endereço da topologia local e caminho de `08_resultados_gold.md`. |
+| `.streamlit/config.toml` | Sem telemetria, só `localhost`, headless, arquivos estáticos do app e tema claro com as cores do Bootstrap (`#0d6efd`, `#f8f9fa`, `#212529`). |
+| `config.yaml` (`dashboard`) | Textos curtos (título, pergunta, aviso, hipóteses, limitações), `secoes` (id, rótulo e apresentador), caminho de `conteudo`, `cores` (desfecho rosa `#D63384`, contraste, água, fora do filtro `#D3D3D3`, grupos de prestador sem rosa), métricas do mapa e suas escalas (nome ou lista de cores; sem tons de cinza; recorte `escala_inicio` só nas nomeadas), filtro de NV, tamanho do ranking, endereço da topologia local e caminho de `08_resultados_gold.md`. |
+
+Arquivos lidos pelo dashboard (lista fechada; todos só para leitura, nenhum gravado):
+
+| Arquivo | Para quê |
+|---|---|
+| `data/warehouse.duckdb` (esquema `gold`) | Todos os números, mapas e tabelas (`read_only=True`). |
+| `config.yaml` | Parâmetros, seções, cores, fontes e regras da Silver usadas em "Como medimos". |
+| `src/dashboard/conteudo.yaml` | Textos longos e mapeamento das ligações (`yaml.safe_load`). |
+| `data/bronze/manifest.json` (`paths.bronze`) | Lista dos arquivos brutos na seção Dados e ligações (`json.loads`). |
+| `lauda/08_resultados_gold.md` | Parágrafos "Análise seguinte (Hn)". |
+| `lauda/reproducao.json` e `data/reports/gold_fingerprint.json` | Hash global de referência e atual, no rodapé. |
 
 ```mermaid
 flowchart LR
     W["data/warehouse.duckdb<br/>schema gold"] -- "read_only, fecha após ler" --> L["data.load_gold"]
     L --> C["st.cache_data<br/>(chave: mtime e tamanho do banco)"]
-    C --> A["app.py<br/>KPIs · mapa · H1–H3 · ficha · tabela"]
+    C --> A["app.py<br/>Introdução · Dados e ligações · H1 · H2 · H3 · Municípios"]
+    Y["config.yaml<br/>dashboard.secoes · cores"] --> A
+    K["src/dashboard/conteudo.yaml"] -- "carregar_conteudo + marcadores" --> A
+    M["data/bronze/manifest.json"] -- "arquivos_bronze" --> A
     R["lauda/08_resultados_gold.md"] -- "Análise seguinte (Hn)" --> A
-    T["src/dashboard/static/<br/>world_110m.json"] -- "app/static/" --> P["Plotly no navegador"]
+    H["lauda/reproducao.json<br/>data/reports/gold_fingerprint.json"] -- "hashes" --> A
+    E["estilo.py (CSS local)"] --> A
+    T["src/dashboard/static/<br/>world_110m.json"] -- "app/static/" --> P["Plotly e Graphviz no navegador"]
     A --> P
 ```

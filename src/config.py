@@ -491,6 +491,15 @@ METRICAS_DASHBOARD: tuple[str, ...] = (
 HIPOTESES: tuple[str, ...] = ("H1", "H2", "H3")
 """Hipóteses do projeto (`lauda/01_objetivo_e_recorte.md`); `dashboard.hipoteses` tem um enunciado para cada uma."""
 
+SECOES_DASHBOARD: tuple[str, ...] = ("intro", "dados", "H1", "H2", "H3", "municipios")
+"""Ids das seções da apresentação no dashboard (`dashboard.secoes`), na ordem obrigatória."""
+
+_COR_HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+"""Cor aceita nas chaves de cor do dashboard: `#RRGGBB`."""
+
+_MIN_CORES_ESCALA: int = 2
+"""Mínimo de cores de uma escala de métrica dada como lista."""
+
 
 @dataclass(frozen=True)
 class MetricaDashboard:
@@ -500,13 +509,48 @@ class MetricaDashboard:
         coluna: Coluna do fato da Gold (uma de `METRICAS_DASHBOARD`).
         rotulo: Rótulo exibido.
         unidade: Unidade exibida (ex.: "por 1.000 nascidos vivos").
-        escala: Nome da escala de cores sequencial do Plotly (ex.: `OrRd`).
+        escala: Nome de uma escala de cores sequencial do Plotly (ex.: `Blues`) **ou** uma tupla de cores `#RRGGBB`
+            (pelo menos 2), da mais clara para a mais escura (ex.: a escala rosa do desfecho).
     """
 
     coluna: str
     rotulo: str
     unidade: str
-    escala: str
+    escala: str | tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SecaoDashboard:
+    """Seção da apresentação no dashboard (uma aba da navegação).
+
+    Attributes:
+        id: Um de `SECOES_DASHBOARD`.
+        rotulo: Rótulo exibido na navegação e no cabeçalho da seção.
+        apresentador: Integrante da equipe que apresenta a seção, ou `None` (seção sem apresentador).
+    """
+
+    id: str
+    rotulo: str
+    apresentador: str | None = None
+
+
+@dataclass(frozen=True)
+class CoresDashboard:
+    """Cores fixas do dashboard (`dashboard.cores`), todas `#RRGGBB`.
+
+    Attributes:
+        desfecho: Cor da taxa pós-neonatal nas barras, na dispersão e no destaque da ficha.
+        contraste: Cor da taxa neonatal precoce (contraste de H1 e H2).
+        agua: Cor da exposição de água nas barras de H3 (mediana do % sem rede).
+        fora: Preenchimento dos municípios fora do filtro nos mapas.
+        grupos: Uma cor por grupo de prestador de água (na ordem de `gold.grupos_prestador`).
+    """
+
+    desfecho: str
+    contraste: str
+    agua: str
+    fora: str
+    grupos: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -531,6 +575,11 @@ class DashboardConfig:
         metricas: Métricas do mapa, na ordem do seletor.
         hipoteses: Enunciado de cada hipótese (H1, H2, H3).
         limitacoes: Limitações exibidas no dashboard.
+        secoes: Seções da apresentação, na ordem de `SECOES_DASHBOARD`, com rótulo e apresentador.
+        conteudo: Caminho absoluto do arquivo de textos longos do dashboard (`src/dashboard/conteudo.yaml`). Só o
+            caminho é resolvido aqui: o arquivo **não** é aberto pelo `load_config` (o pipeline não depende dele); o
+            dashboard o lê e valida (`src.dashboard.data.carregar_conteudo`).
+        cores: Cores fixas (desfecho, contraste, água, fora do filtro e grupos de prestador).
     """
 
     titulo: str
@@ -548,6 +597,26 @@ class DashboardConfig:
     metricas: tuple[MetricaDashboard, ...]
     hipoteses: dict[str, str]
     limitacoes: tuple[str, ...]
+    secoes: tuple[SecaoDashboard, ...]
+    conteudo: Path
+    cores: CoresDashboard
+
+    def secao(self, secao_id: str) -> SecaoDashboard:
+        """Devolve a seção com o id dado.
+
+        Args:
+            secao_id: Um de `SECOES_DASHBOARD`.
+
+        Returns:
+            A seção correspondente.
+
+        Raises:
+            KeyError: Se o id não for uma seção configurada.
+        """
+        for item in self.secoes:
+            if item.id == secao_id:
+                return item
+        raise KeyError(secao_id)
 
     def metrica(self, coluna: str) -> MetricaDashboard:
         """Devolve a métrica da coluna dada.
@@ -654,6 +723,7 @@ def load_config(path: str | Path) -> Config:
     raw = _read_yaml(config_path)
     root = config_path.parent
     sources = _parse_sources(_section(raw, "sources"))
+    gold = _parse_gold(_section(raw, "gold"))
     config = Config(
         root=root,
         project_name=_str(_section(raw, "project"), "name", "project"),
@@ -664,9 +734,9 @@ def load_config(path: str | Path) -> Config:
         notebooks=_parse_notebooks(_section(raw, "notebooks"), root),
         sources=sources,
         silver=_parse_silver(_section(raw, "silver"), sources),
-        gold=_parse_gold(_section(raw, "gold")),
+        gold=gold,
         reproducao=_parse_reproducao(_section(raw, "reproducao"), root),
-        dashboard=_parse_dashboard(_section(raw, "dashboard"), root),
+        dashboard=_parse_dashboard(_section(raw, "dashboard"), root, n_grupos=len(gold.grupos_prestador)),
     )
     logger.debug("Configuração carregada de %s", config_path)
     return config
@@ -1257,10 +1327,21 @@ def _parse_reproducao(section: Mapping[str, Any], root: Path) -> ReproducaoConfi
 # --- Seção `dashboard` -----------------------------------------------------------------------------------------
 
 
-def _parse_dashboard(section: Mapping[str, Any], root: Path) -> DashboardConfig:
-    """Converte a seção `dashboard`: textos, caminho de `lauda/08`, filtro inicial, ranking, métricas e hipóteses."""
+def _parse_dashboard(section: Mapping[str, Any], root: Path, *, n_grupos: int) -> DashboardConfig:
+    """Converte a seção `dashboard`: textos, caminhos (`lauda/08`, conteúdo), filtro, métricas, seções e cores.
+
+    Args:
+        section: Seção `dashboard` do YAML.
+        root: Raiz do projeto (diretório do `config.yaml`).
+        n_grupos: Número de grupos de prestador (`gold.grupos_prestador`); `dashboard.cores.grupos` tem uma cor
+            por grupo.
+
+    Returns:
+        A configuração do dashboard.
+    """
     prefix = "dashboard"
     results = Path(_str(section, "resultados_gold", prefix))
+    conteudo = Path(_str(section, "conteudo", prefix))
     hipoteses_raw = _section_of(section, "hipoteses", prefix)
     hipoteses = {h: _str(hipoteses_raw, h, f"{prefix}.hipoteses") for h in HIPOTESES}
     nv_padrao = _int(section, "nv_minimo_padrao", prefix, minimum=0)
@@ -1286,6 +1367,9 @@ def _parse_dashboard(section: Mapping[str, Any], root: Path) -> DashboardConfig:
         metricas=_parse_metricas(_mapping(section, "metricas", prefix), f"{prefix}.metricas"),
         hipoteses=hipoteses,
         limitacoes=_parse_textos(section, "limitacoes", prefix),
+        secoes=_parse_secoes(section, prefix),
+        conteudo=conteudo if conteudo.is_absolute() else (root / conteudo).resolve(),
+        cores=_parse_cores(_section_of(section, "cores", prefix), f"{prefix}.cores", n_grupos),
     )
 
 
@@ -1308,7 +1392,70 @@ def _parse_metricas(section: Mapping[Any, Any], prefix: str) -> tuple[MetricaDas
             raise ConfigError(f"A chave '{key}' deve ser um mapeamento com 'rotulo', 'unidade' e 'escala'")
         metricas.append(MetricaDashboard(
             coluna=coluna, rotulo=_str(params, "rotulo", key), unidade=_str(params, "unidade", key),
-            escala=_str(params, "escala", key),
+            escala=_parse_escala(params, key),
         ))
     _check_unique([m.rotulo for m in metricas], prefix, "rótulos")
     return tuple(metricas)
+
+
+def _parse_escala(params: Mapping[str, Any], prefix: str) -> str | tuple[str, ...]:
+    """Lê a escala de uma métrica: nome de escala do Plotly (texto) ou lista de pelo menos 2 cores `#RRGGBB`."""
+    value = _require(params, "escala", prefix)
+    if isinstance(value, list):
+        if len(value) < _MIN_CORES_ESCALA:
+            raise ConfigError(
+                f"A chave '{prefix}.escala' deve ter pelo menos {_MIN_CORES_ESCALA} cores, recebido: {value!r}"
+            )
+        return tuple(_cor(item, f"{prefix}.escala[{i}]") for i, item in enumerate(value))
+    return _str(params, "escala", prefix)
+
+
+def _cor(value: Any, key: str) -> str:
+    """Valida uma cor `#RRGGBB`."""
+    if not isinstance(value, str) or not _COR_HEX_RE.match(value):
+        raise ConfigError(f"A chave '{key}' deve ser uma cor no formato #RRGGBB, recebido: {value!r}")
+    return value
+
+
+def _parse_cores(section: Mapping[str, Any], prefix: str, n_grupos: int) -> CoresDashboard:
+    """Lê `dashboard.cores`: desfecho, contraste, água, fora do filtro e uma cor por grupo de prestador."""
+    simples = {nome: _cor(_require(section, nome, prefix), f"{prefix}.{nome}")
+               for nome in ("desfecho", "contraste", "agua", "fora")}
+    grupos = _require(section, "grupos", prefix)
+    if not isinstance(grupos, list) or len(grupos) != n_grupos:
+        raise ConfigError(f"A chave '{prefix}.grupos' deve ser uma lista com uma cor por grupo de prestador "
+                          f"({n_grupos}), recebido: {grupos!r}")
+    return CoresDashboard(**simples, grupos=tuple(_cor(c, f"{prefix}.grupos[{i}]") for i, c in enumerate(grupos)))
+
+
+def _parse_secoes(section: Mapping[str, Any], prefix: str) -> tuple[SecaoDashboard, ...]:
+    """Lê `dashboard.secoes`: exatamente as seções de `SECOES_DASHBOARD`, nesta ordem, cada uma com rótulo.
+
+    Raises:
+        ConfigError: Se faltar, sobrar, repetir ou estiver fora de ordem alguma seção, ou se um rótulo ou um
+            apresentador informado for vazio (a mensagem nomeia a chave).
+    """
+    key = f"{prefix}.secoes"
+    value = _require(section, "secoes", prefix)
+    if not isinstance(value, list) or not all(isinstance(item, Mapping) for item in value):
+        raise ConfigError(f"A chave '{key}' deve ser uma lista de mapeamentos com 'id' e 'rotulo'")
+    secoes = [_parse_secao(item, f"{key}[{i}]") for i, item in enumerate(value)]
+    ids = [s.id for s in secoes]
+    _check_unique(ids, key, "ids de seção")
+    faltam = [s for s in SECOES_DASHBOARD if s not in ids]
+    sobram = [s for s in ids if s not in SECOES_DASHBOARD]
+    if faltam or sobram:
+        raise ConfigError(f"A chave '{key}' deve ter exatamente as seções {list(SECOES_DASHBOARD)}; "
+                          f"faltam {faltam}, sobram {sobram}")
+    if tuple(ids) != SECOES_DASHBOARD:
+        raise ConfigError(f"A chave '{key}' está fora de ordem: {ids}; a ordem é {list(SECOES_DASHBOARD)}")
+    return tuple(secoes)
+
+
+def _parse_secao(item: Mapping[str, Any], key: str) -> SecaoDashboard:
+    """Lê uma seção: `id`, `rotulo` e `apresentador` opcional (se presente, texto não vazio)."""
+    apresentador = item.get("apresentador")
+    if "apresentador" in item and (not isinstance(apresentador, str) or not apresentador.strip()):
+        raise ConfigError(f"A chave '{key}.apresentador' deve ser um texto não vazio (ou ser omitida)")
+    return SecaoDashboard(id=_str(item, "id", key), rotulo=_str(item, "rotulo", key),
+                          apresentador=apresentador.strip() if isinstance(apresentador, str) else None)

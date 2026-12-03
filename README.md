@@ -70,7 +70,7 @@ notebook [`notebooks/03_gold.ipynb`](notebooks/03_gold.ipynb).
 | **Bronze** | Arquivos brutos byte a byte + manifesto; coleta paralela com retry | `data/bronze/`, `src/bronze/`, `notebooks/01_bronze.ipynb` |
 | **Silver** | 13 tabelas em 3FN, com PK, FK, índices e validações de qualidade | schema `silver`, `src/silver/`, `notebooks/02_silver.ipynb` |
 | **Gold** | `dim_municipio` (com o contorno do município), `dim_tipo_prestador_agua`, `fato_saneamento_mortalidade` (1 linha por município) | schema `gold`, `src/gold/`, `notebooks/03_gold.ipynb` |
-| **Dashboard** | Apresentação interativa e só descritiva da Gold: KPIs, mapa, abas H1–H3, ficha do município, tabela com CSV | `src/dashboard/`, `make dashboard` |
+| **Dashboard** | Apresentação interativa e só descritiva da Gold, em seis seções com apresentador (Introdução, Dados e ligações, H1, H2, H3 com o critério descritivo de cada hipótese, Municípios com ficha e tabela CSV) e filtros numa barra no topo | `src/dashboard/`, `make dashboard` |
 
 ## Como reproduzir
 

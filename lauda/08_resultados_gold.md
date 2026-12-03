@@ -155,22 +155,34 @@ Poisson ou binomial negativa de `obitos_pos_neonatal` com offset `log(nascidos_v
 fator (referência COSANPA), depois ajustada pelo % sem rede, para separar "quem presta" de "quanto falta de rede";
 suavização bayesiana empírica e controle por porte/urbanização (o grupo COSANPA concentra os municípios maiores).
 
-## Dashboard (change `dashboard-streamlit`)
+## Dashboard (changes `dashboard-streamlit` e `dashboard-apresentacao`)
 
 `make dashboard` abre em `http://localhost:8501` uma apresentação interativa **da mesma Gold**, só descritiva, que lê o
 esquema `gold` em modo somente leitura (nenhuma tabela nova; detalhes em `03_arquitetura.md` e `05_transformacoes.md`).
-Cada elemento usa colunas já mapeadas acima e chega aos mesmos números deste documento:
+Desde a change `dashboard-apresentacao` ela é organizada para a apresentação oral do trabalho: uma barra de navegação
+escura, uma barra de filtros no topo (sem barra lateral) e seis seções em pílulas, na ordem de `config.yaml` →
+`dashboard.secoes`, cada uma com o nome de quem a apresenta. Os textos longos ficam em `src/dashboard/conteudo.yaml` e
+todo número citado neles é preenchido pelo app a partir da Gold sem filtro (marcadores `{nome}`). Cada elemento usa
+colunas já mapeadas acima e chega aos mesmos números deste documento:
 
-| Elemento do dashboard | Colunas da Gold | Hipóteses | Equivalente no notebook |
-|---|---|---|---|
-| Aviso "taxas registradas, leitura descritiva" e KPIs do Pará (municípios, nascidos vivos, óbitos pós-neonatais, taxas pós-neonatal 2,93 e neonatal precoce 3,97) | `nascidos_vivos`, `obitos_pos_neonatal`, `obitos_neonatal_precoce` | H1, H2, H3 | Panorama do fato (`resumo_uf`) |
-| Filtros: grupo de prestador e mínimo de nascidos vivos (não recalculam quartis nem grupos) | `id_tipo_prestador`, `nascidos_vivos` | H1, H2, H3 | — (o notebook mostra sempre os 144) |
-| Mapa coroplético com métrica selecionável (taxa pós-neonatal, neonatal precoce, % sem rede, % esgoto precário) e ranking dos municípios pela mesma métrica | `geometria_geojson`, `nome_municipio` e as quatro métricas | H1, H2 | Figura 6 e Tabela 1 |
-| Abas H1 e H2: taxas agregadas por quartil (pós-neonatal e neonatal precoce lado a lado, com a taxa do Pará), Q4 − Q1, dispersão exposição × taxa com ponto ∝ nascidos vivos | `quartil_sem_rede_agua`, `quartil_esgoto_precario`, os dois percentuais, contagens e taxas | H1, H2 | Figuras 1–4, Tabela 2 |
-| Aba H3: taxa agregada pós-neonatal e mediana do % sem rede por grupo, com o n, e dispersão por grupo | `id_tipo_prestador` + `dim_tipo_prestador_agua.descricao`, `pct_dom_sem_rede_agua`, contagens | H3 | Figura 5, Tabela 3 |
-| "Análise seguinte" de cada aba | — (texto lido deste documento, parágrafos **Análise seguinte (Hn)**) | H1, H2, H3 | Seções "Análise seguinte" |
-| Ficha do município (exposições e quartis, grupo, contagens, taxas e diferença para o Pará, aviso de taxa instável abaixo de 1.000 nascidos vivos, localização no mapa) e tabela com busca e download CSV (sem a geometria) | todas as colunas do fato e de `dim_municipio` | H1, H2, H3 | Tabela 1 e dicionário |
-| Limitações, fontes e rodapé com o hash da impressão digital atual × `lauda/reproducao.json` | — | — | Validações e limitações |
+| Seção (apresentador) | Elementos | Colunas da Gold | Hipóteses | Equivalente no notebook |
+|---|---|---|---|---|
+| Barra de filtros (todas as seções) | Grupo de prestador e mínimo de nascidos vivos (não recalculam quartis nem grupos) e a contagem "Municípios selecionados" | `id_tipo_prestador`, `nascidos_vivos` | H1, H2, H3 | — (o notebook mostra sempre os 144) |
+| **Introdução** (Rafael da Cruz Diniz) | Contexto (por que o componente pós-neonatal, contraste neonatal precoce), pergunta central e recorte, três cartões das hipóteses com o apresentador de cada uma, KPIs do Pará (144 municípios, 371.017 nascidos vivos, 1.087 óbitos pós-neonatais, taxas 2,93 e 3,97), aviso "taxas registradas", mapa panorama com métrica selecionável (taxa pós-neonatal em escala rosa) e ranking pela mesma métrica, limitações gerais | `geometria_geojson`, `nome_municipio`, `nascidos_vivos`, `obitos_pos_neonatal`, `obitos_neonatal_precoce`, as quatro métricas | H1, H2, H3 | Panorama do fato (`resumo_uf`), Figura 6 e Tabela 1 |
+| **Dados e ligações** (Rafael da Cruz Diniz) | KPIs das fontes (7 fontes, 11 arquivos brutos, 23.219.849 bytes, chave comum), tabela da chave (campo do código IBGE em cada fonte e municípios cobertos: 144; SINISA 116), diagrama fonte → Silver → Gold rotulado por `cod_municipio`, cartão por fonte com os arquivos do manifesto da Bronze (tamanho, coleta UTC, sha256 abreviado, URL, formato) e regras de ligação | `dim_municipio.cod_municipio`, `id_tipo_prestador` (cobertura do SINISA); fora da Gold, só `data/bronze/manifest.json` e `config.yaml` | — | Notebooks `01_bronze` e `02_silver` |
+| **H1 — Água** (Ramon Silva de Souza) | Cinco cartões: 1 a hipótese (mecanismo, o que sustentaria/contrariaria); 2 como medimos (SIDRA 6803, categoria 72144 sobre o total 72129, desfecho e contraste); 3 onde (mapa do % sem rede ao lado do mapa da taxa pós-neonatal); 4 o que os dados mostram (Q4 − Q1 pós-neonatal −0,48 e neonatal precoce +0,68, barras por quartil, dispersão com ponto ∝ nascidos vivos, tabela); 5 leitura (critério descritivo de `01_objetivo_e_recorte.md` avaliado na seleção: **não atendido** no Pará inteiro, pontos de leitura, limitação específica, Análise seguinte) | `pct_dom_sem_rede_agua`, `quartil_sem_rede_agua`, contagens e taxas | H1 | Figuras 1–2, Tabela 2, Análise seguinte (H1) |
+| **H2 — Esgoto** (Thiago Gomes Beltrão Pamplona) | Os mesmos cinco cartões, com SIDRA 6805 e as 5 categorias precárias (72113, 92858, 72114, 72115, 92861) sobre o total 46292; Q4 − Q1 pós-neonatal −1,10 e neonatal precoce −0,80 → critério **não atendido** | `pct_dom_esgoto_precario`, `quartil_esgoto_precario`, contagens e taxas | H2 | Figuras 3–4, Tabela 2, Análise seguinte (H2) |
+| **H3 — Prestador de água** (Davi Pimentel Costa) | Cinco cartões: hipótese; como medimos (grupos de `gold.grupos_prestador`, papel de cada um no critério); mapa categórico por grupo com o n na legenda; taxa agregada pós-neonatal e mediana do % sem rede por grupo em duas figuras de barras separadas (grupos fora do critério esmaecidos), dispersão por grupo, tabela; leitura (COSANPA 59,01 % / 2,91 contra o maior dos grupos serviço municipal e empresa privada, 59,62 % / 3,13 → **não atendido**) | `id_tipo_prestador` + `dim_tipo_prestador_agua.descricao`, `pct_dom_sem_rede_agua`, contagens | H3 | Figura 5, Tabela 3, Análise seguinte (H3) |
+| **Municípios** (sem apresentador) | Ficha do município (exposições e quartis, grupo, contagens, taxas e diferença para o Pará, aviso de taxa instável abaixo de 1.000 nascidos vivos, localização no mapa) e tabela com busca e download CSV (sem a geometria) | todas as colunas do fato e de `dim_municipio` | H1, H2, H3 | Tabela 1 e dicionário |
+| Rodapé | Fontes e hash da impressão digital atual × `lauda/reproducao.json` | — | — | Validações |
+
+O **critério descritivo** de cada hipótese (cartão 5) é só a parte descritiva do critério de `01_objetivo_e_recorte.md`,
+comparada com as taxas exatas (frações dos totais, empate = não atendido): H1/H2 pedem Q4 − Q1 da taxa pós-neonatal
+positivo **e** maior que a diferença da neonatal precoce; H3 pede a mediana do % sem rede e a taxa pós-neonatal do grupo
+COSANPA estritamente acima do maior valor entre serviço municipal e empresa privada. Com filtros, o critério é refeito
+sobre os municípios selecionados (quartis e grupos continuam os da Gold) e vira "indisponível" se um quartil ou grupo
+ficar vazio. A parte inferencial (Spearman, razões de taxas com IC, modelos de contagem) continua na Análise seguinte;
+nada no dashboard diz "confirmada" ou "refutada".
 
 ## Próximos passos (fora do escopo do projeto)
 

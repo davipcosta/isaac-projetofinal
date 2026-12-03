@@ -271,3 +271,41 @@ O dashboard (`make dashboard`, `src/dashboard/`) **não grava nada**: lê as tr�
 - Nenhuma correlação, teste, modelo, linha de tendência ou novo agrupamento (`.corr(`, `qcut`, `NTILE`, `trendline`
   não aparecem em `src/dashboard/`); a "Análise seguinte" de cada hipótese é só texto lido de `08_resultados_gold.md`
   (decisão 63).
+
+### Apresentação por seções (change `dashboard-apresentacao`)
+
+A change reorganiza a tela para a apresentação oral, **sem nenhum cálculo novo sobre a Gold** além do critério
+descritivo de cada hipótese (abaixo). O dashboard continua sem gravar nada.
+
+- **Seções**: `Introdução`, `Dados e ligações`, `H1 — Água`, `H2 — Esgoto`, `H3 — Prestador de água` e `Municípios`,
+  na ordem de `config.yaml` → `dashboard.secoes` (o `load_config` recusa seção ausente, repetida ou fora de ordem e
+  apresentador vazio, nomeando a chave). Os filtros ficam numa barra no topo e valem para todas as seções; os KPIs da
+  Introdução e os pontos de leitura são sempre do Pará inteiro.
+- **Textos** (`src/dashboard/conteudo.yaml`, lido com `yaml.safe_load` só pelo dashboard; o pipeline não depende dele):
+  esquema de chaves obrigatórias e textos não vazios. Todo número que viria da Gold é um marcador `{nome}` de um
+  conjunto fechado (`data.MARCADORES`), preenchido por `data.marcadores(gold, config)` a partir da Gold **sem filtro**
+  e formatado em pt-BR (ex.: `{nascidos_vivos}` → 371.017, `{agua_taxa_quartil_maior_sem_ele}` → 3,02,
+  `{sinisa_cobertos}` → 116, `{sem_informacao}` → 28). Arquivo ausente, YAML inválido, chave faltando ou marcador
+  desconhecido → aviso na tela e no log, sem exceção.
+- **Manifesto da Bronze** (`paths.bronze/manifest.json`): lido só para leitura (`read_text` + `json.loads`), com leitor
+  próprio (não importa `src.bronze`); entrada sem campo obrigatório ou de fonte desconhecida é omitida com aviso que
+  cita o número da entrada; fonte do config sem arquivo também gera aviso. Hoje: 11 arquivos, 7 fontes, 23.219.849
+  bytes, nenhum aviso. Os municípios cobertos por fonte vêm da Gold (144 em todas; SINISA 116).
+- **Diagrama de ligação**: texto DOT gerado de `conteudo.yaml` → `ligacoes` (fonte → tabelas da Silver → tabelas da
+  Gold) e do campo do código IBGE de cada fonte (`config.yaml`), desenhado no navegador por `st.graphviz_chart`.
+- **Critério descritivo** (cartão 5 de cada hipótese), sobre as taxas exatas (`Fraction` de Σ óbitos ÷ Σ nascidos
+  vivos, decisão 47): H1/H2 → *atendido* se Q4 − Q1 da taxa pós-neonatal > 0 **e** maior que Q4 − Q1 da neonatal
+  precoce; H3 → *atendido* se a mediana do % sem rede **e** a taxa pós-neonatal do grupo COSANPA forem estritamente
+  maiores que o maior valor entre os grupos de comparação (serviço municipal, empresa privada). Empate conta como
+  *não atendido*; quartil ou grupo sem municípios ou sem nascidos vivos → *indisponível*. Na Gold real, sem filtro:
+  H1 −0,48 / +0,68, H2 −1,10 / −0,80, H3 COSANPA 59,01 % / 2,91 contra 59,62 % / 3,13 → os três *não atendidos*.
+- **Figuras**: só barras, mapas e dispersões em `mode="markers"` (sem linhas de referência, linhas de tendência, pizza
+  nem eixo duplo); a taxa do Pará aparece no título da legenda das barras. O desfecho usa a escala rosa
+  `#F7D6E6 → #D63384` (lista usada inteira; o recorte `escala_inicio` vale só para escalas nomeadas) e municípios fora
+  do filtro ficam em `#D3D3D3`.
+- **Tempo de um rerun** após trocar o filtro (R11, medido em 2026-12-03 com a Gold real): no servidor, com
+  `AppTest`, 1,3–1,9 s (1,9–2,3 s na primeira execução, sem cache); no navegador (Playwright, Chromium headless, do
+  toque no controle deslizante até a página sem elementos desatualizados), 1,7–2,4 s em quatro trocas seguidas
+  (2.370, 2.027, 1.809 e 1.735 ms). Cada rerun envia ≈ 5,1 MB de figuras Plotly (sete mapas de ≈ 700 KB); as
+  FeatureCollections e as figuras dos mapas ficam em `st.cache_data` com chave (data de modificação e tamanho do
+  banco, municípios selecionados, cores), então uma seleção repetida não refaz os mapas.
