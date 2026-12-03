@@ -709,6 +709,8 @@ def _config_com_bronze(env: DashboardEnv, tmp_path: Path, manifesto: Any) -> Con
 
 
 def test_dashboard__arquivos_da_bronze_listados__manifesto_versionado() -> None:
+    if not MANIFESTO_REAL.is_file():  # ex.: a cópia limpa de test_execucao_pipeline__instalacao_do_zero, sem data/
+        pytest.skip(f"{MANIFESTO_REAL} não existe (data/bronze/ é versionado: rode a partir do repositório)")
     documento = json.loads(MANIFESTO_REAL.read_text(encoding="utf-8"))
     antes = _sha_mtime(MANIFESTO_REAL)
     arquivos_antes = {p: _sha_mtime(p) for p in MANIFESTO_REAL.parent.rglob("*") if p.is_file()}

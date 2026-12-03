@@ -669,3 +669,139 @@ Defeitos e observações desta rodada:
   o que reprovaria `test_gold_real.py::test_agregacao_gold__execucao_sem_erro__copia_do_notebook` (≥ 5 imagens) em
   `make test-all`. Corrigido no `tests/conftest.py` (fixture autouse `_restaura_mplbackend`, que devolve o valor do
   ambiente anterior à coleta). Sem efeito em produção: `make notebooks` e `make run` não importam o Streamlit.
+
+### `dashboard-apresentacao` (capability `dashboard`)
+
+Suíte de aceitação da change (tarefa 4.1), escrita e executada pelo tester sobre o commit `21e815b` do coder. As 6
+falhas esperadas de `test_dashboard_app.py` vinham das mudanças de interface:
+
+- o título passou do `st.title` para a barra de navegação (`<nav class="bs-navbar">`);
+- a primeira métrica da página passou a ser "Municípios selecionados" (cartão de filtros), e os KPIs do Pará foram
+  para a aba Introdução;
+- a ordem das métricas mudou (6 seções em abas);
+- as escalas em lista deixaram de ser recortadas por `escala_inicio` (D8);
+- `MetricaDashboard.escala` pode ser uma tupla de cores.
+
+Essas falhas foram corrigidas nos testes, sem afrouxar nenhuma conferência numérica (KPIs, quartis, grupos, CSV,
+impressão digital). Nenhum arquivo de `src/`, `config.yaml`, `Makefile` ou `notebooks/` foi alterado.
+
+**Arquivos (contagens com os parâmetros).**
+
+| Arquivo | Testes (antes → agora) | Observação |
+|---|---|---|
+| `tests/test_dashboard_app.py` | 58 → 127 | |
+| `tests/test_dashboard_data.py` | 96 → 269 | |
+| `tests/test_dashboard_config.py` | 25 → 131 | |
+| `tests/integration/test_dashboard_real.py` | 13 → 21 | `integration` |
+
+O apoio `tests/dashboard_support.py` ganhou um manifesto da Bronze sintético (`manifesto_sintetico`: 11 entradas,
+66.077 bytes) e os caminhos absolutos de `paths.bronze` e `dashboard.conteudo` (o `conteudo.yaml` do projeto) na
+config gravada em `tmp_path`. Ganhou também a Gold `muns_gradiente()`: 12 municípios com gradiente monotônico, em que
+os três critérios são atendidos. Valores esperados nessa Gold:
+
+- H1/H2: Q4 − Q1 = +9,00 na taxa pós-neonatal e 0,00 na neonatal precoce;
+- H3: COSANPA com taxa 10,50 e mediana 63,00; Empresa privada com 6,50 e 39,00.
+
+Total: **356 testes novos** (1.348 → 1.704).
+
+**Método.** É o mesmo da change `dashboard-streamlit`:
+
+- AppTest sobre a Gold sintética. As figuras são localizadas pela chave do `st.plotly_chart` (o id do elemento termina
+  em `-<chave>`).
+- Oráculo com `fractions.Fraction` e arredondamento meio para cima escrito no teste, com a formatação pt-BR (sinal
+  `−`/`+`) também escrita no teste.
+- Cores conferidas em HSL com `colorsys`.
+
+Três técnicas novas:
+
+- um espião de `open` (`io.open`/`builtins.open`) que registra arquivo, modo e chamador quando o chamador é código de
+  `src/`;
+- retratos de sha256 + mtime de pastas inteiras, para conferir que nada foi escrito;
+- o DOT do `st.graphviz_chart` lido do proto.
+
+| Requisito / cenário da spec | Testes |
+|---|---|
+| **Renderização sem erro** | `test_dashboard_app.py`: `test_dashboard__renderizacao_sem_erro__gold_sintetica` (título na barra de navegação; as 6 abas; mapa panorama; 2+2+1 mapas nas hipóteses; tabela e download; 5 KPIs), `test_variavel_de_ambiente_troca_o_config`, `test_metrica_do_mapa_selecionavel` (3; ranking com ausentes por último); `integration/test_dashboard_real.py::test_dashboard__renderizacao_sem_erro__gold_real` (KPIs da aba Introdução, rótulos novos das abas) |
+| **Somente Gold** | `test_dashboard__somente_gold__sql_so_referencia_gold`, `..._conexao_read_only_e_fechada`, `..._sem_rede_e_sem_escrita`, `..._sem_src_bronze_no_processo_do_dashboard` (subprocesso: importar o app não carrega `src.bronze`/`src.silver`; ressalva R10), `..._mapa_sem_tiles`, `..._streamlit_sem_telemetria_e_so_localhost`; `test_dashboard_data.py::test_arquivos_bronze_nao_importa_o_coletor` |
+| **Banco ausente** | `test_dashboard__banco_ausente`, `..._sem_esquema_gold` (3), `test_banco_bloqueado_por_escrita_em_outro_processo_vira_mensagem`, `test_config_invalida_vira_mensagem` |
+| **Mapa com os 144 municípios** | `test_dashboard__mapa_na_tela_com_todos_os_municipios`, `test_dashboard__mapa_com_os_144_municipios__na_tela`, `test_mapa_usa_a_topologia_local_e_nao_a_cdn` (7 mapas, todos com `topojsonURL` local); `integration`: `test_dashboard__conteudo_da_introducao__gold_real` (144 features) |
+| **Contraste neonatal precoce em H1 e H2** | `test_dashboard__contraste_neonatal_precoce_em_h1_e_h2` (figuras `quartis_H1`/`quartis_H2`: duas séries lado a lado = oráculo), `test_h3_mostra_o_n_de_cada_grupo` |
+| **Ficha do município** | `test_dashboard__ficha_do_municipio__na_tela` (7 métricas da aba Municípios), `test_ficha_ignora_os_filtros`, `test_ficha_de_municipio_sem_nascidos_vivos` |
+| **Download da tabela** | `test_dashboard__download_da_tabela__na_tela`, `test_busca_na_tabela_filtra_o_csv` |
+| **Filtros fora da barra lateral** | `test_dashboard__filtros_fora_da_barra_lateral` (barra lateral vazia; um multiselect e um slider, no mesmo bloco, antes das abas; nenhum filtro dentro das abas; nenhum `st.sidebar` no código), `..._valem_para_todas_as_secoes` (mapa, dispersões de H1–H3 com 6 pontos, "seleção atual: 6 de 12", "Municípios na seleção", mapa de H3 com "Fora do filtro (6)", CSV; KPIs da Introdução continuam os do Pará), `test_dashboard__filtro_nao_altera_a_gold__na_tela` ("4 de 12", 8 em cinza, sha256 e impressão digital iguais), `test_filtro_que_esvazia_a_selecao_nao_quebra` ("0 de 12"; os três critérios indisponíveis, sem erro) |
+| **Sem inferência** | `test_dashboard__sem_inferencia` (19 padrões), `test_app_nao_calcula_taxas_por_conta_propria` |
+| **Aviso e análise seguinte** | `test_dashboard__aviso_e_analise_seguinte__na_tela` (aviso na Introdução; H1–H3 com o texto de `lauda/08`), `test_analise_seguinte_ausente_vira_aviso_e_nao_erro`, `test_rodape_mostra_o_hash_atual` |
+| **Lista fechada de arquivos** | `test_dashboard__lista_fechada_de_arquivos` (espião de `open` com filtro, ficha e métrica trocados: só `config.yaml`, `conteudo.yaml`, `manifest.json`, `lauda/08`, `lauda/reproducao.json` e `gold_fingerprint.json`; todos em modo `"r"`; chamadores só `data.py`/`config.py`; árvore do ambiente e arquivos do projeto com sha256 + mtime iguais), `..._leituras_no_codigo` (AST: as únicas leituras de arquivo de `src/dashboard/` são as 5 conhecidas) |
+| **Ordem e rótulos das seções** | `test_dashboard__ordem_e_rotulos_das_secoes` (rótulos do `config.yaml` = abas = cabeçalhos "Seção i de 6"), `..._vem_do_config` (rótulos trocados no config, com `<e>` escapado; sem apresentador → "Sem apresentador") |
+| **Apresentador no cabeçalho** | `test_dashboard__apresentador_no_cabecalho` (Rafael em Introdução e Dados, Ramon em H1, Thiago em H2, Davi em H3, só um nome por cabeçalho; Municípios "Consulta livre"; rodapé dos cartões das hipóteses), `test_apresentador_vindo_do_config_e_escapado` (`<script>` e `&` escapados) |
+| **Configuração inválida das seções** | `test_dashboard_config.py`: `test_dashboard__configuracao_invalida_das_secoes__secao_ausente` (6), `..._secao_repetida` (2), `..._fora_de_ordem` (4), `..._apresentador_vazio` (21: 7 valores × 3 seções), `test_secoes_com_id_ou_rotulo_invalidos` (6), `test_secoes_que_nao_sao_lista_de_mapeamentos`, `test_apresentador_opcional_e_aparado`; `test_dashboard_app.py::test_dashboard__configuracao_invalida_das_secoes__na_tela` (mensagem "Configuração inválida" nomeando `dashboard.secoes[2].apresentador`, sem abas nem stack trace) |
+| **Pipeline independente dos textos do dashboard** | `test_dashboard__pipeline_independente_dos_textos_do_dashboard__load_config` (conteúdo inexistente, YAML inválido, diretório: `load_config` só abre o `config.yaml`), `..._run_e_reproduce` (`pipeline --camadas silver gold`, `--gravar-referencia` e `--reproduzir` com código 0 e "Reprodução idêntica", sem abrir nada com "conteudo"; o arquivo inválido intacto e o diretório ausente não criado), `test_pipeline_nao_referencia_o_conteudo_do_dashboard`, `test_conteudo_relativo_resolvido_contra_a_raiz_do_config`, `test_conteudo_precisa_ser_texto` |
+| **Conteúdo ausente ou inválido** | `test_dashboard_data.py`: `test_dashboard__conteudo_ausente_ou_invalido__arquivo` (7), `..._chave_obrigatoria` (13), `..._texto_vazio_ou_tipo_errado` (18), `..._marcador_desconhecido` (27: 9 marcadores, entre eles `{municipios.real}`, `{municipios[0]}`, `!r`, `:>9`, `{}`, `{0}`, × 3 lugares), `test_conteudo_com_chaves_malformadas`, `test_conteudo_com_chaves_literais_escapadas_e_aceito`, `test_carregar_conteudo_nunca_levanta_excecao`; `test_dashboard_app.py::test_dashboard__conteudo_ausente_ou_invalido` (6 casos na tela: um aviso nomeando o arquivo e a chave; nenhum texto longo; mesmas métricas, 15 figuras, tabelas e diagrama da renderização com o conteúdo do projeto; critério ainda avaliado), `test_conteudo_do_projeto_aparece_na_tela` (controle) |
+| **Conteúdo da introdução** | `test_dashboard__conteudo_da_introducao` (pergunta, enunciados de H1–H3, 5 KPIs, mapa + ranking horizontal, aviso de sub-registro, limitações, contexto); `integration`: `..._gold_real` (144 / 371.017 / 1.087 / 2,93 / 3,97; apresentadores; 144 features) |
+| **Arquivos da Bronze listados** | `test_dashboard_data.py::test_dashboard__arquivos_da_bronze_listados__manifesto_versionado` (11 arquivos, 7 fontes, 23.219.849 bytes, valores = manifesto; pula com motivo se `data/bronze/manifest.json` não existe, como na cópia limpa de `test_execucao_pipeline__instalacao_do_zero`), `test_arquivos_bronze_do_manifesto_sintetico`; `test_dashboard_app.py::test_dashboard__arquivos_da_bronze_listados` (7 / 11 / 66.077 na tela; uma tabela por fonte, sha256 abreviado); `integration::test_dashboard__arquivos_da_bronze_listados__na_tela_real` (7 / 11 / 23.219.849; sem avisos) |
+| **Ligação pelas chaves** | `test_dashboard_data.py`: `test_dashboard__ligacao_pelas_chaves__campo_do_codigo_lido_do_config`, `..._arestas_rotuladas_pela_chave`, `test_campos_codigo_seguem_o_config`; `test_dashboard_app.py::test_dashboard__ligacao_pelas_chaves` (tabela id / `properties.codarea` / `D1C` / `Codigo do IBGE`; "11 de 12" do SINISA calculado da Gold; arestas `"<campo> → cod_municipio"` no DOT; regras com marcadores) |
+| **Manifesto ausente ou inválido** | `test_dashboard_data.py::test_dashboard__manifesto_ausente_ou_invalido` (8); `test_dashboard_app.py::test_dashboard__manifesto_ausente_ou_invalido` (4: ausente, JSON inválido, binário, objeto: aviso, 0 arquivos, 7 cartões "Não há arquivo…", demais seções com as mesmas métricas e figuras, nada gravado) |
+| **Entrada malformada no manifesto** | `test_dashboard_data.py`: `..._campo_ausente` (7), `..._size_bytes_nao_inteiro` (8), `..._fonte_sem_arquivo`, `test_entrada_que_nao_e_objeto_cita_so_a_posicao` (4), `test_entrada_com_campo_de_texto_vazio_ou_de_outro_tipo` (18), `test_entrada_de_fonte_fora_do_config_e_omitida`, `test_varias_entradas_malformadas_e_lista_vazia`; `test_dashboard_app.py::test_dashboard__entrada_malformada_no_manifesto` (avisos "entrada nº 4 (índice 3)", nº 6 e nº 11 só pela posição; fontes sem arquivo; 8 arquivos), `test_textos_do_manifesto_nunca_vao_como_html` |
+| **Diagrama fiel ao esquema** | `test_dashboard__diagrama_fiel_ao_esquema` (toda tabela citada existe nos `CREATE TABLE` de `src/silver/schema.sql`/`src/gold/schema.sql`), `..._cobertura_calculada_da_gold`, `test_diagrama_escapa_aspas_e_barras_dos_nomes`, `test_diagrama_sem_ligacoes_ainda_mostra_todas_as_fontes` |
+| **Somente leitura do manifesto** | `test_dashboard__somente_leitura_do_manifesto` (sintético: pasta da Bronze igual); `test_dashboard__arquivos_da_bronze_listados__manifesto_versionado` (manifesto e arquivos reais com sha256 + mtime iguais); `integration`: `..._real` e a fixture `tela_real` (Bronze real igual antes e depois) |
+| **Blocos de cada hipótese** | `test_dashboard__blocos_de_cada_hipotese` (3: cartões 1–5 nessa ordem, com textos do `conteudo.yaml`; dois mapas em H1/H2; mapa categórico com os 5 grupos em H3) |
+| **Como medimos com as categorias da fonte** | `test_dashboard_data.py`: `test_dashboard__como_medimos_com_as_categorias_da_fonte`, `test_como_medimos_segue_o_config`, `test_desfecho_e_contraste_lidos_do_config`; `test_dashboard_app.py`: `test_dashboard__como_medimos_com_as_categorias_da_fonte` (6803/72144; 6805 e as 5 categorias precárias, sem 46290; 2654/2612/5935/5923; papéis de H3 com n), `test_como_medimos_segue_o_config_na_tela` (tirar 92858 do config tira a categoria da tela) |
+| **Critério descritivo avaliado sobre os números exibidos** | `test_dashboard_data.py`: `test_dashboard__criterio_descritivo__quartis` (6, inclusive empate e decisão sem arredondar), `..._gold_sintetica` (2), `test_criterio_quartis_diferencas_das_contagens_sem_arredondar_no_meio`, `test_criterio_atendido_na_gold_com_gradiente`; `test_dashboard_app.py`: `test_dashboard__criterio_descritivo_avaliado_sobre_os_numeros_exibidos` (2: estado e diferenças = oráculo e = KPIs; "Avaliado sobre os 12 municípios"; nota; sem "confirmad/refutad/significativ"), `test_dashboard__criterio_atendido_na_tela` (`alert-success`, "+9,00"/"0,00"); `integration::test_dashboard__criterio_descritivo__gold_real` (H1 −0,48/+0,68 e H2 −1,10/−0,80, "não atendida") |
+| **Critério de H3** | `test_dashboard_data.py`: `test_dashboard__criterio_de_h3` (8: maior dos outros dois, empates, valores exatos), `test_criterio_de_h3_valores_exibidos_e_maior_dos_outros`, `test_criterio_de_h3_na_gold_sintetica`, `test_ids_do_criterio_de_h3_vem_do_config`; `test_dashboard_app.py::test_dashboard__criterio_de_h3` (oráculo de taxa e mediana por grupo, métricas "Maior … entre os outros"); `integration::test_dashboard__criterio_de_h3__gold_real` (59,01/2,91 · 38,02/2,99 · 59,62/3,13; maior dos outros 3,13 e 59,62) |
+| **Critério com filtros** | `test_dashboard_data.py`: `..._quartil_vazio_indisponivel`, `..._grupo_vazio_indisponivel` (3), `test_criterio_quartis_tabela_vazia_e_os_dois_extremos_vazios`; `test_dashboard_app.py`: `test_dashboard__criterio_com_filtros__reavaliado_na_selecao` (mínimo de 500 NV: 10 de 12; oráculo recalculado na seleção; "Vale para a seleção atual (10 de 12 municípios)"), `..._quartil_ou_grupo_vazio` (só COSANPA: H1 "indisponível na seleção" citando Q4, H3 citando os grupos ausentes, KPIs "—") |
+| **Textos sem números da Gold digitados** | `test_dashboard__textos_sem_numeros_da_gold_digitados` (só anos, "14.026", "99", "90" fora de marcadores), `..._marcadores_do_conjunto_fechado`, `test_marcadores_da_gold_sintetica`, `test_preencher_usa_so_os_marcadores`; `integration::..._marcadores_reais` (3,02 e 3,04 = `lauda/08`; Belém 4,28; SINISA 116; sem informação 28) |
+| **Figuras renderizadas sem linhas** | `test_dashboard__figuras_renderizadas_sem_linhas` (4 estados de tela, 15 figuras: só choropleth, barras e scatter com `mode == "markers"`, sem `fill`, `shapes`, `yaxis2`), `..._detecta_violacao` (controle: a checagem reprova scatter sem `mode`, `lines+markers`, `fill`, shape, eixo duplo e pizza); `integration::..._gold_real` |
+| **Código sem linhas** | `test_dashboard__codigo_sem_linhas` (21 padrões: `px.line`, `px.area`, `px.pie`, `go.Pie`, `go.Indicator`, `add_hline`/`vline`/`shape`, `st.line_chart`/`area_chart`/`bar_chart`/`altair_chart`/`vega_lite_chart`, `secondary_y`, `yaxis2`, `mode` com `lines`, `fill=` etc.), `test_codigo_sem_linhas__todo_scatter_declara_mode_markers` (AST) |
+| **Estilo local** | `test_dashboard__estilo_local` (CSS sem `<link>`, `@import`, `<script>`, `url(`, http; literais do código sem isso — docstrings não contam; um único `<style>` injetado; paleta `#0d6efd`/`#f8f9fa`/`#212529`; pilha de fontes do sistema), `test_literais_sem_docstring_pega_o_codigo_e_ignora_a_documentacao` (controle), `..._tema_do_streamlit` |
+| **Barra de navegação** | `test_dashboard__barra_de_navegacao` (logo depois do `<style>`, antes dos filtros e das abas; título e subtítulo do config; sem `st.title`), `test_barra_de_navegacao_escapa_o_titulo` |
+| **Escala rosa do mapa** | `test_dashboard__escala_rosa_do_mapa__cores_do_config` (matiz 300°–350° em todas; primeira com L ≥ 80 % e S ≥ 50 %; clara → escura; cinza `fora` com S ≤ 10 % e L ≥ 5 pontos abaixo), `..._na_tela` (lista inteira, sem recorte; ranking com a mesma escala e faixa e contorno `desfecho`; mapas da taxa em H1/H2; traço "fora" cinza depois do filtro), `test_escala_nomeada_continua_recortada_em_escala_inicio` (Blues a partir de 0,3), `test_escalas_das_metricas_sem_cinza`; `test_dashboard_data.py::test_escala_nomeada_recortada_e_lista_usada_inteira`; `test_dashboard_config.py`: `test_escala_em_lista_invalida` (8), `..._com_duas_cores_e_aceita`, `test_cor_invalida_e_recusada_nomeando_a_chave` (32) |
+| **Mesma cor nas barras** | `test_dashboard__mesma_cor_nas_barras` (quartis de H1/H2: desfecho e contraste; `grupos_taxa` desfecho; `grupos_agua` água; destaque da ficha desfecho sobre `fora`; desfecho, contraste e fora distintos), `..._grupos_sem_rosa` (nenhum grupo com matiz em [300°, 360°]; mapa e dispersão de H3 com `cores.grupos` na ordem), `test_cores_dos_grupos_uma_por_grupo_de_prestador`, `test_cor_de_grupo_invalida_nomeia_o_indice` |
+
+**Mutação dirigida** (cópia do repositório no scratchpad; `src/` do repositório intocado): **5 mutantes, 5 mortos**.
+
+- scatter de H1/H2 com `mode="lines+markers"`;
+- contorno do ranking em preto em vez da cor do desfecho;
+- critério de H3 com `>=` (o empate passaria a atender);
+- critério de H1/H2 sem a comparação com o contraste neonatal precoce;
+- rodapé dos cartões das hipóteses sem o apresentador.
+
+#### Resultado (2026-12-03, Python 3.12, pytest 9.2.0, Streamlit 1.68.0, Plotly 7.2.0, DuckDB 2.0.1; sobre `21e815b`)
+
+| Comando | Resultado |
+|---|---|
+| `make test` | **1601 passed, 2 skipped, 103 deselected** (código 0; 3 min) |
+| `make test-all` | **1704 passed, 2 skipped (0 falhas)** (código 0; 6 min 47 s) |
+| `.venv/bin/python -m pytest -m "not integration" --cov=src --cov-report=term-missing` | 1601 passed, 2 skipped; **99 %** de `src/` (3.962 instruções, 38 não cobertas) |
+
+Detalhe da cobertura:
+
+- `src/dashboard/data.py` **100 %** (456 instruções); `estilo.py` e `__init__.py` 100 %.
+- `src/dashboard/app.py` **99 %** (608 instruções). Linhas não cobertas:
+  - 28: `sys.path`, só usado por `streamlit run`;
+  - 156 e 208: depois de `st.stop()`, inalcançáveis;
+  - 1226: rodapé "idêntica à referência", coberto só pela integração.
+- `src/config.py` 97 % (as linhas não cobertas são da Silver, anteriores a esta change).
+
+Os 2 pulados são os mesmos de antes (root lê arquivo sem permissão).
+
+Na primeira rodada de `make test-all`, `test_project_files.py::test_execucao_pipeline__instalacao_do_zero` falhou.
+A causa estava no teste novo, não no app: a cópia limpa do repositório não leva `data/`, e o teste novo
+`test_dashboard__arquivos_da_bronze_listados__manifesto_versionado` lia `data/bronze/manifest.json` sem checar se o
+arquivo existia. O teste passou a pular com motivo quando o manifesto não existe, e a segunda rodada passou. Conferido
+também numa cópia sem `data/`: 526 passed, 1 skipped.
+
+Observações sobre o código de produção (nenhuma corrigida pelo tester):
+
+- **O1 — divergência com o texto do requisito, sem cenário que a cubra.** O requisito "Cor do desfecho em rosa-claro"
+  e o D8 pedem a taxa pós-neonatal "com a mesma cor rosa nos gráficos de barras e de dispersão". Na implementação:
+  - em H1/H2 (`_figura_dispersao_quartis`), os pontos são coloridos pelo quartil de exposição (amostras de
+    Blues/Purples, `_cores_quartis`), mesmo com o eixo y na taxa pós-neonatal;
+  - em H3 (`_dispersao_grupos`), os pontos usam as cores dos grupos.
+
+  Nenhuma dispersão usa `cores.desfecho`. Reprodução: renderizar o app e ler `marker.color` dos traços de
+  `dispersao_H1`. São 4 tons de azul, nenhum `#D63384`.
+- **O2 — baixa severidade.** Entradas duplicadas no manifesto (mesmo `source_id` e `filename`) não são detectadas e
+  entram duas vezes em "Arquivos brutos" e no tamanho total. Reprodução: duplicar uma entrada do manifesto sintético
+  → `data.arquivos_bronze` devolve 12 linhas.
+- **O3 — informativa.** Com `conteudo.yaml` inválido, o diagrama de ligação continua com todas as fontes, mas sem as
+  arestas das regras, porque as ligações vêm do conteúdo. As tabelas e números continuam, como pede o cenário.

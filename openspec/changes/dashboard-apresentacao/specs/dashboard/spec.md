@@ -167,7 +167,7 @@ O dashboard SHALL usar um layout inspirado no Bootstrap 5 — barra de navegaç�
 - **THEN** o topo mostra a barra com o título do `config.yaml` e o subtítulo das fontes, antes da barra de filtros e das seções
 
 ### Requirement: Cor do desfecho em rosa-claro
-O mapa da taxa pós-neonatal SHALL usar uma escala sequencial de rosa que começa em rosa-claro, sem tons de vermelho ou laranja, e a taxa pós-neonatal SHALL ter a mesma cor rosa nos gráficos de barras e de dispersão e no destaque da ficha.
+O mapa da taxa pós-neonatal SHALL usar uma escala sequencial de rosa que começa em rosa-claro, sem tons de vermelho ou laranja, e a taxa pós-neonatal SHALL ter a mesma cor rosa nos gráficos de barras e no destaque da ficha; nas dispersões a cor dos pontos identifica o quartil ou o grupo de prestador.
 
 #### Scenario: Escala rosa do mapa
 - **WHEN** o mapa da taxa pós-neonatal é montado
