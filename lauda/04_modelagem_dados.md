@@ -1,28 +1,28 @@
 # 04 — Modelagem de dados
 
-**Objetivo do documento:** descrever o modelo relacional das camadas Silver e Gold no DuckDB — tabelas, grão, chaves
+**Objetivo do documento:** descrever o modelo relacional das camadas Silver e Gold no PostgreSQL — tabelas, grão, chaves
 primárias e estrangeiras, restrições (NOT NULL, CHECK), índices e tipos — e justificar por que a Silver está em 3FN.
 
 > Esqueleto criado na change `setup-projeto`; Silver preenchida na change `limpeza-silver`; Gold na change
 > `agregacao-gold`; geometria municipal (`silver.municipio_geometria` e `gold.dim_municipio.geometria_geojson`) na change
-> `dashboard-streamlit`.
+> `dashboard-streamlit`; banco migrado do DuckDB para o PostgreSQL na change `migracao-postgresql` (decisões 75–79).
 
 ## Convenções
 
 | Item | Convenção | Por quê |
 |---|---|---|
-| Banco | Um arquivo DuckDB (`paths.warehouse` = `data/warehouse.duckdb`), schemas `silver` e `gold`. | Banco embutido, sem servidor; SQL completo com PK/FK/CHECK. |
+| Banco | Um banco PostgreSQL (seção `database` do `config.yaml`, padrão `saneamento_para`; variáveis `PG*`), schemas `silver` e `gold`, criado com codificação UTF8 e ordenação `C`. | É o banco instalado nos computadores da faculdade; SQL completo com PK/FK/CHECK e DDL transacional; ordenação por bytes deixa os ids substitutos iguais em qualquer máquina (decisão 77). |
 | Nomes | `snake_case`, em português, sem acento; tabela no singular (`municipio`, `obito_infantil`). | Legível e sem aspas no SQL. |
-| Código do município | `cod_municipio VARCHAR(7)` em todas as tabelas. O formato é garantido por `CHECK (regexp_full_match(cod_municipio, '15[0-9]{5}'))` em `municipio`; nas demais tabelas (incluindo `prestador_agua.cod_municipio_sede`), pela FK para `municipio`. | É a chave que liga as três fontes. O DuckDB **não** impõe o comprimento de `VARCHAR(n)` (o catálogo mostra só `VARCHAR`); quem garante os 7 dígitos e a UF 15 é o `CHECK` de `municipio`, herdado pelas demais via FK. Outros `CHECK` do DDL: contagens `>= 0` (`censo_domicilio_agua`, `censo_domicilio_esgoto`, `obito_infantil`, `nascido_vivo`); `ano BETWEEN 2021 AND 2023` (`obito_infantil`, `nascido_vivo`); `ano_referencia = 2023` (`municipio_prestador_agua`, `sinisa_atendimento_agua`); `pct_dom_atendidos BETWEEN 0 AND 100`; `componente IN (…)` e `idade_min_dias <= idade_max_dias` (`faixa_idade_obito`). |
+| Código do município | `cod_municipio VARCHAR(7)` em todas as tabelas. O formato é garantido por `CHECK (cod_municipio ~ '^15[0-9]{5}$')` em `municipio`; nas demais tabelas (incluindo `prestador_agua.cod_municipio_sede`), pela FK para `municipio`. | É a chave que liga as três fontes. O PostgreSQL impõe o comprimento de `VARCHAR(7)` (no catálogo, `character varying(7)`); os 7 dígitos e a UF 15 são garantidos pelo `CHECK` de `municipio`, herdado pelas demais via FK. (No DuckDB, até a change `migracao-postgresql`, só o `CHECK` garantia o comprimento.) Outros `CHECK` do DDL: contagens `>= 0` (`censo_domicilio_agua`, `censo_domicilio_esgoto`, `obito_infantil`, `nascido_vivo`); `ano BETWEEN 2021 AND 2023` (`obito_infantil`, `nascido_vivo`); `ano_referencia = 2023` (`municipio_prestador_agua`, `sinisa_atendimento_agua`); `pct_dom_atendidos BETWEEN 0 AND 100`; `componente IN (…)` e `idade_min_dias <= idade_max_dias` (`faixa_idade_obito`). |
 | Contagens | `INTEGER NOT NULL CHECK (>= 0)`. | Domicílios, óbitos e nascidos são inteiros não negativos. |
 | Anos | `SMALLINT` com `CHECK` do intervalo (`BETWEEN 2021 AND 2023` no Registro Civil; `= 2023` no SINISA). | O ano faz parte da chave dos fatos anuais. |
 | Percentuais | `DECIMAL(5,2) CHECK (BETWEEN 0 AND 100)`. | Valor exato com 2 casas, como publicado. |
 | Flags | `BOOLEAN NOT NULL`. | Classificações sem terceiro estado. |
 | Códigos de categoria | Código oficial do SIDRA como PK natural (`INTEGER`). | Estável e rastreável até a fonte. |
 | Ids substitutos | `id_natureza`, `id_prestador`: `ROW_NUMBER()` sobre a chave natural ordenada. | Mesmo id em toda execução (determinístico). |
-| Geometria | `geometria_geojson VARCHAR NOT NULL`: o objeto GeoJSON `geometry` (Polygon ou MultiPolygon, lon/lat WGS 84) em JSON canônico (`sort_keys`, sem espaços). | O DuckDB guarda texto sem extensão espacial; o mapa (Plotly/matplotlib) lê o GeoJSON direto. A forma canônica torna a Gold e a impressão digital determinísticas. |
+| Geometria | `geometria_geojson VARCHAR NOT NULL`: o objeto GeoJSON `geometry` (Polygon ou MultiPolygon, lon/lat WGS 84) em JSON canônico (`sort_keys`, sem espaços). | Texto, sem extensão espacial (PostGIS) no banco; o mapa (Plotly/matplotlib) lê o GeoJSON direto. A forma canônica torna a Gold e a impressão digital determinísticas. |
 | Ausentes | Nenhuma imputação. Só `prestador_agua.sigla`, `prestador_agua.cod_municipio_sede` e `sinisa_atendimento_agua.pct_dom_atendidos` aceitam NULL, cada um com motivo: sigla não informada; prestador regional (sem sede); indicador "Não Calc." (o texto fica em `status_calculo`). Município sem dado do SINISA = ausência de linha, não NULL. | O motivo do ausente fica explícito no modelo. |
-| Índices | `CREATE INDEX` explícito em **toda** coluna de FK, mesmo quando ela já é a primeira coluna de uma PK composta. | `duckdb_indexes()` só lista índices criados assim; as consultas por município (Gold) usam esses índices. |
+| Índices | `CREATE INDEX` explícito em **toda** coluna de FK, mesmo quando ela já é a primeira coluna de uma PK composta. | O PostgreSQL não cria índice para FK sozinho (só para PK e UNIQUE); as consultas por município (Gold) usam esses índices. |
 | DDL | `src/silver/schema.sql` (versionado), executado na mesma transação da carga, começando por `DROP SCHEMA IF EXISTS silver CASCADE`. | Reconstrução completa e idempotente; se algo falha, o esquema anterior fica intacto. |
 
 ## Modelo da Silver (3FN)
@@ -151,8 +151,8 @@ as contagens, quartis coerentes com os percentuais). As contagens ficam ao lado 
 
 ### Silver
 
-Tipos como no DDL (`src/silver/schema.sql`); no catálogo do DuckDB `VARCHAR(7)` aparece como `VARCHAR` (ver
-Convenções). "PK"/"FK" indicam a participação da coluna na chave.
+Tipos como no DDL (`src/silver/schema.sql`); no catálogo do PostgreSQL `VARCHAR(7)` aparece como
+`character varying(7)` e `DECIMAL` como `numeric` (ver Convenções). "PK"/"FK" indicam a participação da coluna na chave.
 
 | Tabela | Coluna | Tipo | Chave | Restrições | Descrição |
 |---|---|---|---|---|---|
@@ -202,7 +202,8 @@ Convenções). "PK"/"FK" indicam a participação da coluna na chave.
 ### Gold
 
 A coluna "Descrição" é idêntica ao `COMMENT ON COLUMN` de `src/gold/schema.sql` (fonte única: o notebook da Gold lê a
-descrição de `duckdb_columns()`). Tipos como no DDL; no catálogo, `VARCHAR(7)` aparece como `VARCHAR`.
+descrição de `col_description` no catálogo do PostgreSQL). Tipos como no DDL; no catálogo, `VARCHAR(7)` aparece como
+`character varying(7)`.
 
 | Tabela | Coluna | Tipo | Chave | Restrições | Descrição |
 |---|---|---|---|---|---|

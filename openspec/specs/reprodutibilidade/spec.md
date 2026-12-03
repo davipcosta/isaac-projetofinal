@@ -8,7 +8,7 @@ com os totais conservados da fonte bruta até a camada final.
 ## Requirements
 
 ### Requirement: Impressão digital da Gold
-Ao fim da camada gold, o pipeline SHALL calcular um sha256 por tabela do esquema `gold` (listadas pelo catálogo) e um sha256 global sobre uma serialização inequívoca (cabeçalho `json.dumps([[nome, tipo], …])` das colunas e cada linha como lista JSON UTF-8, ordenada pela PK, DECIMAL em escala fixa, NULL como `null`) e SHALL gravá-los no arquivo `reproducao.impressao_digital` de `paths.reports`, com a versão do DuckDB e o sha256 do manifesto da Bronze fora do hash.
+Ao fim da camada gold, o pipeline SHALL calcular um sha256 por tabela do esquema `gold` (listadas pelo catálogo) e um sha256 global sobre uma serialização inequívoca (cabeçalho `json.dumps([[nome, tipo], …])` das colunas e cada linha como lista JSON UTF-8, ordenada pela PK, DECIMAL em escala fixa, NULL como `null`) e SHALL gravá-los no arquivo `reproducao.impressao_digital` de `paths.reports`, com a versão do servidor PostgreSQL e o sha256 do manifesto da Bronze fora do hash.
 
 #### Scenario: Mesmo conteúdo, mesma impressão digital
 - **WHEN** a camada gold é executada duas vezes sobre a mesma Silver
@@ -106,14 +106,14 @@ Os totais SHALL ser iguais nas camadas, recalculados por testes que leem os JSON
 - **THEN** a Silver tem municipio 144, municipio_geometria 144, obito_infantil 1.296, nascido_vivo 432, prestador_agua 56, municipio_prestador_agua 117 e sinisa_atendimento_agua 116 linhas, e as tabelas da Gold têm as contagens fixadas na spec `camada-gold` (uma linha por município no fato e na dimensão de município)
 
 ### Requirement: Integridade e idempotência do pipeline completo
-Após `make run`, nenhuma FK declarada (lida de `duckdb_constraints()`) SHALL ter valor órfão e nenhuma PK SHALL ter duplicata, e uma segunda execução de silver e gold num warehouse temporário SHALL produzir as mesmas contagens por tabela e o mesmo hash global.
+Após `make run`, nenhuma FK declarada (lida de `pg_constraint`) SHALL ter valor órfão e nenhuma PK SHALL ter duplicata, e uma segunda execução de silver e gold num banco temporário SHALL produzir as mesmas contagens por tabela e o mesmo hash global.
 
 #### Scenario: Integridade genérica
 - **WHEN** todas as FKs e PKs dos esquemas `silver` e `gold` são verificadas a partir do catálogo
 - **THEN** não há órfãos nem duplicatas, e o catálogo lista 13 PKs e 13 FKs na Silver e as PKs e FKs da Gold fixadas na spec `camada-gold` (nenhum dos esquemas passa com zero restrições)
 
 #### Scenario: Segunda execução de silver e gold
-- **WHEN** silver e gold são executadas duas vezes seguidas com `paths.warehouse`, `paths.reports` e `paths.logs` em diretório temporário, sobre a mesma Bronze
+- **WHEN** silver e gold são executadas duas vezes seguidas num banco temporário (`PGDATABASE`) e com `paths.reports` e `paths.logs` em diretório temporário, sobre a mesma Bronze
 - **THEN** as contagens de todas as tabelas e o hash global da Gold são iguais nas duas execuções, e `git status --porcelain data/bronze` continua vazio
 
 ### Requirement: Auditoria final do projeto
@@ -124,7 +124,7 @@ O projeto SHALL ter `lauda/auditoria/AUDITORIA_FINAL.md`, escrito pelo reviewer,
 - **THEN** `lauda/auditoria/AUDITORIA_FINAL.md` existe, cobre as sete dimensões e tem veredito final ✅ ou ⚠️ sem itens ❌
 
 ### Requirement: Resumo final do projeto
-`lauda/auditoria/AUDITORIA_FINAL.md` SHALL conter um resumo com cinco seções: (a) pergunta e leitura descritiva da Gold para H1–H3, sem afirmar confirmação estatística, com a análise seguinte; (b) datasets usados (10 arquivos, URL e sha256 do manifesto); (c) tabelas da Silver e da Gold com PK e FK de `duckdb_constraints()`; (d) resultado de `make test-all` e cobertura; (e) pontos da auditoria final e ⚠️ abertas de cada change.
+`lauda/auditoria/AUDITORIA_FINAL.md` SHALL conter um resumo com cinco seções: (a) pergunta e leitura descritiva da Gold para H1–H3, sem afirmar confirmação estatística, com a análise seguinte; (b) datasets usados (10 arquivos, URL e sha256 do manifesto); (c) tabelas da Silver e da Gold com PK e FK do catálogo; (d) resultado de `make test-all` e cobertura; (e) pontos da auditoria final e ⚠️ abertas de cada change.
 
 #### Scenario: Resumo final completo
 - **WHEN** o relatório final é lido

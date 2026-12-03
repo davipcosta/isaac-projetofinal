@@ -5,7 +5,9 @@
 # do arquivo .env (copie de .env.example; nunca versionado) são lidas aqui e exportadas para os comandos abaixo, e
 # valem sobre a seção database. Sem .env, valem as do ambiente; para trocar uma só numa execução: make run PGPORT=5433.
 -include .env
-export PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD
+# Exporta só as definidas e não vazias (uma PG* vazia no ambiente faria o libpq usar o socket local e o usuário do SO).
+PG_VARS := PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD
+$(foreach v,$(PG_VARS),$(if $(value $(v)),$(eval export $(v)),$(eval unexport $(v))))
 
 VENV       := .venv
 PYTHON     := $(VENV)/bin/python

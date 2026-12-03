@@ -203,7 +203,7 @@ código não tem rótulos de grupo nem naturezas fixos. As hipóteses operaciona
 4. **Grava a impressão digital** (`fingerprint.py`) depois do `COMMIT`: sha256 de cada tabela do esquema `gold` sobre uma
    serialização canônica (linhas ordenadas pela PK, colunas na ordem do DDL, DECIMAL com a escala do tipo, NULL como
    `null`) e sha256 global, em `paths.reports/reproducao.impressao_digital` (= `data/reports/gold_fingerprint.json`),
-   com a versão do DuckDB e o sha256 do manifesto da Bronze fora do hash (decisão 50).
+   com a versão do servidor PostgreSQL (antes, do DuckDB) e o sha256 do manifesto da Bronze fora do hash (decisão 50).
 
 Duas execuções seguidas sobre a mesma Silver produzem tabelas idênticas (mesma impressão digital): o esquema é
 recriado do zero, as linhas são inseridas ordenadas pela PK, os ids dos grupos são fixos e os quartis têm desempate

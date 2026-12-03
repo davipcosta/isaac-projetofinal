@@ -22,7 +22,7 @@ A camada silver SHALL recriar o esquema `silver` do zero a cada execução a par
 Toda tabela da Silver SHALL ter PRIMARY KEY, todo relacionamento SHALL ter FOREIGN KEY declarada no DDL e toda coluna de FK SHALL ter índice.
 
 #### Scenario: Catálogo de restrições
-- **WHEN** o catálogo do DuckDB (`duckdb_constraints()` e `duckdb_indexes()`) é consultado para o esquema `silver`
+- **WHEN** o catálogo do PostgreSQL (`pg_constraint` e `pg_index`) é consultado para o esquema `silver`
 - **THEN** existem 13 tabelas, com 13 PKs e 13 FKs: as 12 da tabela "Esquema silver" do design da change `limpeza-silver` e `municipio_geometria` como no design da change `dashboard-streamlit`, e cada coluna de FK tem um índice explícito
 
 #### Scenario: FK órfã rejeitada

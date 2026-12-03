@@ -663,9 +663,8 @@ def test_banco_bloqueado_por_escrita_em_outro_processo_vira_mensagem(env: Dashbo
     banco = copia_do_banco(env.config.database, "w")
     pronto = tmp_path / "pronto"
     escritor = subprocess.Popen([sys.executable, "-c", (
-        "import os, pathlib, time, psycopg\n"
-        "con = psycopg.connect(host=os.environ.get('PGHOST', 'localhost'), port=os.environ.get('PGPORT', '5432'), "
-        f"user=os.environ.get('PGUSER', 'postgres'), dbname={banco.dbname!r})\n"
+        "import pathlib, time, psycopg\n"
+        f"con = psycopg.connect(host={banco.host!r}, port={banco.port}, user={banco.user!r}, dbname={banco.dbname!r})\n"
         "con.execute('LOCK TABLE gold.fato_saneamento_mortalidade, gold.dim_municipio, "
         "gold.dim_tipo_prestador_agua IN ACCESS EXCLUSIVE MODE')\n"
         f"pathlib.Path({str(pronto)!r}).write_text('ok')\n"

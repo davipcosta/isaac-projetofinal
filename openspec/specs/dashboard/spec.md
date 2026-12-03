@@ -8,7 +8,7 @@ município, com mapa coroplético do Pará.
 ## Requirements
 
 ### Requirement: Dashboard reexecutável sobre a Gold
-O comando `make dashboard` SHALL iniciar a aplicação Streamlit `src/dashboard/app.py`, que SHALL ler o banco de `paths.warehouse` do `config.yaml` em modo somente leitura e consultar apenas tabelas do esquema `gold`, sem requisições de rede e sem escrita. O caminho do `config.yaml` SHALL poder ser trocado (`app.main(config_path)`).
+O comando `make dashboard` SHALL iniciar a aplicação Streamlit `src/dashboard/app.py`, que SHALL ler o banco PostgreSQL da seção `database` do `config.yaml` (sobreposta pelas variáveis `PG*`) numa sessão somente leitura e consultar apenas tabelas do esquema `gold`, sem requisições de rede e sem escrita. O caminho do `config.yaml` SHALL poder ser trocado (`app.main(config_path)`).
 
 #### Scenario: Renderização sem erro
 - **WHEN** o app é executado com `streamlit.testing.v1.AppTest.from_function` sobre uma Gold sintética (e, marcado `integration`, sobre a Gold real)
@@ -19,7 +19,7 @@ O comando `make dashboard` SHALL iniciar a aplicação Streamlit `src/dashboard/
 - **THEN** toda consulta SQL referencia apenas tabelas `gold.*`, a conexão é aberta com `read_only=True` e fechada depois da leitura, não há bibliotecas de rede nem comandos de escrita, nenhum módulo de `src.bronze` é importado, o mapa não usa `choropleth_map`/`mapbox`, e `.streamlit/config.toml` desliga a telemetria e escuta só em `localhost`
 
 #### Scenario: Banco ausente
-- **WHEN** o app é executado com `paths.warehouse` apontando para um arquivo inexistente ou sem esquema `gold`
+- **WHEN** o app é executado com a conexão apontando para um banco inexistente, sem esquema `gold` completo, inacessível ou com a Gold bloqueada por um `make run` em andamento
 - **THEN** ele mostra uma mensagem que orienta rodar `make run` e não exibe stack trace
 
 ### Requirement: Números iguais aos da Gold

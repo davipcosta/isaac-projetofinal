@@ -54,7 +54,7 @@ def _restricoes(con: psycopg.Connection, tipo: str) -> list[dict[str, Any]]:
         LEFT JOIN pg_class AS r ON r.oid = k.confrelid
         WHERE n.nspname IN ('silver', 'gold') AND k.contype = %s
         ORDER BY n.nspname, c.relname, k.oid
-    """, [{"PRIMARY KEY": "p", "FOREIGN KEY": "f"}[tipo]])
+    """, [{"PRIMARY KEY": "p", "FOREIGN KEY": "f", "UNIQUE": "u"}[tipo]])
     nomes = [d.name for d in cursor.description or ()]
     return [dict(zip(nomes, r, strict=True)) for r in cursor.fetchall()]
 
@@ -100,6 +100,8 @@ def test_reprodutibilidade__integridade_generica__sem_orfaos(con: psycopg.Connec
 
 
 def test_reprodutibilidade__integridade_generica__sem_duplicatas(con: psycopg.Connection) -> None:
+    unicas = {(r["schema_name"], r["table_name"], tuple(r["cols"])) for r in _restricoes(con, "UNIQUE")}
+    assert len(unicas) == 6 and ("gold", "dim_tipo_prestador_agua", ("descricao",)) in unicas  # 5 na Silver, 1 na Gold
     for tipo in ("PRIMARY KEY", "UNIQUE"):
         for r in _restricoes(con, tipo):
             cols = ", ".join(_q(c) for c in r["cols"])

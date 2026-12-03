@@ -348,7 +348,8 @@ def test_makefile_le_o_env_e_exporta_as_variaveis_pg() -> None:
     makefile = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
 
     assert re.search(r"^-include \.env$", makefile, re.MULTILINE)
-    assert re.search(r"^export PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD$", makefile, re.MULTILINE)
+    assert re.search(r"^PG_VARS := PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD$", makefile, re.MULTILINE)
+    assert "$(if $(value $(v)),$(eval export $(v)),$(eval unexport $(v)))" in makefile
 
 
 def test_codigo_nao_tem_senha_do_banco() -> None:

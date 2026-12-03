@@ -7,8 +7,8 @@ correto (ordem determinística, sem duplicação, erro isolado por tarefa) e qua
 
 Na **coleta da Bronze** (`src/bronze/collect.py`): os 11 arquivos (API de Localidades, malha municipal da API de
 Malhas, SIDRA 6803 e 6805, SIDRA 2654 e 2612 para 2021, 2022 e 2023, e o zip do SINISA) são independentes entre si, então cada um vira uma tarefa submetida a um
-`concurrent.futures.ThreadPoolExecutor`. O resto do pipeline (Silver e Gold no DuckDB) é sequencial: os volumes são
-pequenos e o próprio DuckDB já paraleliza as consultas internamente (medição e decisão da Silver em "Silver: sem
+`concurrent.futures.ThreadPoolExecutor`. O resto do pipeline (Silver e Gold no PostgreSQL) é sequencial: os volumes são
+pequenos e cabem numa única transação por camada (medição e decisão da Silver em "Silver: sem
 paralelismo", abaixo).
 
 ## Escolha do modelo (threads × processos)
@@ -184,18 +184,19 @@ Bronze de 2026-12-01 (log `data/logs/pipeline.log` e `duracao_s` do relatório `
 
 Com a malha municipal (change `dashboard-streamlit`, 2026-12-03): 11 arquivos conferidos e lidos (a leitura e
 validação da malha em `json` leva centésimos de segundo), 13 tabelas (5.647 linhas) e 16 validações; `duracao_s` do
-relatório: 0,43 s de leitura e transformação e **0,68 s** no total. A conclusão não muda.
+relatório: 0,43 s de leitura e transformação e **0,68 s** no total. A conclusão não muda. No PostgreSQL (change
+`migracao-postgresql`, 2026-12-03, servidor local) os tempos ficam iguais: 0,48 s de leitura e **0,68 s** no total.
 
 Paralelizar não compensa: as leituras do SIDRA levam centésimos de segundo e a planilha é um único arquivo (dividi-la
 entre processos exigiria abri-la em cada um ou serializar as linhas, o que custa mais do que os ~0,3 s da leitura). A
-transformação é vetorizada (pandas e SQL do DuckDB, que já paraleliza internamente as consultas). `ProcessPoolExecutor`
+transformação é vetorizada (pandas e SQL no banco, numa única transação, que conexões paralelas não poderiam dividir). `ProcessPoolExecutor`
 foi avaliado e descartado por esse motivo.
 
 ## Gold: sem paralelismo
 
 A Gold também é sequencial (decisão 45 em `09_registro_decisoes.md`): são 3 tabelas e 293 linhas geradas por
 `INSERT … SELECT` sobre a Silver, mais 8 validações, numa transação. Medição em `make run` (relatório
-`data/reports/gold_qualidade.json`, `duracao_s`): **~0,1 s** a camada inteira. Não há trabalho que valha dividir; o
-DuckDB já paraleliza internamente as agregações. A impressão digital da Gold (change `testes-e-auditoria-final`),
+`data/reports/gold_qualidade.json`, `duracao_s`): **~0,1 s** a camada inteira. Não há trabalho que valha dividir (medido no
+DuckDB e, depois da change `migracao-postgresql`, no PostgreSQL: 0,05 s de carga e validação, 0,10 s com a impressão digital). A impressão digital da Gold (change `testes-e-auditoria-final`),
 calculada depois do `COMMIT` sobre as 293 linhas, acrescenta ~0,03–0,05 s (fim da camada gold no log do orquestrador:
 0,14–0,18 s).

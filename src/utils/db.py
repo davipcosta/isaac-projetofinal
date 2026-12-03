@@ -302,6 +302,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     setup_logging("INFO")
     try:
         db = load_config(args.config).database
+    except ConfigError as exc:
+        logger.error("%s: %s", type(exc).__name__, exc)
+        return 1
+    try:
         if args.limpar:
             drop_project_schemas(db)
             return 0
@@ -310,8 +314,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             version = scalar(con, "SHOW server_version")
         logger.info("Conectado a %s (PostgreSQL %s); banco %s", db.label, version, "criado agora" if created else "já existia")
         return 0
-    except (ConfigError, DatabaseError) as exc:
-        logger.error("%s: %s", type(exc).__name__, exc)
+    except DatabaseError as exc:
+        logger.error("Falha no banco %s (confira o servidor e as variáveis PG* do .env): %s", db.label, exc)
         return 1
 
 

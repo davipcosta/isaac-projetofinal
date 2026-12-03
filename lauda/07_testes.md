@@ -518,7 +518,7 @@ Pulos (todos com motivo no `-rs`; nenhum em `tests/integration`):
 | `test_bronze_edge_cases.py::test_arquivo_ilegivel_em_disco_e_rebaixado` | o ambiente roda como root, que lê arquivo com permissão 000; o mesmo ramo é coberto como root por `test_erro_de_leitura_ao_conferir_sha256_rebaixa_o_arquivo` (`OSError` simulado) |
 | `test_config.py::test_arquivo_sem_permissao_de_leitura_vira_config_error` | idem (root); o ramo `OSError` de `_read_yaml` (`src/config.py:548`) fica sem cobertura neste ambiente; o ramo vizinho (`UnicodeDecodeError`, arquivo fora de UTF-8) é coberto |
 
-Os testes de `tests/integration/` pulam com motivo claro só se `data/warehouse.duckdb` não existir (rode `make run`),
+Os testes de `tests/integration/` pulam com motivo claro só se a Gold não existir no banco do projeto (rode `make run`; até a change `migracao-postgresql`, `data/warehouse.duckdb`),
 se a Bronze faltar ou se `git`/`make`/`uv` não estiverem no `PATH`; após `make run`, nenhum pula.
 
 Cobertura (`.venv/bin/python -m pytest --cov=src --cov-report=term-missing`, suíte completa): **99 %** de `src/`

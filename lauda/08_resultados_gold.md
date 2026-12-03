@@ -6,7 +6,7 @@ mostrar o que a Gold permite ver para cada hipótese e deixar claro qual anális
 Gold construída pela change `agregacao-gold` (`make run`; DDL em `src/gold/schema.sql`) a partir da Silver da Bronze de
 2026-12-01. Vitrine: `notebooks/03_gold.ipynb` (`make notebooks`), que lê **só** o esquema `gold`; apresentação interativa:
 `make dashboard` (seção "Dashboard", abaixo). Números abaixo
-conferidos contra o banco (`data/warehouse.duckdb`) e o relatório `data/reports/gold_qualidade.json`. A Gold descrita
+conferidos contra o banco (esquema `gold` do PostgreSQL; antes da change `migracao-postgresql`, `data/warehouse.duckdb`, com os mesmos valores) e o relatório `data/reports/gold_qualidade.json`. A Gold descrita
 aqui tem hash global `f9bc7e65fc595423d4c2767e1c237dfa950178927363c258c8009a476d3b014f` (impressão digital registrada em
 `lauda/reproducao.json`; `make reproduce` confere que uma reexecução do zero chega a ela). Todos os números são
 **descritivos**: nenhum teste estatístico nem modelo foi executado (fora do escopo; ver "Análise seguinte").

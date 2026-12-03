@@ -11,7 +11,7 @@ e mortalidade pós-neonatal no Pará, com integridade declarada e apresentação
 O esquema `gold` SHALL conter exatamente três tabelas: `dim_municipio`, `dim_tipo_prestador_agua` e `fato_saneamento_mortalidade`, com exatamente as colunas, tipos, chaves e restrições da tabela "Esquema gold" do design da change `agregacao-gold` acrescidas da coluna `dim_municipio.geometria_geojson` (`VARCHAR NOT NULL`, design da change `dashboard-streamlit`), e com índice explícito em cada FK do fato.
 
 #### Scenario: Tabelas da Gold
-- **WHEN** o catálogo do DuckDB é consultado para o esquema `gold`
+- **WHEN** o catálogo do PostgreSQL é consultado para o esquema `gold`
 - **THEN** existem exatamente as três tabelas e as colunas listadas nos designs (16 colunas no total), cada tabela com PK, e o fato tem FKs para as duas dimensões, com índice explícito em `cod_municipio` e em `id_tipo_prestador`
 
 #### Scenario: Reconstrução idempotente
@@ -93,7 +93,7 @@ Toda coluna das tabelas da Gold SHALL ser usada num gráfico ou tabela de result
 - **THEN** cada coluna tem uma linha no mapa coluna → hipótese → gráfico/tabela de `lauda/08_resultados_gold.md`, e o gráfico/tabela citado existe no notebook e usa a coluna
 
 #### Scenario: Dicionário com fonte única
-- **WHEN** as descrições das colunas da Gold são lidas de `duckdb_columns()`
+- **WHEN** as descrições das colunas da Gold são lidas do catálogo do PostgreSQL (`col_description`)
 - **THEN** toda coluna tem comentário não vazio, igual à descrição do dicionário da Gold em `lauda/04_modelagem_dados.md`
 
 ### Requirement: Validações e relatório da Gold

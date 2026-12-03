@@ -16,8 +16,8 @@ flowchart LR
     end
 
     B["Bronze<br/>data/bronze/&lt;fonte&gt;/<br/>arquivos brutos + manifest.json"]
-    S["Silver<br/>DuckDB — schema silver<br/>tabelas limpas em 3FN"]
-    G["Gold<br/>DuckDB — schema gold<br/>tabelas analíticas por município"]
+    S["Silver<br/>PostgreSQL — schema silver<br/>tabelas limpas em 3FN"]
+    G["Gold<br/>PostgreSQL — schema gold<br/>tabelas analíticas por município"]
     N["notebooks/03_gold.ipynb<br/>leitura da Gold por hipótese"]
     D["Dashboard Streamlit<br/>src/dashboard/ — make dashboard<br/>somente leitura da Gold"]
 
@@ -32,15 +32,19 @@ flowchart LR
     G --> D
 ```
 
-O banco é um único arquivo DuckDB (`data/warehouse.duckdb`, caminho em `config.yaml`) com os schemas `silver` e `gold`.
+O banco é um banco PostgreSQL (`saneamento_para` por padrão) com os schemas `silver` e `gold`. A conexão vem da seção
+`database` do `config.yaml`, sobreposta pelas variáveis `PGHOST`, `PGPORT`, `PGDATABASE` e `PGUSER`; a senha só por
+`PGPASSWORD` (arquivo `.env`, fora do git, lido pelo `Makefile`) ou `~/.pgpass` (decisão 76). `make db` cria o banco, e
+a camada silver também o cria se faltar. Até a change `migracao-postgresql` era um arquivo DuckDB
+(`data/warehouse.duckdb`; decisão 75).
 
 ## Camadas
 
 | Camada | Responsabilidade | Onde fica | Reexecução |
 |---|---|---|---|
 | **Bronze** | Guardar cada arquivo **byte a byte** como veio da fonte, com manifesto (URL, data/hora de coleta em UTC, sha256, tamanho, formato). | `data/bronze/` (versionado no git, exceto `*.part`) | Não duplica: arquivo já coletado é pulado; `--refresh` força a recoleta. |
-| **Silver** | Limpar, tipar e modelar em 3FN: toda tabela com PRIMARY KEY, todo relacionamento com FOREIGN KEY declarada, índices nas FKs, código IBGE `VARCHAR(7)`, percentuais/taxas `DECIMAL`, contagens `INTEGER`. | DuckDB, schema `silver` | Reconstrução completa e determinística a cada execução. |
-| **Gold** | Só as tabelas usadas no notebook e mapeadas a uma hipótese em `08_resultados_gold.md`, no grão município. | DuckDB, schema `gold` | Reconstrução completa e determinística a cada execução. |
+| **Silver** | Limpar, tipar e modelar em 3FN: toda tabela com PRIMARY KEY, todo relacionamento com FOREIGN KEY declarada, índices nas FKs, código IBGE `VARCHAR(7)`, percentuais/taxas `DECIMAL`, contagens `INTEGER`. | PostgreSQL, schema `silver` | Reconstrução completa e determinística a cada execução. |
+| **Gold** | Só as tabelas usadas no notebook e mapeadas a uma hipótese em `08_resultados_gold.md`, no grão município. | PostgreSQL, schema `gold` | Reconstrução completa e determinística a cada execução. |
 | **Notebook** | Ler a Gold e mostrar, por hipótese, o que ela permite ver e qual análise viria em seguida. | `notebooks/03_gold.ipynb` | Executado a partir da Gold (`make notebooks`, depois de `01_bronze` e `02_silver`). |
 | **Dashboard** | Apresentar a Gold de forma interativa para a apresentação oral (seções Introdução, Dados e ligações, H1, H2, H3 e Municípios, com apresentador), só descritivo, com a mesma conta do notebook. | `src/dashboard/` | `make dashboard`, depois de `make run`; lê o esquema `gold` em modo somente leitura e nunca escreve. |
 
@@ -118,7 +122,7 @@ flowchart LR
 | `src/silver/schema.sql` | DDL das 13 tabelas (PK, FK, NOT NULL, CHECK, índices nas FKs), inclusive `municipio_geometria` (1:1 com `municipio`). |
 | `src/silver/load.py` | Executa o DDL e insere as tabelas em ordem de dependência; ids substitutos por `ROW_NUMBER()` sobre a chave natural. |
 | `src/silver/quality.py` | Validações declaradas (12 bloqueantes, 4 alertas; a 12.ª, `geometria_uma_por_municipio`, confere uma geometria por município) e relatório `data/reports/silver_qualidade.json`. |
-| `src/utils/db.py` | Comandos e consultas ao DuckDB que sempre consomem o resultado (exigência do DuckDB 2.x); usado pela Silver, pela Gold e pelos notebooks. |
+| `src/utils/db.py` | Conexão ao PostgreSQL (psycopg 3) a partir de `config.database` (somente leitura com `default_transaction_read_only` e `lock_timeout`), criação do banco (`make db`), remoção dos esquemas (`make clean`), consultas que sempre consomem o resultado, `fetch_frame` (DataFrame) e tabelas temporárias a partir de DataFrames (`COPY`); usado pela Silver, pela Gold, pelo dashboard e pelos notebooks. |
 | `src/utils/quality.py` | Primitivas comuns das validações da Silver e da Gold: `CheckResult`, severidades (`bloqueante`, `alerta`), status (`ok`, `falhou`), `blocking_failures` e gravação atômica do relatório. |
 | `notebooks/02_silver.ipynb` | Vitrine da Silver: DER, execução da camada, catálogo de chaves, contagem e amostra de cada tabela, relatório de qualidade e evidência de cada hipótese operacional (decisões 15–33 e, da malha, 54–58). |
 
@@ -131,7 +135,7 @@ flowchart LR
 | `src/gold/load.py` | Conferência da Silver (tabelas, componentes, domicílios > 0, natureza mapeada) e `INSERT … SELECT` das dimensões e do fato: percentuais, quartis (`NTILE`), soma do triênio, taxas e grupo de prestador. |
 | `src/gold/quality.py` | 8 validações bloqueantes (linhas, conservação de totais, domínios, quartis, taxas, FK órfã, sigla exigida, soma dos grupos) e o conteúdo do relatório `data/reports/gold_qualidade.json`. |
 | `src/gold/fingerprint.py` | Impressão digital da Gold (sha256 por tabela e global sobre uma serialização canônica), gravada em `data/reports/gold_fingerprint.json` ao fim da camada; linha de comando `--gravar-referencia` (grava `lauda/reproducao.json`) e `--reproduzir` (`make reproduce`). |
-| `notebooks/03_gold.ipynb` | Vitrine da Gold: tabelas, dicionário (lido de `duckdb_columns()`), mapa hipótese → colunas, figuras e tabelas descritivas por hipótese (com o contraste neonatal precoce e o n por grupo), mapa coroplético (figura 6, H1/H2), análise seguinte e limitações. Só lê o esquema `gold` (somente leitura) e o relatório da camada. |
+| `notebooks/03_gold.ipynb` | Vitrine da Gold: tabelas, dicionário (lido de `pg_attribute`/`col_description`), mapa hipótese → colunas, figuras e tabelas descritivas por hipótese (com o contraste neonatal precoce e o n por grupo), mapa coroplético (figura 6, H1/H2), análise seguinte e limitações. Só lê o esquema `gold` (somente leitura) e o relatório da camada. |
 
 ### Dashboard (changes `dashboard-streamlit` e `dashboard-apresentacao`)
 
@@ -149,7 +153,7 @@ Arquivos lidos pelo dashboard (lista fechada; todos só para leitura, nenhum gra
 
 | Arquivo | Para quê |
 |---|---|
-| `data/warehouse.duckdb` (esquema `gold`) | Todos os números, mapas e tabelas (`read_only=True`). |
+| Banco PostgreSQL (esquema `gold`; não é arquivo) | Todos os números, mapas e tabelas (sessão `read_only=True`). |
 | `config.yaml` | Parâmetros, seções, cores, fontes e regras da Silver usadas em "Como medimos". |
 | `src/dashboard/conteudo.yaml` | Textos longos e mapeamento das ligações (`yaml.safe_load`). |
 | `data/bronze/manifest.json` (`paths.bronze`) | Lista dos arquivos brutos na seção Dados e ligações (`json.loads`). |
@@ -158,8 +162,8 @@ Arquivos lidos pelo dashboard (lista fechada; todos só para leitura, nenhum gra
 
 ```mermaid
 flowchart LR
-    W["data/warehouse.duckdb<br/>schema gold"] -- "read_only, fecha após ler" --> L["data.load_gold"]
-    L --> C["st.cache_data<br/>(chave: mtime e tamanho do banco)"]
+    W["PostgreSQL<br/>schema gold"] -- "read_only, fecha após ler" --> L["data.load_gold"]
+    L --> C["st.cache_data<br/>(chave: OIDs das tabelas da Gold)"]
     C --> A["app.py<br/>Introdução · Dados e ligações · H1 · H2 · H3 · Municípios"]
     Y["config.yaml<br/>dashboard.secoes · cores"] --> A
     K["src/dashboard/conteudo.yaml"] -- "carregar_conteudo + marcadores" --> A

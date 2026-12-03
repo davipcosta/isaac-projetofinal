@@ -5,8 +5,12 @@ privado `davipcosta/isaac-projetofinal`).
 
 ## Onde paramos: projeto concluído
 
-As sete changes estão **arquivadas** (`openspec/changes/archive/`); `openspec list` não mostra change ativa. A última,
-`dashboard-apresentacao`, reorganizou o dashboard para a apresentação oral: seis seções com apresentador (Introdução e
+As oito changes estão **arquivadas** (`openspec/changes/archive/`); `openspec list` não mostra change ativa. A última,
+`migracao-postgresql`, trocou o banco DuckDB pelo **PostgreSQL** (decisões 75–81 de `lauda/09`): conexão na seção
+`database` do `config.yaml` + variáveis `PG*` (senha só em `PGPASSWORD` no `.env`, copiado de `.env.example`), `make db`
+cria o banco, testes com banco temporário por teste; Gold idêntica (hash `f9bc7e65…b014f`); **sem revisão de spec nem
+auditoria, por decisão do usuário**. Para rodar aqui: `pg_ctlcluster 16 main start` e `.env` com `PGPASSWORD`.
+A anterior, `dashboard-apresentacao`, reorganizou o dashboard para a apresentação oral: seis seções com apresentador (Introdução e
 Dados e ligações: Rafael; H1: Ramon; H2: Thiago; H3: Davi; Municípios sem apresentador), estilo Bootstrap em CSS local,
 filtros no topo, textos em `src/dashboard/conteudo.yaml`, critério descritivo por hipótese, sem gráficos de linha e
 paleta rosa do desfecho (decisões 65–74 de `lauda/09`). Spec revisada em
@@ -24,6 +28,7 @@ nas dispersões a cor identifica o quartil ou o grupo.
 | `testes-e-auditoria-final` | ⚠️ sem ❌ `AUDITORIA_FINAL.md` (auditoria do projeto inteiro + resumo final) |
 | `dashboard-streamlit` | ⚠️ sem ❌ `AUDITORIA_dashboard-streamlit.md` (❌ B1/B2 resolvidos; re-auditoria dispensada pelo usuário, conferência do orquestrador) |
 | `dashboard-apresentacao` | dispensada pelo usuário (sem `AUDITORIA_dashboard-apresentacao.md`); revisão de spec ⚠️ sem ❌; `make test` verde |
+| `migracao-postgresql` | dispensada pelo usuário (sem revisão de spec nem auditoria); `make test-all` e `make reproduce` verdes |
 
 Ressalvas ainda abertas, nenhuma obrigatória (ver `AUDITORIA_FINAL.md`, seção (e)):
 - R5 (Bronze): num clone, o notebook `01_bronze` mostra "Benchmark ainda não executado" (o JSON do benchmark não é versionado).
