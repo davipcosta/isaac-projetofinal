@@ -107,7 +107,7 @@ A seção Dados e ligações SHALL mostrar, para cada fonte do `config.yaml`, os
 
 #### Scenario: Entrada malformada no manifesto
 - **WHEN** uma entrada do manifesto não tem um dos campos `source_id`, `filename`, `format`, `size_bytes`, `collected_at_utc`, `sha256`, `url`, ou tem `size_bytes` não inteiro, ou uma fonte do `config.yaml` não tem arquivo no manifesto
-- **THEN** a entrada é omitida com um aviso que nomeia o arquivo, e o cartão da fonte sem arquivo diz que não há arquivo no manifesto, sem exceção
+- **THEN** a entrada é omitida com um aviso que cita a posição dela no manifesto (e o `filename`, quando houver), e o cartão da fonte sem arquivo diz que não há arquivo no manifesto, sem exceção
 
 #### Scenario: Diagrama fiel ao esquema
 - **WHEN** o diagrama de ligação é montado
@@ -175,4 +175,4 @@ O mapa da taxa pós-neonatal SHALL usar uma escala sequencial de rosa que começ
 
 #### Scenario: Mesma cor nas barras
 - **WHEN** as barras por quartil de H1 e H2 e as barras por grupo de H3 são montadas
-- **THEN** as barras da taxa pós-neonatal usam a cor rosa configurada, distinta do cinza dos municípios fora do filtro e da cor do contraste neonatal precoce, e as cores dos grupos de prestador (mapa de H3) vêm do `config.yaml` e nenhuma tem matiz HSL entre 300° e 350°
+- **THEN** as barras da taxa pós-neonatal usam a cor rosa configurada, distinta do cinza dos municípios fora do filtro e da cor do contraste neonatal precoce, e as cores dos grupos de prestador (mapa de H3) vêm do `config.yaml` e nenhuma tem matiz HSL entre 300° e 360° (pelo menos 30° de distância do rosa do desfecho, 330°)

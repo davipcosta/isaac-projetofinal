@@ -98,3 +98,78 @@
 
 Com o B1 resolvido, a spec fica ⚠️ **aprovada com ressalvas** (R1–R12). Destas, R1, R2, R3 e R7 devem entrar na spec ou
 no design antes da implementação; as demais podem ser aplicadas pelo `coder`/`tester` durante as tasks indicadas.
+
+## Re-revisão 1
+
+- **Data:** 2026-12-03. **Revisor:** reviewer. **Objeto:** commit `b5eb8bf` (proposal, design, tasks e delta da spec).
+  `openspec validate dashboard-apresentacao --strict` → `Change 'dashboard-apresentacao' is valid`.
+- **Veredito:** ❌ **reprovada**, com **1 bloqueio novo** (B2, de uma linha) e 7 ressalvas. O B1 e as ressalvas R1–R12
+  foram resolvidos.
+
+### Conferência de B1 e R1–R12
+
+| Item | Status | Evidência no commit |
+|---|---|---|
+| B1 | ✅ | D4: "`load_config` só resolve o caminho"; `data.carregar_conteudo` faz a validação e mostra aviso na tela; cenários "Pipeline independente dos textos do dashboard" e "Conteúdo ausente ou inválido"; tasks 1.2, 2.5 e 4.1 (caminhos absolutos nas fixtures) |
+| R1 | ✅ | Cenários de critério: "parte descritiva", Spearman na Análise seguinte, proibidas as palavras "confirmada", "refutada" e "significativo"; D6 item 5 (resultado nulo ou invertido = inconclusivo) |
+| R2 | ✅ | Cenário de H3 e D6: estritamente acima do **maior** dos outros dois, valores não arredondados, empate = não atendida; task 2.3 testa o empate |
+| R3 | ✅ | O cenário traz −0,48/+0,68 (H1) e −1,10/−0,80 (H2), "das contagens sem arredondar no meio" |
+| R4 | ✅ (spec) / ⚠️ (texto residual) | Spec: "campo … lido do `config.yaml`"; D4 também. D5 (linha 86) e a task 1.3 ainda põem "campo do código IBGE" no `conteudo.yaml` (ver RR2) |
+| R5 | ✅ | `ligacoes` em `conteudo.yaml` e cenário "Diagrama fiel ao esquema" contra os `CREATE TABLE` |
+| R6 | ✅ (com RR4) | Marcadores `{nome}` de conjunto fechado e cenário "Textos sem números da Gold digitados". Valores conferidos na Gold real: Q2 de água sem Belém = 3,0238 → 3,02; Q1 de esgoto sem Belém = 3,0427 → 3,04; SINISA 116; sem informação 28 |
+| R7 | ❌ (ver B2) | O cenário exige o cinza fora do filtro com S ≤ 10% e L pelo menos 5 pontos abaixo da 1ª cor rosa; a cor escolhida não cumpre |
+| R8 | ✅ (com RR6) | `cores.agua`/`fora`/`grupos` no config; H3 em duas figuras separadas; grupos sem matiz 300°–350° |
+| R9 | ✅ | "Fora de ordem" no cenário; teste "Barra de navegação" citado na task 3.1; `mode` exatamente `markers` |
+| R10 | ✅ (com RR7) | Leitor próprio, "nenhum módulo de `src.bronze` é importado" no cenário "Somente Gold"; cenário "Entrada malformada"; textos escapados |
+| R11 | ✅ | Task 3.8 (cache) e task 4.3 (tempo de rerun registrado em `lauda/05` e `lauda/09`) |
+| R12 | ✅ | Requisito ADDED "Arquivos lidos fora da Gold" com lista fechada e cenário |
+
+### Bloqueio (❌)
+
+2. **B2 — A cor do cinza "fora do filtro" escolhida no design viola o cenário da própria spec.** O cenário "Escala rosa
+   do mapa" exige que o cinza dos municípios fora do filtro tenha **saturação HSL ≤ 10%**. D8 e as tasks 1.1/3.7 fixam
+   `#CED4DA` dizendo "S ≈ 10%", mas o valor real é **S = 14,0%** (H 210°, L 83,1%;
+   `colorsys.rgb_to_hls` sobre (206, 212, 218)). Um teste escrito pela spec falha com a cor do design, e o `coder` teria
+   de divergir de um dos dois. A parte de luminosidade passa (83,1% contra 90,4% de `#F7D6E6`, 7,3 pontos abaixo).
+   **O que mudar (uma das duas):**
+   - trocar a cor por um cinza neutro que cumpra os dois limites, por exemplo `#D3D3D3` (S 0%, L 82,7%);
+   - ou subir o limite do cenário para S ≤ 15%, mantendo `#CED4DA`.
+
+   Corrigir também o "S ≈ 10%" do D8.
+
+### Ressalvas (⚠️) restantes — texto desatualizado e reforço de testes
+
+| # | Ressalva | Ação exigida |
+|---|---|---|
+| RR1 | D8, última frase, ainda diz "distinto do cinza-claro `#E5E8EB` dos municípios fora do filtro", o que contradiz `cores.fora`. | Trocar pela cor de `cores.fora` (depois do B2). |
+| RR2 | D5 (linha 86: "campo do código IBGE, uso no projeto e municípios cobertos de `conteudo.yaml`" e o "28 sem informação" das Regras de ligação) e a task 1.3 ("por fonte: campo do código IBGE, … municípios cobertos") contradizem a spec (campo lido do config; 116/28 calculados da Gold). | Em D5 e na task 1.3, deixar no `conteudo.yaml` só o "uso no projeto". O campo vem do config, e cobertura e "sem informação" entram por marcador. |
+| RR3 | Riscos do design (linha 158): "um teste confere que os números citados em `conteudo.yaml` existem na Gold" descreve o mecanismo antigo. | Trocar por "o texto usa marcadores `{nome}`; teste 'Textos sem números da Gold digitados'". |
+| RR4 | O teste descrito em D4 (regex `\d+,\d+` e separador de milhar) é mais fraco que o cenário ("nem contagens da Gold"): deixa passar inteiros soltos como 28, 116, 144, 51 ou 36. | O teste deve rejeitar **todo** número no `conteudo.yaml` fora de uma lista explícita de permitidos (anos 2021–2023, 2022, 2033, nº da Lei 14.026/2020, percentuais da meta 99/90). |
+| RR5 | `str.format_map` aceita `{nome.atributo}` e `{nome[0]}`. | `carregar_conteudo` valida os campos com `string.Formatter().parse` e só aceita nomes simples do conjunto fechado, sem atributo, índice ou especificador de conversão. Cobrir com teste. |
+| RR6 | A faixa 300°–350° proibida para `cores.grupos` deixa passar tons rosados no limite: o rosa da paleta `Safe`, `rgb(204,102,119)`, tem matiz 350,0°. | Exigir distância de matiz ≥ 30° do desfecho (330°), ou seja, proibir 300°–360°, ou checar saturação baixa para tons nessa faixa. |
+| RR7 | "Entrada malformada": a entrada sem `filename` não tem arquivo para nomear. | O aviso nomeia o `filename` ou, na falta dele, a posição da entrada no manifesto. |
+
+### Veredito da re-revisão 1
+
+❌ **Reprovada**, só pelo **B2**: o cinza `#CED4DA` tem S = 14% e o cenário exige S ≤ 10%. É uma correção de uma linha
+(cor ou limite) e não exige nova rodada completa. Com o B2 corrigido, a spec fica ⚠️ **aprovada com ressalvas**
+(RR1–RR7). RR1–RR3 são ajustes de texto do design e das tasks; RR4–RR7 entram nos testes das tasks 1.3, 2.1, 2.5 e 3.7.
+
+## Correções pós re-revisão 1 (orquestrador, 2026-12-03)
+
+O revisor declarou na re-revisão 1 que, corrigido o B2, a spec fica ⚠️ aprovada com ressalvas. Correções aplicadas:
+
+| Item | Correção |
+|---|---|
+| B2 | `cores.fora` = `#D3D3D3` (S 0%, L 82,7%; 7,7 pontos abaixo dos 90,4% de `#F7D6E6`) em D8 e nas tasks 1.1 e 3.7; "S ≈ 10%" removido. |
+| RR1 | D8 cita `cores.fora` no lugar de `#E5E8EB`. |
+| RR2 | D5 e task 1.3: campo do código IBGE do config, municípios cobertos e n "sem informação" da Gold; no `conteudo.yaml` só o uso no projeto. |
+| RR3 | Riscos do design apontam para os marcadores e o teste de números digitados. |
+| RR4 | D4: o teste rejeita todo número fora de uma lista explícita de permitidos. |
+| RR5 | D4: campos validados com `string.Formatter().parse`; só nomes simples do conjunto fechado. |
+| RR6 | Cenário "Mesma cor nas barras": grupos fora de 300°–360°. |
+| RR7 | Cenário "Entrada malformada": aviso cita a posição da entrada no manifesto. |
+
+`openspec validate dashboard-apresentacao --strict`: válida.
+
+**Veredito: ⚠️ aprovada com ressalvas** (sem ❌; ressalvas RR1–RR7 incorporadas). Liberada para o `coder`.

@@ -67,8 +67,11 @@ de `{id, rotulo, apresentador?}` com ids fixos `intro`, `dados`, `H1`, `H2`, `H3
 `data.py` (KPIs, Q4 − Q1, medianas, critério). Quando um ponto de leitura precisa citar um valor do Pará inteiro (ex.:
 "sem Belém a taxa do Q2 cai para 3,02"), o texto usa um marcador `{nome}` de um conjunto fechado
 (`data.marcadores(gold, config)` → dict, calculado sobre a Gold sem filtro: taxa de um quartil sem o maior município,
-cobertura do SINISA, n de cada grupo etc.) preenchido com `str.format_map`; marcador desconhecido = conteúdo inválido.
-Um teste garante que o YAML não tem números decimais (`\d+,\d+`) nem contagens com separador de milhar (revisão R6). Os códigos de categoria citados em "Como medimos" (6803/72144;
+cobertura do SINISA, n de cada grupo etc.) preenchido com `str.format_map`; antes, `string.Formatter().parse` valida que todo campo é um nome simples do
+conjunto fechado (sem `.atributo`, `[índice]`, conversão nem especificador de formato; RR5) — caso contrário, conteúdo
+inválido. Um teste rejeita **todo** número no texto do YAML fora de uma lista explícita de permitidos (anos 2020–2033,
+`14.026` da Lei, `99` e `90` das metas do Marco Legal, códigos SIDRA/categorias vindos do config não são digitados;
+RR4, revisão R6). Os códigos de categoria citados em "Como medimos" (6803/72144;
 6805/72113, 92858, 72114, 72115, 92861) e os campos do código IBGE de cada fonte (`id`, `properties.codarea`, `D1C`,
 `Codigo do IBGE`) são lidos do `config.yaml` (`sources`/`silver.*`), não digitados no YAML (R4).
 **Por quê:** CLAUDE.md centraliza configuração no `config.yaml`, mas parágrafos de apresentação incham o arquivo de
@@ -83,15 +86,15 @@ coletor e bibliotecas de rede; R10) — lê `paths.bronze/manifest.json` (só le
 ordenado por fonte e arquivo, mais a lista de avisos (entrada malformada omitida e nomeada; fonte sem arquivo). Erro de
 leitura ou JSON inválido vira tabela vazia + aviso na tela (sem exceção). URL, nome e sha256 vão para a tela só via
 `st.dataframe`/`st.column_config.LinkColumn` ou `html.escape`, nunca como HTML cru. Cada fonte vira um
-cartão (órgão, descrição e página de `config.sources`; campo do código IBGE, uso no projeto e municípios cobertos de
-`conteudo.yaml`; tabela dos arquivos). O total de bytes e de arquivos aparece em KPIs. O diagrama de ligação é um DOT
+cartão (órgão, descrição e página de `config.sources`; campo do código IBGE lido do `config.yaml`; municípios cobertos calculados da Gold; só o "uso no
+projeto" vem de `conteudo.yaml`; tabela dos arquivos). O total de bytes e de arquivos aparece em KPIs. O diagrama de ligação é um DOT
 montado em `data.py` (função pura, testável) e exibido com `st.graphviz_chart`: fontes → tabelas da Silver → tabelas da
 Gold, com a aresta rotulada pela chave `cod_municipio`. O mapeamento fonte → tabelas da Silver → tabelas da Gold é um
 dado declarado em `conteudo.yaml` (`ligacoes`), e um teste confere cada tabela citada contra os `CREATE TABLE` de
 `src/silver/schema.sql` e `src/gold/schema.sql` e cada fonte contra `config.sources` (R5). A cobertura do SINISA (116)
 e o n "Sem informação" (28) vêm da Gold (contagem por grupo), não do texto. Abaixo, um cartão "Regras de ligação" (soma 2021+2022+2023,
-`"-"` = 0, categorias-folha do Censo, precário = 5 categorias, grupos do SINISA por natureza jurídica, 28 sem
-informação) com texto de `conteudo.yaml`. **Por quê `st.graphviz_chart`:** o Streamlit já embute o renderizador no
+`"-"` = 0, categorias-folha do Censo, precário = 5 categorias, grupos do SINISA por natureza jurídica, n "sem
+informação" por marcador calculado da Gold) com texto de `conteudo.yaml`. **Por quê `st.graphviz_chart`:** o Streamlit já embute o renderizador no
 front-end (sem rede, sem dependência nova). **Alternativa rejeitada:** imagem estática do diagrama (desatualiza
 silenciosamente) ou consultar o esquema `silver` para contagens (quebra "somente Gold").
 
@@ -136,12 +139,12 @@ regra do professor e já era quase verdade; uma checagem automática impede regr
 mínimo 2), validada no `load_config`. A taxa pós-neonatal usa a escala rosa do Bootstrap
 `["#F7D6E6", "#EFADCE", "#E685B5", "#DE5C9D", "#D63384"]` (pink-100 → pink-500; começa em rosa-claro, L ≈ 90%,
 S ≈ 67%). Para não confundir o rosa-claro com "fora do filtro" (R7), o cinza dos municípios fora do filtro passa a
-`#CED4DA` (gray-400 do Bootstrap, S ≈ 10%, L ≈ 83%) e as barras do ranking ganham contorno de 1 px na cor do desfecho. O recorte
+`#D3D3D3` (cinza neutro, S = 0%, L ≈ 82,7%; o gray-400 `#CED4DA` do Bootstrap foi descartado por ter S = 14%, revisão B2) e as barras do ranking ganham contorno de 1 px na cor do desfecho. O recorte
 `escala_inicio` deixa de se aplicar às escalas em lista (elas já começam visíveis; aplicar o recorte apagaria o
 rosa-claro pedido) e continua valendo para as escalas nomeadas. `COR_POS` vira a cor do desfecho configurada
-(`dashboard.cores.desfecho = "#D63384"`; também `cores.agua = "#0D6EFD"`, `cores.fora = "#CED4DA"` e `cores.grupos`,
+(`dashboard.cores.desfecho = "#D63384"`; também `cores.agua = "#0D6EFD"`, `cores.fora = "#D3D3D3"` e `cores.grupos`,
 uma cor sem rosa por grupo), usada nas barras, na dispersão e no destaque da ficha; o contraste neonatal
-precoce passa a `#6C757D` (secondary do Bootstrap), distinto do cinza-claro `#E5E8EB` dos municípios fora do filtro.
+precoce passa a `#6C757D` (secondary do Bootstrap), distinto do cinza `cores.fora` dos municípios fora do filtro.
 
 ### D9. Ranking e Ficha
 O ranking fica na Introdução, ao lado do mapa panorama (mesma métrica). Ficha e tabela vão para a seção Municípios sem
@@ -154,8 +157,8 @@ Dados e ligações; o rodapé (fontes resumidas + hash atual × referência) con
   `data-testid` estáveis e versão do Streamlit fixada em `requirements.txt`; o visual degrada para o padrão, sem perda de
   conteúdo.
 - [Textos de leitura com números fixos podem divergir da Gold se a Bronze mudar] → só números calculados vão para KPIs
-  e critério; o texto fixo é marcado "Pará inteiro" e um teste confere que os números citados em `conteudo.yaml`
-  existem na Gold (ex.: Belém no quartil 2 de água).
+  e critério; valores citados nos textos entram por marcadores `{nome}` calculados da Gold sem filtro (marcados "Pará
+  inteiro"), e um teste rejeita números digitados no `conteudo.yaml` (D4).
 - [`st.graphviz_chart` renderiza no navegador; o `AppTest` só vê o DOT] → teste do DOT em `data.py` (nós e arestas) e
   verificação visual com Playwright na entrega.
 - [Sete mapas por execução (~673 KB de geometria cada, ≈ 4,7 MB a cada mudança de filtro)] → `st.cache_data` nas
