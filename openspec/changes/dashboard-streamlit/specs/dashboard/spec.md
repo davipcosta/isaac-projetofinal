@@ -8,15 +8,15 @@ município, com mapa coroplético do Pará.
 ## ADDED Requirements
 
 ### Requirement: Dashboard reexecutável sobre a Gold
-O comando `make dashboard` SHALL iniciar a aplicação Streamlit `src/dashboard/app.py`, que SHALL ler o banco de `paths.warehouse` do `config.yaml` em modo somente leitura e consultar apenas tabelas do esquema `gold`, sem requisições de rede e sem escrita.
+O comando `make dashboard` SHALL iniciar a aplicação Streamlit `src/dashboard/app.py`, que SHALL ler o banco de `paths.warehouse` do `config.yaml` em modo somente leitura e consultar apenas tabelas do esquema `gold`, sem requisições de rede e sem escrita. O caminho do `config.yaml` SHALL poder ser trocado (`app.main(config_path)`).
 
 #### Scenario: Renderização sem erro
-- **WHEN** o app é executado com `streamlit.testing.v1.AppTest` depois de `make run`
+- **WHEN** o app é executado com `streamlit.testing.v1.AppTest.from_function` sobre uma Gold sintética (e, marcado `integration`, sobre a Gold real)
 - **THEN** ele renderiza sem exceção e mostra os KPIs, o mapa, as abas H1, H2 e H3 e a tabela de municípios
 
 #### Scenario: Somente Gold
 - **WHEN** o código de `src/dashboard/` é inspecionado
-- **THEN** toda consulta SQL referencia apenas tabelas `gold.*`, a conexão é aberta com `read_only=True` e não há bibliotecas de rede nem comandos de escrita
+- **THEN** toda consulta SQL referencia apenas tabelas `gold.*`, a conexão é aberta com `read_only=True` e fechada depois da leitura, não há bibliotecas de rede nem comandos de escrita, o mapa não usa `choropleth_map`/`mapbox`, e `.streamlit/config.toml` desliga a telemetria e escuta só em `localhost`
 
 #### Scenario: Banco ausente
 - **WHEN** o app é executado com `paths.warehouse` apontando para um arquivo inexistente ou sem esquema `gold`
@@ -27,11 +27,11 @@ As taxas agregadas do dashboard SHALL ser calculadas como Σóbitos/Σnascidos v
 
 #### Scenario: KPIs do Pará
 - **WHEN** os KPIs são calculados sem filtros sobre a Gold da Bronze versionada
-- **THEN** mostram 371.017 nascidos vivos, 1.087 óbitos pós-neonatais, taxa pós-neonatal 2,93 e taxa neonatal precoce 3,97
+- **THEN** mostram 371.017 nascidos vivos, 1.087 óbitos pós-neonatais, taxa pós-neonatal 2,93 e taxa neonatal precoce 3,97, iguais a `resumo_uf` de `gold_qualidade.json`
 
 #### Scenario: Taxas por quartil e por grupo
 - **WHEN** as taxas agregadas por quartil de cada exposição e por grupo de prestador são calculadas sem filtros
-- **THEN** coincidem com as do relatório da Gold e de `lauda/08` (ex.: água Q1 3,03 e Q4 2,56; esgoto Q1 3,34 e Q4 2,24; COSANPA 2,91)
+- **THEN** coincidem com as tabelas de H1, H2 e H3 de `lauda/08_resultados_gold.md` (ex.: água Q1 3,03 e Q4 2,56; esgoto Q1 3,34 e Q4 2,24; COSANPA 2,91)
 
 #### Scenario: Filtro não altera a Gold
 - **WHEN** o usuário aplica o filtro de grupo de prestador ou de mínimo de nascidos vivos
@@ -54,15 +54,15 @@ O dashboard SHALL apresentar KPIs do Pará, filtros de grupo de prestador e de m
 
 #### Scenario: Download da tabela
 - **WHEN** o usuário baixa a tabela filtrada
-- **THEN** o CSV tem uma linha por município selecionado e as colunas da tabela exibida
+- **THEN** o CSV tem uma linha por município selecionado e as colunas da tabela exibida, sem a coluna de geometria
 
 ### Requirement: Leitura descritiva
-O dashboard SHALL NOT executar testes estatísticos, ajustar modelos nem desenhar linhas de tendência, e SHALL exibir o aviso de que as taxas são registradas (sub-registro do Registro Civil) e, em cada aba de hipótese, a análise que viria em seguida, conforme `lauda/08_resultados_gold.md`.
+O dashboard SHALL NOT executar testes estatísticos, ajustar modelos, calcular correlações, recalcular quartis ou grupos nem desenhar linhas de tendência, e SHALL exibir o aviso de que as taxas são registradas (sub-registro do Registro Civil) e, em cada aba de hipótese, a análise que viria em seguida, conforme `lauda/08_resultados_gold.md`.
 
 #### Scenario: Sem inferência
 - **WHEN** o código de `src/dashboard/` é inspecionado
-- **THEN** não há chamadas a bibliotecas de testes estatísticos ou modelos (ex.: `scipy.stats`, `statsmodels`, `sklearn`) nem opções de linha de tendência do Plotly
+- **THEN** não há chamadas a bibliotecas de testes estatísticos ou modelos (ex.: `scipy.stats`, `statsmodels`, `sklearn`), nem `.corr(`, `np.corrcoef`, `numpy.polyfit`, `qcut`/`NTILE`, nem a opção `trendline` do Plotly
 
 #### Scenario: Aviso e análise seguinte
 - **WHEN** o app é renderizado
-- **THEN** aparece o aviso sobre taxas registradas e sub-registro, e cada aba H1, H2 e H3 mostra o texto "Análise seguinte"
+- **THEN** aparece o aviso sobre taxas registradas e sub-registro, e cada aba H1, H2 e H3 mostra o texto "Análise seguinte" extraído de `lauda/08_resultados_gold.md`, não vazio
