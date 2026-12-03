@@ -121,3 +121,25 @@ coluna usada e documentada, números do dashboard iguais à Gold, a `lauda/08` e
 o tester) e de **B2** (cenário "Geometria inválida" não cumprido para `NaN`/`Infinity`; correção de uma linha ou
 ajuste formal do cenário). Re-auditoria após o tester entregar a suíte e o coder resolver B2; R2–R6 podem ser
 resolvidas na mesma rodada.
+
+## Fechamento (orquestrador, 2026-12-03) — re-auditoria dispensada pelo usuário
+
+**Esta seção não é um veredito do reviewer.** O usuário dispensou a re-auditoria pelo reviewer, para economizar. O
+orquestrador conferiu os dois bloqueantes e as ressalvas com os comandos abaixo; a decisão de arquivar com base nesta
+conferência é do usuário.
+
+| Item | Situação | Evidência |
+|---|---|---|
+| B1 — suíte de aceitação | Resolvido | 329 testes novos (`test_bronze_malha`, `test_silver_geometria`, `test_gold_geometria`, `test_dashboard_data`, `test_dashboard_app`, `test_dashboard_config`, `integration/test_dashboard_real`); `make test` 1253 passed / 2 skipped; integração 95 passed (inclui clone novo); cobertura `src/` 99 %, `data.py` e `readers/malha.py` 100 %; detalhes em `lauda/07_testes.md` |
+| B2 — NaN/Infinity nomeiam o município | Resolvido (opção a) | commit `edb7887`; `pytest tests/test_silver_geometria.py -k "nan or infinit or nao_finit"`: 14 passed; decisão 54 de `lauda/09` atualizada |
+| R2 — `RecursionError` | Resolvido | `MalhaFormatError` no leitor e `StructureError` na Bronze, com testes |
+| R3 — cálculos no `app.py` | Resolvido | `municipios_por_grupo`, `faixa_metrica`, `diferenca_para` em `data.py`, com testes |
+| R4 — paleta | Resolvido | neonatal precoce em `Teal`; `dashboard.escala_inicio = 0.3` validado em [0, 1) |
+| R5 — contagens antigas | Resolvido | `lauda/05` (13 tabelas) e `lauda/07` atualizados; teste renomeado para `..._11_arquivos_do_plano` |
+| R6 — testes citados em `tasks.md` | Resolvido | cada cenário tem ao menos um teste com o nome do cenário (tester) |
+
+Também: `make reproduce` → "Reprodução idêntica" (`f9bc7e65…b014f`); `openspec validate dashboard-streamlit --strict`
+válido. Ressalva aberta, opcional: o título do ranking "Menores valores" fica cortado no fim (só visual).
+
+**Situação final: ⚠️ sem ❌** (bloqueantes resolvidos e conferidos pelo orquestrador; sem re-auditoria do reviewer,
+por decisão do usuário).

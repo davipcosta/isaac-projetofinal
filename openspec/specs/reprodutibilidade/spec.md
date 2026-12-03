@@ -80,7 +80,7 @@ O alvo `make all` SHALL executar o pipeline e, em seguida, os notebooks de camad
 
 #### Scenario: Clone novo reproduz a referência
 - **WHEN** o repositório é clonado num diretório temporário e lá se rodam `make setup`, `make all` e `make reproduce`
-- **THEN** a Bronze é pulada (10 pulados, 0 requisições às fontes) e o hash global é igual ao de `lauda/reproducao.json`
+- **THEN** a Bronze é pulada (11 pulados, 0 requisições às fontes) e o hash global é igual ao de `lauda/reproducao.json`
 
 ### Requirement: Conservação de totais de ponta a ponta
 Os totais SHALL ser iguais nas camadas, recalculados por testes que leem os JSON da Bronze só com a biblioteca padrão (tratando `-` como zero), com os códigos SIDRA como constantes do próprio teste, e sem importar `src.silver` nem `src.gold`: óbitos pós-neonatais, óbitos neonatais precoces e nascidos vivos (Bronze = Silver = Gold, no estado e por município) e domicílios do Censo (total SIDRA da Bronze = soma das folhas da Silver).
@@ -103,14 +103,14 @@ Os totais SHALL ser iguais nas camadas, recalculados por testes que leem os JSON
 
 #### Scenario: Contagens por camada
 - **WHEN** as tabelas são contadas após `make run`
-- **THEN** a Silver tem municipio 144, obito_infantil 1.296, nascido_vivo 432, prestador_agua 56, municipio_prestador_agua 117 e sinisa_atendimento_agua 116 linhas, e as tabelas da Gold têm as contagens fixadas na spec `camada-gold` (uma linha por município no fato e na dimensão de município)
+- **THEN** a Silver tem municipio 144, municipio_geometria 144, obito_infantil 1.296, nascido_vivo 432, prestador_agua 56, municipio_prestador_agua 117 e sinisa_atendimento_agua 116 linhas, e as tabelas da Gold têm as contagens fixadas na spec `camada-gold` (uma linha por município no fato e na dimensão de município)
 
 ### Requirement: Integridade e idempotência do pipeline completo
 Após `make run`, nenhuma FK declarada (lida de `duckdb_constraints()`) SHALL ter valor órfão e nenhuma PK SHALL ter duplicata, e uma segunda execução de silver e gold num warehouse temporário SHALL produzir as mesmas contagens por tabela e o mesmo hash global.
 
 #### Scenario: Integridade genérica
 - **WHEN** todas as FKs e PKs dos esquemas `silver` e `gold` são verificadas a partir do catálogo
-- **THEN** não há órfãos nem duplicatas, e o catálogo lista 12 PKs e 12 FKs na Silver e as PKs e FKs da Gold fixadas na spec `camada-gold` (nenhum dos esquemas passa com zero restrições)
+- **THEN** não há órfãos nem duplicatas, e o catálogo lista 13 PKs e 13 FKs na Silver e as PKs e FKs da Gold fixadas na spec `camada-gold` (nenhum dos esquemas passa com zero restrições)
 
 #### Scenario: Segunda execução de silver e gold
 - **WHEN** silver e gold são executadas duas vezes seguidas com `paths.warehouse`, `paths.reports` e `paths.logs` em diretório temporário, sobre a mesma Bronze

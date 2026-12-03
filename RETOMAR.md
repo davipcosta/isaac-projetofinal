@@ -1,11 +1,11 @@
 # Como retomar o projeto
 
-Estado em 2026-12-02 (sessão na web, claude.ai/code; branch `claude/bronze-ingestion-review-1pzl34` do repositório
+Estado em 2026-12-03 (sessão na web, claude.ai/code; branch `claude/bronze-ingestion-review-1pzl34` do repositório
 privado `davipcosta/isaac-projetofinal`).
 
 ## Onde paramos: projeto concluído
 
-As cinco changes OpenSpec estão **arquivadas** (`openspec/changes/archive/`); `openspec list` não mostra change ativa.
+As seis changes OpenSpec estão **arquivadas** (`openspec/changes/archive/`); `openspec list` não mostra change ativa.
 
 | Change | Auditoria |
 |---|---|
@@ -14,8 +14,10 @@ As cinco changes OpenSpec estão **arquivadas** (`openspec/changes/archive/`); `
 | `limpeza-silver` | ✅ (re-auditoria 1) `AUDITORIA_limpeza-silver.md` |
 | `agregacao-gold` | ⚠️ sem ❌ `AUDITORIA_agregacao-gold.md` (ressalvas resolvidas na change final) |
 | `testes-e-auditoria-final` | ⚠️ sem ❌ `AUDITORIA_FINAL.md` (auditoria do projeto inteiro + resumo final) |
+| `dashboard-streamlit` | ⚠️ sem ❌ `AUDITORIA_dashboard-streamlit.md` (❌ B1/B2 resolvidos; re-auditoria dispensada pelo usuário, conferência do orquestrador) |
 
 Ressalvas ainda abertas, nenhuma obrigatória (ver `AUDITORIA_FINAL.md`, seção (e)):
+- Dashboard: título do ranking "Menores valores" cortado no fim (só visual).
 - R5 (Bronze): num clone, o notebook `01_bronze` mostra "Benchmark ainda não executado" (o JSON do benchmark não é versionado).
 - W3: acrescentar a 3.ª medição do benchmark (1,26×, 95 % do teto de Amdahl) ao `lauda/06` e escrever a faixa como 1,26–1,64×.
 - Observação: validar no `load_config` se o componente de cada faixa de idade bate com `idade_min_dias`/`idade_max_dias`.
