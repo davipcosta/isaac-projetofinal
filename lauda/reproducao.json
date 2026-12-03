@@ -25,7 +25,7 @@
     "sinisa2023/SINISA_Resultados_Ref2023.zip": "1af66e823f534d5f2e513de5c4484cf5c12e8feb727ae602427af1a559bf9fea"
   },
   "fora_do_hash": {
-    "duckdb_versao": "2.0.1",
-    "gerado_em_utc": "2026-12-03T13:33:23Z"
+    "postgresql_versao": "16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)",
+    "gerado_em_utc": "2026-12-03T23:39:08Z"
   }
 }
