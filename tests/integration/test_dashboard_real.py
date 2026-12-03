@@ -9,6 +9,12 @@ Cenários das specs de `openspec/changes/dashboard-streamlit/specs/`:
   "Serialização canônica" (texto canônico e tipo Polygon/MultiPolygon na Silver real);
 - `camada-gold`: "Mapa no notebook" (cópia do `03_gold` executada: 144 contornos desenhados em cada painel).
 
+Change `dashboard-apresentacao` (`openspec/changes/dashboard-apresentacao/specs/dashboard/spec.md`): "Conteúdo da
+introdução", "Arquivos da Bronze listados" (11 arquivos, 7 fontes, 23.219.849 bytes), "Critério descritivo"
+(H1 −0,48/+0,68 e H2 −1,10/−0,80, "não atendida"), "Critério de H3" (59,01/2,91 · 38,02/2,99 · 59,62/3,13),
+"Textos sem números da Gold digitados" (marcadores 3,02/3,04, SINISA 116, sem informação 28), "Figuras renderizadas sem
+linhas" e "Somente leitura do manifesto" sobre o manifesto e os arquivos reais da Bronze (sha256 e mtime).
+
 Pulam com motivo claro se `data/warehouse.duckdb` ou os relatórios não existirem (rode `make run`).
 """
 
@@ -238,10 +244,11 @@ def test_dashboard__renderizacao_sem_erro__gold_real() -> None:
     at.run()
 
     assert not at.exception and not at.error
-    assert [(m.label, m.value) for m in at.metric][:5] == [
+    assert [(m.label, m.value) for m in at.tabs[0].metric] == [
         ("Municípios", "144"), ("Nascidos vivos", "371.017"), ("Óbitos pós-neonatais", "1.087"),
         ("Taxa pós-neonatal", "2,93"), ("Taxa neonatal precoce", "3,97")]
-    assert [t.label.split(" ·")[0] for t in at.tabs][:3] == ["H1", "H2", "H3"]
+    assert [t.label for t in at.tabs] == ["Introdução", "Dados e ligações", "H1 — Água", "H2 — Esgoto",
+                                          "H3 — Prestador de água", "Municípios"]
     figuras = [_decodifica(json.loads(el.proto.spec)) for el in at.get("plotly_chart")]
     mapa = next(f for f in figuras if any(t["type"] == "choropleth" for t in f["data"]))
     assert len([t for t in mapa["data"] if t["type"] == "choropleth"][-1]["geojson"]["features"]) == 144
@@ -268,7 +275,7 @@ def test_dashboard__renderizacao_sem_erro__gold_real() -> None:
     sel = data.filtrar(data.load_gold(BANCO).municipios, [1], 1000)
     assert (("Municípios selecionados", f"{len(sel)} de 144") in [(m.label, m.value) for m in at.metric])
     assert at.get("download_button")[0].proto.label == f"Baixar CSV ({len(sel)} municípios)"
-    assert [(m.label, m.value) for m in at.metric][:5][3] == ("Taxa pós-neonatal", "2,93")
+    assert [(m.label, m.value) for m in at.tabs[0].metric][3] == ("Taxa pós-neonatal", "2,93")  # Pará, sem filtro
     assert _sha(BANCO) == sha_antes
     assert fingerprint_of_warehouse(BANCO).hash_global == fp_antes == referencia
 
@@ -303,3 +310,151 @@ def test_camada_gold__mapa_no_notebook__144_contornos(tmp_path: Path) -> None:
     mapa = next(c for c in executado.cells if c.cell_type == "code" and "geometria_geojson" in c.source)
     assert any("image/png" in o.get("data", {}) for o in mapa.get("outputs", []))
     assert _sha(BANCO) == sha_antes
+
+
+# --- Change dashboard-apresentacao: seções da apresentação sobre a Gold e a Bronze reais --------------------------
+
+MANIFESTO_REAL = CONFIG.paths.bronze / "manifest.json"
+INTRO, DADOS, H1, H2, H3, MUNICIPIOS = range(6)
+PALAVRAS_PROIBIDAS = ("confirmad", "refutad", "significativ")
+
+
+def _sha_mtime(path: Path) -> tuple[str, int]:
+    return _sha(path), path.stat().st_mtime_ns
+
+
+def _bronze_real() -> dict[str, tuple[str, int]]:
+    return {str(p): _sha_mtime(p) for p in sorted(CONFIG.paths.bronze.rglob("*")) if p.is_file()}
+
+
+def _html(no: Any) -> str:
+    return "\n".join(m.value for m in no.markdown)
+
+
+def _metricas(no: Any) -> dict[str, str]:
+    return {m.label: m.value for m in no.metric}
+
+
+def _figura(no: Any, chave: str) -> dict[str, Any]:
+    achadas = [el for el in no.get("plotly_chart") if el.proto.id.endswith(f"-{chave}")]
+    assert len(achadas) == 1, chave
+    return _decodifica(json.loads(achadas[0].proto.spec))
+
+
+def _alerta_criterio(no: Any) -> str:
+    alertas = [m.value for m in no.markdown if "Parte descritiva do critério de lauda/01_objetivo_e_recorte.md" in m.value]
+    assert len(alertas) == 1
+    return alertas[0]
+
+
+@pytest.fixture(scope="module")
+def tela_real() -> Any:
+    """Uma renderização da Gold real, sem interação; o manifesto e a Bronze reais conferidos antes e depois."""
+    if not MANIFESTO_REAL.is_file():
+        pytest.skip(f"{MANIFESTO_REAL} não existe (rode `make run`)")
+    antes = _bronze_real()
+    at = AppTest.from_function(_app, args=(str(PROJECT_ROOT / "config.yaml"),), default_timeout=120)
+    at.run()
+    assert not at.exception and not at.error
+    yield at
+    assert _bronze_real() == antes
+
+
+def test_dashboard__conteudo_da_introducao__gold_real(tela_real: Any) -> None:
+    intro = tela_real.tabs[INTRO]
+    pagina = _html(intro)
+    assert _metricas(intro) == {"Municípios": "144", "Nascidos vivos": "371.017", "Óbitos pós-neonatais": "1.087",
+                                "Taxa pós-neonatal": "2,93", "Taxa neonatal precoce": "3,97"}
+    assert CONFIG.dashboard.pergunta.split(",")[0] in pagina  # a pergunta central do config.yaml
+    for h, apresentador in (("H1", "Ramon Silva de Souza"), ("H2", "Thiago Gomes Beltrão Pamplona"),
+                            ("H3", "Davi Pimentel Costa")):
+        assert CONFIG.dashboard.hipoteses[h][:40] in pagina.replace("&quot;", '"')
+        assert f'<div class="card-footer">Apresenta: {apresentador}</div>' in pagina
+    mapa = [t for t in _figura(intro, "mapa")["data"] if t["type"] == "choropleth"][-1]
+    assert len(mapa["geojson"]["features"]) == 144
+    assert any("sub-registro" in w.value for w in intro.warning)
+    assert "Apresenta: Rafael da Cruz Diniz" in intro.markdown[0].value
+    assert "Apresenta: Rafael da Cruz Diniz" in tela_real.tabs[DADOS].markdown[0].value
+
+
+def test_dashboard__arquivos_da_bronze_listados__na_tela_real(tela_real: Any) -> None:
+    manifesto = json.loads(MANIFESTO_REAL.read_text(encoding="utf-8"))
+    aba = tela_real.tabs[DADOS]
+    metricas = _metricas(aba)
+
+    assert (metricas["Fontes"], metricas["Arquivos brutos"], metricas["Tamanho total (bytes)"]) == (
+        "7", "11", "23.219.849")
+    assert sum(e["size_bytes"] for e in manifesto) == 23_219_849 and len(manifesto) == 11
+    tabelas = [df.value for df in aba.dataframe if "Arquivo" in df.value.columns]
+    assert sorted(a for t in tabelas for a in t["Arquivo"]) == sorted(e["filename"] for e in manifesto)
+    assert not aba.warning  # manifesto real íntegro: nenhuma entrada omitida
+    chave = next(df.value for df in aba.dataframe if "Campo do código IBGE" in df.value.columns)
+    cobertos = dict(zip(chave["Fonte"], chave["Municípios cobertos"]))
+    assert cobertos["sinisa2023"] == "116 de 144"
+    assert {v for f, v in cobertos.items() if f != "sinisa2023"} == {"144 de 144"}
+    dot = aba.get("graphviz_chart")[0].proto.spec
+    assert 'label="Codigo do IBGE → cod_municipio"' in dot and 'label="D1C → cod_municipio"' in dot
+
+
+@pytest.mark.parametrize("aba, dif_pos, dif_pre", [(H1, "−0,48", "+0,68"), (H2, "−1,10", "−0,80")],
+                         ids=["H1", "H2"])
+def test_dashboard__criterio_descritivo__gold_real(tela_real: Any, aba: int, dif_pos: str, dif_pre: str) -> None:
+    secao = tela_real.tabs[aba]
+    alerta = _alerta_criterio(secao)
+
+    assert 'class="alert alert-secondary"' in alerta
+    assert "não atendida — hipótese não sustentada descritivamente" in alerta
+    assert f"Q4 − Q1 pós-neonatal: <b>{dif_pos}</b> · Q4 − Q1 neonatal precoce: <b>{dif_pre}</b>" in alerta
+    assert "Avaliado sobre os 144 municípios do Pará (sem filtro)." in alerta
+    metricas = _metricas(secao)
+    assert (metricas["Q4 − Q1, taxa pós-neonatal"], metricas["Q4 − Q1, taxa neonatal precoce"]) == (dif_pos, dif_pre)
+    texto = (_html(secao) + "".join(i.value for i in secao.info)).lower()
+    assert not any(p in texto for p in PALAVRAS_PROIBIDAS)
+
+
+def test_dashboard__criterio_de_h3__gold_real(tela_real: Any) -> None:
+    secao = tela_real.tabs[H3]
+    alerta = _alerta_criterio(secao)
+
+    assert "não atendida — hipótese não sustentada descritivamente" in alerta
+    for linha in ("Companhia estadual (COSANPA): mediana <b>59,01</b> % · taxa <b>2,91</b>",
+                  "Serviço municipal: mediana <b>38,02</b> % · taxa <b>2,99</b>",
+                  "Empresa privada: mediana <b>59,62</b> % · taxa <b>3,13</b>"):
+        assert linha in alerta, linha
+    metricas = _metricas(secao)
+    assert metricas["Taxa pós-neonatal — Companhia estadual (COSANPA)"] == "2,91"
+    assert metricas["Maior taxa entre os outros"] == "3,13"  # Empresa privada
+    assert metricas["Maior mediana entre os outros"] == "59,62"
+    assert not any(p in _html(secao).lower() for p in PALAVRAS_PROIBIDAS)
+
+
+def test_dashboard__textos_sem_numeros_da_gold_digitados__marcadores_reais(gold: data.GoldData,
+                                                                           tela_real: Any) -> None:
+    valores = data.marcadores(gold, CONFIG)
+    assert (valores["agua_taxa_quartil_maior_sem_ele"], valores["esgoto_taxa_quartil_maior_sem_ele"]) == ("3,02", "3,04")
+    assert (valores["maior_municipio"], valores["maior_municipio_taxa_pos"]) == ("Belém", "4,28")
+    assert (valores["sinisa_cobertos"], valores["sem_informacao"], valores["mais_de_um"]) == ("116", "28", "1")
+    lauda = LAUDA_08.read_text(encoding="utf-8")
+    assert "Sem Belém a taxa do Q2 cai para 3,02" in lauda and "sem Belém a taxa do Q1 cai para 3,04" in lauda
+    h1 = " ".join(_html(tela_real.tabs[H1]).split())
+    assert "para 3,02" in h1 and "{" not in h1.replace("{ ", "")
+
+
+def test_dashboard__figuras_renderizadas_sem_linhas__gold_real(tela_real: Any) -> None:
+    figuras = [_decodifica(json.loads(el.proto.spec)) for el in tela_real.get("plotly_chart")]
+    assert len(figuras) == 15
+    for figura in figuras:
+        assert not figura["layout"].get("shapes") and "yaxis2" not in figura["layout"]
+        for traco in figura["data"]:
+            assert traco.get("type") in {"choropleth", "bar", "scatter"}
+            if traco["type"] == "scatter":
+                assert traco.get("mode") == "markers"
+
+
+def test_dashboard__somente_leitura_do_manifesto__real(tela_real: Any) -> None:
+    antes = _bronze_real()
+    at = AppTest.from_function(_app, args=(str(PROJECT_ROOT / "config.yaml"),), default_timeout=120)
+    at.run()
+    at.multiselect(key="filtro_grupos").set_value([1, 2]).run()
+    assert not at.exception
+    assert _bronze_real() == antes and MANIFESTO_REAL.is_file()

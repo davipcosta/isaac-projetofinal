@@ -6,6 +6,16 @@ grupo", "Filtro não altera a Gold" (parte das funções: filtro só escolhe lin
 "Mapa com os 144 municípios", "Ficha do município", "Download da tabela", "Aviso e análise seguinte" (extração do texto
 de `lauda/08`) e, de "Somente Gold"/"Renderização sem erro", a leitura somente leitura com a conexão fechada.
 
+Change `dashboard-apresentacao` (spec `openspec/changes/dashboard-apresentacao/specs/dashboard/spec.md`), na
+segunda metade do arquivo: "Arquivos da Bronze listados" (manifesto versionado: 11 arquivos, 7 fontes, 23.219.849
+bytes), "Somente leitura do manifesto", "Manifesto ausente ou inválido", "Entrada malformada no manifesto", "Ligação
+pelas chaves", "Diagrama fiel ao esquema" (contra os `CREATE TABLE` de `src/silver/schema.sql` e `src/gold/schema.sql`),
+"Critério descritivo…", "Critério de H3" e "Critério com filtros" (funções `criterio_*`: atendido, não atendido, empate,
+valores não arredondados, quartil/grupo vazio → indisponível), "Como medimos com as categorias da fonte" (lidas do
+config), "Conteúdo ausente ou inválido" (`carregar_conteudo`: arquivo ausente, YAML inválido, chave faltando, texto
+vazio, marcador desconhecido, `{nome.attr}`, `{nome[0]}`, conversão e formato) e "Textos sem números da Gold
+digitados" (todo número do `conteudo.yaml` fora da lista de permitidos; marcadores do conjunto fechado).
+
 Oráculo independente: as somas e taxas esperadas saem das definições `Mun` (frações exatas, arredondamento meio para
 cima no fim), não de `src.dashboard`. Quartis e grupos esperados são os **gravados pela Gold** (o dashboard não os
 recalcula, por definição).
@@ -19,7 +29,9 @@ import hashlib
 import io
 import json
 import math
+import re
 import statistics
+from collections.abc import Callable, Iterator
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -27,16 +39,20 @@ from typing import Any
 import duckdb
 import pandas as pd
 import pytest
+import yaml
 
+from src.config import Config, load_config
 from src.dashboard import data
 from src.gold.fingerprint import fingerprint_of_warehouse
 from src.utils.db import fetch_dicts
+from tests.conftest import PROJECT_ROOT
 from tests.dashboard_support import (
     LAUDA_08,
     DashboardEnv,
     build_dashboard_env,
     half_up,
     muns_144,
+    muns_gradiente,
     muns_sinteticos,
     somas,
     taxa,
@@ -653,3 +669,811 @@ def test_faixa_metrica(gold: data.GoldData, grupos: list[int] | None, coluna: st
 )
 def test_diferenca_para(valor: float | None, referencia: float | None, esperado: float | None) -> None:
     assert data.diferenca_para(valor, referencia) == esperado
+
+
+# =================================================================================================================
+# Change `dashboard-apresentacao` (spec `openspec/changes/dashboard-apresentacao/specs/dashboard/spec.md`)
+# =================================================================================================================
+
+PROJETO = load_config(PROJECT_ROOT / "config.yaml")
+"""Config do projeto (só leitura): fontes, regras da Silver/Gold e o `conteudo.yaml` versionado."""
+
+MANIFESTO_REAL: Path = PROJECT_ROOT / "data" / "bronze" / "manifest.json"
+"""Manifesto versionado da Bronze (11 arquivos, 7 fontes)."""
+
+
+def _sha_mtime(path: Path) -> tuple[str, int]:
+    return hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
+
+
+def _ptbr(valor: float, casas: int = 2) -> str:
+    """Formatação pt-BR escrita aqui (oráculo independente de `data.fmt_num`)."""
+    return f"{valor:,.{casas}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _config_com_bronze(env: DashboardEnv, tmp_path: Path, manifesto: Any) -> Config:
+    """Config do ambiente com `paths.bronze` numa pasta nova com o manifesto dado (`None` = sem manifesto)."""
+    texto = env.config_path.read_text(encoding="utf-8").replace(str(env.config.paths.bronze), str(tmp_path / "b"))
+    assert str(tmp_path / "b") in texto
+    (tmp_path / "b").mkdir(parents=True)
+    if isinstance(manifesto, bytes):
+        (tmp_path / "b" / "manifest.json").write_bytes(manifesto)
+    elif manifesto is not None:
+        (tmp_path / "b" / "manifest.json").write_text(json.dumps(manifesto), encoding="utf-8")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(texto, encoding="utf-8")
+    return load_config(cfg)
+
+
+# --- Arquivos da Bronze listados / Somente leitura do manifesto -------------------------------------------------
+
+
+def test_dashboard__arquivos_da_bronze_listados__manifesto_versionado() -> None:
+    documento = json.loads(MANIFESTO_REAL.read_text(encoding="utf-8"))
+    antes = _sha_mtime(MANIFESTO_REAL)
+    arquivos_antes = {p: _sha_mtime(p) for p in MANIFESTO_REAL.parent.rglob("*") if p.is_file()}
+
+    tabela, avisos = data.arquivos_bronze(PROJETO)
+
+    assert avisos == []
+    assert len(tabela) == 11 and tabela["source_id"].nunique() == 7
+    assert set(tabela["source_id"]) == {s.id for s in PROJETO.sources}
+    assert int(tabela["size_bytes"].sum()) == sum(e["size_bytes"] for e in documento) == 23_219_849
+    assert data.fmt_int(int(tabela["size_bytes"].sum())) == "23.219.849"
+    assert list(tabela.columns) == list(data.CAMPOS_MANIFESTO)
+    pares = list(zip(tabela["source_id"], tabela["filename"]))
+    assert pares == sorted(pares)  # ordenado por fonte e arquivo
+    por_fonte = tabela.groupby("source_id").size().to_dict()
+    assert por_fonte["rc_obitos"] == por_fonte["rc_nascidos"] == 3 and sum(por_fonte.values()) == 11
+    # os valores são os do manifesto, sem transformação
+    esperado = {(e["source_id"], e["filename"]): {c: e[c] for c in data.CAMPOS_MANIFESTO} for e in documento}
+    for linha in tabela.to_dict("records"):
+        assert linha == esperado[(linha["source_id"], linha["filename"])]
+    # somente leitura: manifesto e arquivos da Bronze intactos (sha256 e mtime)
+    assert _sha_mtime(MANIFESTO_REAL) == antes
+    assert {p: _sha_mtime(p) for p in MANIFESTO_REAL.parent.rglob("*") if p.is_file()} == arquivos_antes
+
+
+def test_arquivos_bronze_do_manifesto_sintetico(env: DashboardEnv) -> None:
+    tabela, avisos = data.arquivos_bronze(env.config)
+
+    assert avisos == [] and len(tabela) == len(env.manifesto) == 11
+    assert int(tabela["size_bytes"].sum()) == sum(e["size_bytes"] for e in env.manifesto) == 66_077
+
+
+def test_arquivos_bronze_nao_importa_o_coletor() -> None:
+    """Leitor próprio (ressalva R10): `data.py` não importa `src.bronze` (que traz o coletor e o `requests`)."""
+    import subprocess
+    import sys
+
+    codigo = ("import sys, src.dashboard.data; "
+              "print(sorted(m for m in sys.modules if m.startswith(('src.bronze', 'requests', 'urllib3'))))")
+    saida = subprocess.run([sys.executable, "-c", codigo], cwd=PROJECT_ROOT, capture_output=True, text=True,
+                           check=True, timeout=120)
+    assert saida.stdout.strip() == "[]", saida.stdout
+
+
+# --- Manifesto ausente ou inválido ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "manifesto, trecho",
+    [(None, "não pôde ser lido"), (b"{ isto nao e json", "não pôde ser lido"), (b"", "não pôde ser lido"),
+     (b"\xff\xfe\x00latin", "não pôde ser lido"), ({"files": []}, "não é uma lista"), ("texto", "não é uma lista"),
+     (42, "não é uma lista"), (b"null", "não é uma lista")],
+    ids=["ausente", "json_invalido", "vazio", "nao_utf8", "objeto", "string", "numero", "null"],
+)
+def test_dashboard__manifesto_ausente_ou_invalido(env: DashboardEnv, tmp_path: Path, manifesto: Any,
+                                                  trecho: str, caplog: pytest.LogCaptureFixture) -> None:
+    config = _config_com_bronze(env, tmp_path, manifesto)
+    pasta = config.paths.bronze
+    antes = {p.name: _sha_mtime(p) for p in pasta.iterdir()}
+
+    tabela, avisos = data.arquivos_bronze(config)
+
+    assert tabela.empty and list(tabela.columns) == list(data.CAMPOS_MANIFESTO)
+    assert int(tabela["size_bytes"].sum()) == 0
+    assert len(avisos) == 1 and "manifest.json" in avisos[0] and trecho in avisos[0]
+    assert any("manifesto da Bronze" in r.getMessage() for r in caplog.records)  # também no log
+    assert {p.name: _sha_mtime(p) for p in pasta.iterdir()} == antes  # nada gravado
+
+
+# --- Entrada malformada no manifesto ----------------------------------------------------------------------------
+
+
+def _entradas(env: DashboardEnv) -> list[dict[str, Any]]:
+    return copy.deepcopy(env.manifesto)
+
+
+@pytest.mark.parametrize("campo", list(data.CAMPOS_MANIFESTO))
+def test_dashboard__entrada_malformada_no_manifesto__campo_ausente(env: DashboardEnv, tmp_path: Path,
+                                                                   campo: str) -> None:
+    entradas = _entradas(env)
+    del entradas[2][campo]
+    nome = env.manifesto[2]["filename"]
+
+    tabela, avisos = data.arquivos_bronze(_config_com_bronze(env, tmp_path, entradas))
+
+    assert len(tabela) == 10 and nome not in set(tabela["filename"])
+    assert "Fonte 'censo2022_agua' sem arquivo no manifesto da Bronze." in avisos  # fonte de um arquivo só
+    omitidas = [a for a in avisos if "omitida" in a]
+    assert len(omitidas) == 1 and "entrada nº 3 (índice 2)" in omitidas[0] and campo in omitidas[0]
+    if campo != "filename":
+        assert f"'{nome}'" in omitidas[0]  # o aviso cita o arquivo quando há filename
+
+
+@pytest.mark.parametrize("valor", ["1234", 12.5, 1e3, None, True, -1, [10], {"n": 1}],
+                         ids=["texto", "decimal", "float_inteiro", "nulo", "booleano", "negativo", "lista", "objeto"])
+def test_dashboard__entrada_malformada_no_manifesto__size_bytes_nao_inteiro(env: DashboardEnv, tmp_path: Path,
+                                                                            valor: Any) -> None:
+    entradas = _entradas(env)
+    entradas[0]["size_bytes"] = valor
+
+    tabela, avisos = data.arquivos_bronze(_config_com_bronze(env, tmp_path, entradas))
+
+    assert len(tabela) == 10 and int(tabela["size_bytes"].sum()) == 66_077 - env.manifesto[0]["size_bytes"]
+    assert len(avisos) == 2  # a entrada omitida e a fonte (de um arquivo só) que ficou sem arquivo
+    assert "entrada nº 1 (índice 0)" in avisos[0] and "size_bytes" in avisos[0] and "omitida" in avisos[0]
+    assert f"'{env.manifesto[0]['filename']}'" in avisos[0]
+    assert avisos[1] == "Fonte 'ibge_municipios' sem arquivo no manifesto da Bronze."
+
+
+@pytest.mark.parametrize(
+    "entrada, trecho",
+    [("texto solto", "não é um objeto"), (None, "não é um objeto"), ([1, 2], "não é um objeto"),
+     ({"source_id": ""}, "faltam os campos")],
+)
+def test_entrada_que_nao_e_objeto_cita_so_a_posicao(env: DashboardEnv, tmp_path: Path, entrada: Any,
+                                                    trecho: str) -> None:
+    entradas = [*_entradas(env), entrada]
+
+    tabela, avisos = data.arquivos_bronze(_config_com_bronze(env, tmp_path, entradas))
+
+    assert len(tabela) == 11
+    assert len(avisos) == 1 and "entrada nº 12 (índice 11)" in avisos[0] and trecho in avisos[0]
+
+
+@pytest.mark.parametrize("campo", ["source_id", "filename", "format", "collected_at_utc", "sha256", "url"])
+@pytest.mark.parametrize("valor", ["", 7, None])
+def test_entrada_com_campo_de_texto_vazio_ou_de_outro_tipo(env: DashboardEnv, tmp_path: Path, campo: str,
+                                                           valor: Any) -> None:
+    entradas = _entradas(env)
+    entradas[5][campo] = valor
+
+    tabela, avisos = data.arquivos_bronze(_config_com_bronze(env, tmp_path, entradas))
+
+    assert len(tabela) == 10
+    omitidas = [a for a in avisos if "omitida" in a]
+    assert len(omitidas) == 1 and "entrada nº 6 (índice 5)" in omitidas[0] and campo in omitidas[0]
+
+
+def test_dashboard__entrada_malformada_no_manifesto__fonte_sem_arquivo(env: DashboardEnv, tmp_path: Path) -> None:
+    entradas = [e for e in _entradas(env) if e["source_id"] not in {"sinisa2023", "rc_nascidos"}]
+
+    tabela, avisos = data.arquivos_bronze(_config_com_bronze(env, tmp_path, entradas))
+
+    assert len(tabela) == 7 and set(tabela["source_id"]) == {s.id for s in env.config.sources} - {"sinisa2023",
+                                                                                                    "rc_nascidos"}
+    assert sorted(avisos) == sorted(["Fonte 'rc_nascidos' sem arquivo no manifesto da Bronze.",
+                                     "Fonte 'sinisa2023' sem arquivo no manifesto da Bronze."])
+
+
+def test_entrada_de_fonte_fora_do_config_e_omitida(env: DashboardEnv, tmp_path: Path) -> None:
+    entradas = _entradas(env)
+    entradas.insert(0, {**entradas[0], "source_id": "datasus_sim", "filename": "sim.csv"})
+
+    tabela, avisos = data.arquivos_bronze(_config_com_bronze(env, tmp_path, entradas))
+
+    assert len(tabela) == 11 and "datasus_sim" not in set(tabela["source_id"])
+    assert len(avisos) == 1 and "entrada nº 1 (índice 0), 'sim.csv'" in avisos[0] and "datasus_sim" in avisos[0]
+
+
+def test_varias_entradas_malformadas_e_lista_vazia(env: DashboardEnv, tmp_path: Path) -> None:
+    entradas = _entradas(env)
+    entradas[1]["size_bytes"] = "x"
+    del entradas[4]["url"]
+    tabela, avisos = data.arquivos_bronze(_config_com_bronze(env, tmp_path, entradas))
+    assert len(tabela) == 9
+    assert [a.split(" omitida")[0] for a in avisos if "omitida" in a] == [
+        f"Manifesto da Bronze: entrada nº 2 (índice 1), '{entradas[1]['filename']}'",
+        f"Manifesto da Bronze: entrada nº 5 (índice 4), '{entradas[4]['filename']}'"]
+
+    vazia, avisos_vazia = data.arquivos_bronze(_config_com_bronze(env, tmp_path / "v", []))
+    assert vazia.empty and len(avisos_vazia) == 7  # uma por fonte sem arquivo
+
+
+# --- Ligação pelas chaves / Diagrama fiel ao esquema --------------------------------------------------------------
+
+
+def _tabelas_do_esquema() -> set[str]:
+    texto = "\n".join((PROJECT_ROOT / "src" / camada / "schema.sql").read_text(encoding="utf-8")
+                      for camada in ("silver", "gold"))
+    return set(re.findall(r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?((?:silver|gold)\.\w+)", texto))
+
+
+def _conteudo_projeto() -> dict[str, Any]:
+    conteudo, erro = data.carregar_conteudo(PROJETO.dashboard.conteudo)
+    assert erro is None and conteudo is not None
+    return conteudo
+
+
+def test_dashboard__ligacao_pelas_chaves__campo_do_codigo_lido_do_config() -> None:
+    campos = data.campos_codigo(PROJETO)
+
+    assert campos == {"ibge_municipios": None, "ibge_malha_municipal": "properties.codarea",
+                      "censo2022_agua": "D1C", "censo2022_esgoto": "D1C", "rc_obitos": "D1C", "rc_nascidos": "D1C",
+                      "sinisa2023": "Codigo do IBGE"}
+    # a API de Localidades não tem o campo no config: vem do conteudo.yaml (fixo no leitor da Silver)
+    assert _conteudo_projeto()["dados"]["fontes"]["ibge_municipios"]["campo_codigo"] == "id"
+    # lidos do config, não digitados: trocar o config troca o campo
+    assert PROJETO.silver.sidra_campos.municipio == "D1C" and PROJETO.silver.geometria.campo_codigo == "codarea"
+    assert PROJETO.silver.sinisa.colunas.cod_municipio == "Codigo do IBGE"
+
+
+def test_campos_codigo_seguem_o_config(base_config: dict[str, Any], write_config: Callable[[dict[str, Any]], Path]
+                                       ) -> None:
+    base_config["silver"]["sidra_campos"]["municipio"] = "D9C"
+    base_config["silver"]["geometria"]["campo_codigo"] = "cod_ibge"
+    campos = data.campos_codigo(load_config(write_config(base_config)))
+    assert campos["rc_obitos"] == campos["censo2022_esgoto"] == "D9C"
+    assert campos["ibge_malha_municipal"] == "properties.cod_ibge"
+
+
+def test_dashboard__diagrama_fiel_ao_esquema() -> None:
+    ligacoes = _conteudo_projeto()["dados"]["ligacoes"]
+    esquema = _tabelas_do_esquema()
+
+    dot = data.diagrama_ligacao(PROJETO, ligacoes)
+
+    assert len(esquema) == 16  # 13 da Silver + 3 da Gold
+    citadas = set(re.findall(r'"t_((?:silver|gold)\.[^"]+)"', dot))
+    assert citadas and citadas <= esquema, citadas - esquema
+    declaradas = {t for parte in ("fontes", "silver", "dominios") for k, v in ligacoes.get(parte, {}).items()
+                  for t in ([k] if parte != "fontes" else []) + list(v)}
+    assert declaradas <= esquema, declaradas - esquema  # toda tabela declarada em conteudo.yaml existe no DDL
+    assert {t for t in esquema if t.startswith("gold.")} <= citadas  # as 3 tabelas da Gold aparecem
+    fontes = set(re.findall(r'"f_([^"]+)" \[label=', dot))
+    assert fontes == {s.id for s in PROJETO.sources} == set(ligacoes["fontes"])  # toda fonte do config aparece
+    assert dot.startswith("digraph ligacao {") and dot.rstrip().endswith("}")
+
+
+def test_dashboard__ligacao_pelas_chaves__arestas_rotuladas_pela_chave() -> None:
+    conteudo = _conteudo_projeto()
+    ligacoes = conteudo["dados"]["ligacoes"]
+    # como o app: campos do config e, na falta (API de Localidades), o `campo_codigo` do conteudo.yaml
+    campos = {f: c or conteudo["dados"]["fontes"][f].get("campo_codigo") for f, c in data.campos_codigo(PROJETO).items()}
+    assert '"f_ibge_municipios" -> "t_silver.municipio" [label="? → cod_municipio"]' in data.diagrama_ligacao(
+        PROJETO, ligacoes)  # sem o campo: "?" (não inventa)
+    dot = data.diagrama_ligacao(PROJETO, ligacoes, campos)
+    arestas = re.findall(r'^\s*"([ft]_[^"]+)" -> "(t_[^"]+)"(?: \[(.*)\])?;', dot, re.MULTILINE)
+    rotulo = {(a, b): attrs for a, b, attrs in arestas}
+
+    for campo, fonte, tabela in [("D1C", "censo2022_agua", "silver.censo_domicilio_agua"),
+                                 ("D1C", "rc_obitos", "silver.obito_infantil"),
+                                 ("properties.codarea", "ibge_malha_municipal", "silver.municipio_geometria"),
+                                 ("Codigo do IBGE", "sinisa2023", "silver.municipio_prestador_agua"),
+                                 ("id", "ibge_municipios", "silver.municipio")]:
+        assert f'label="{campo} → cod_municipio"' in rotulo[(f"f_{fonte}", f"t_{tabela}")], (fonte, tabela)
+    for silver, golds in ligacoes["silver"].items():
+        for gold_tab in golds:
+            assert 'label="cod_municipio"' in rotulo[(f"t_{silver}", f"t_{gold_tab}")]
+    # cada fonte chega a pelo menos uma tabela da Gold por um caminho fonte → Silver → Gold
+    for fonte in ligacoes["fontes"]:
+        silvers = [b[2:] for a, b in rotulo if a == f"f_{fonte}"]
+        assert any(ligacoes["silver"].get(t) for t in silvers), fonte
+
+
+def test_diagrama_escapa_aspas_e_barras_dos_nomes() -> None:
+    ligacoes = {"fontes": {"ibge_municipios": ['silver.a"b\\c']}, "silver": {'silver.a"b\\c': ["gold.x\ny"]}}
+    dot = data.diagrama_ligacao(PROJETO, ligacoes, campos={"ibge_municipios": 'cam"po'})
+    assert '"t_silver.a\\"b\\\\c"' in dot and '"t_gold.x\\ny"' in dot and 'label="cam\\"po → cod_municipio"' in dot
+    assert '"b\\c"' not in dot and "\ny\"" not in dot
+
+
+def test_diagrama_sem_ligacoes_ainda_mostra_todas_as_fontes() -> None:
+    dot = data.diagrama_ligacao(PROJETO, {})
+    assert set(re.findall(r'"f_([^"]+)" \[label=', dot)) == {s.id for s in PROJETO.sources}
+    assert "->" not in dot
+
+
+def test_dashboard__diagrama_fiel_ao_esquema__cobertura_calculada_da_gold(env: DashboardEnv,
+                                                                          gold: data.GoldData) -> None:
+    """Cobertura do SINISA e n "Sem informação" vêm da Gold (aqui, 11 de 12 e 1), não de texto."""
+    cobertura = data.cobertura_fontes(gold, env.config)
+    assert cobertura == {s.id: (11 if s.id == "sinisa2023" else 12) for s in env.config.sources}
+    sem_cosanpa = data.GoldData(municipios=gold.municipios[gold.municipios["id_tipo_prestador"] != 5],
+                                grupos=gold.grupos, geometrias=gold.geometrias)
+    assert data.cobertura_fontes(sem_cosanpa, env.config)["sinisa2023"] == 11
+
+
+# --- Critério descritivo (H1/H2): parte descritiva do critério de lauda/01 ---------------------------------------
+
+
+def _tabela_quartis(nv: list[int], pos: list[int], pre: list[int]) -> pd.DataFrame:
+    return pd.DataFrame({"quartil": [1, 2, 3, 4], "municipios": [1 if n else 0 for n in nv], "nascidos_vivos": nv,
+                         "obitos_pos_neonatal": pos, "obitos_neonatal_precoce": pre})
+
+
+@pytest.mark.parametrize(
+    "nv, pos, pre, estado, dif_pos, dif_pre",
+    [([1000, 1, 1, 1000], [1, 0, 0, 5], [1, 0, 0, 2], data.ATENDIDO, 4.0, 1.0),
+     ([1000, 1, 1, 1000], [5, 0, 0, 1], [1, 0, 0, 1], data.NAO_ATENDIDO, -4.0, 0.0),
+     ([1000, 1, 1, 1000], [1, 0, 0, 3], [1, 0, 0, 3], data.NAO_ATENDIDO, 2.0, 2.0),
+     ([1000, 1, 1, 1000], [1, 0, 0, 3], [1, 0, 0, 4], data.NAO_ATENDIDO, 2.0, 3.0),
+     ([1000, 1, 1, 1000], [2, 0, 0, 2], [3, 0, 0, 1], data.NAO_ATENDIDO, 0.0, -2.0),
+     ([1_000_000, 1, 1, 1_000_000], [0, 0, 0, 1001], [0, 0, 0, 1000], data.ATENDIDO, 1.0, 1.0)],
+    ids=["atendido", "invertido", "empate_com_precoce", "precoce_maior", "pos_zero", "decidido_sem_arredondar"],
+)
+def test_dashboard__criterio_descritivo__quartis(nv: list[int], pos: list[int], pre: list[int], estado: str,
+                                                 dif_pos: float, dif_pre: float) -> None:
+    criterio = data.criterio_quartis(_tabela_quartis(nv, pos, pre), MULT)
+
+    assert criterio.estado == estado and criterio.motivo == ""
+    assert criterio.valores == {"dif_pos": dif_pos, "dif_precoce": dif_pre}
+
+
+def test_criterio_quartis_diferencas_das_contagens_sem_arredondar_no_meio() -> None:
+    """Q1 = 1/3 e Q4 = 2/3 por mil: diferença exata 333,33 (arredondar as taxas antes daria 333,34)."""
+    tabela = _tabela_quartis([3, 1, 1, 3], [1, 0, 0, 2], [0, 0, 0, 0])
+    assert data.criterio_quartis(tabela, MULT).valores["dif_pos"] == 333.33
+    # como no H1 real: taxas exatas 3,0314 e 2,5560 → −0,48 (com as arredondadas daria −0,47)
+    real = _tabela_quartis([121_390, 1, 1, 77_465], [368, 0, 0, 198], [0, 0, 0, 0])
+    assert (half_up(Fraction(198 * 1000, 77_465) - Fraction(368 * 1000, 121_390)), real.shape) == (-0.48, (4, 5))
+    assert data.criterio_quartis(real, MULT).valores["dif_pos"] == -0.48
+
+
+@pytest.mark.parametrize("vazio", [0, 3], ids=["Q1", "Q4"])
+def test_dashboard__criterio_com_filtros__quartil_vazio_indisponivel(vazio: int) -> None:
+    nv = [1000, 1000, 1000, 1000]
+    nv[vazio] = 0
+    criterio = data.criterio_quartis(_tabela_quartis(nv, [1, 1, 1, 1], [0, 0, 0, 0]), MULT)
+
+    assert criterio.estado == data.INDISPONIVEL and criterio.valores == {}
+    assert f"Q{vazio + 1}" in criterio.motivo
+
+
+def test_criterio_quartis_tabela_vazia_e_os_dois_extremos_vazios() -> None:
+    assert data.criterio_quartis(pd.DataFrame(columns=["quartil", "nascidos_vivos"]), MULT).estado == data.INDISPONIVEL
+    dois = data.criterio_quartis(_tabela_quartis([0, 5, 5, 0], [0, 1, 1, 0], [0, 0, 0, 0]), MULT)
+    assert dois.estado == data.INDISPONIVEL and "Q1 e Q4" in dois.motivo
+
+
+@pytest.mark.parametrize("quartil, exposicao", [("quartil_sem_rede_agua", "pct_dom_sem_rede_agua"),
+                                                ("quartil_esgoto_precario", "pct_dom_esgoto_precario")])
+def test_dashboard__criterio_descritivo__gold_sintetica(gold: data.GoldData, fato_gold: dict[str, dict[str, Any]],
+                                                        quartil: str, exposicao: str) -> None:
+    """Oráculo pelas contagens gravadas na Gold (frações exatas), sem `src.dashboard`."""
+    def taxa_exata(q: int, obitos: str) -> Fraction:
+        membros = [g for g in fato_gold.values() if g[quartil] == q]
+        return Fraction(sum(g[obitos] for g in membros) * MULT, sum(g["nascidos_vivos"] for g in membros))
+
+    dif_pos = taxa_exata(4, "obitos_pos_neonatal") - taxa_exata(1, "obitos_pos_neonatal")
+    dif_pre = taxa_exata(4, "obitos_neonatal_precoce") - taxa_exata(1, "obitos_neonatal_precoce")
+    tabela = data.taxas_por_quartil(gold.municipios, quartil, exposicao, MULT, 4)
+
+    criterio = data.criterio_quartis(tabela, MULT)
+
+    assert criterio.valores == {"dif_pos": half_up(dif_pos), "dif_precoce": half_up(dif_pre)}
+    assert criterio.estado == (data.ATENDIDO if dif_pos > 0 and dif_pos > dif_pre else data.NAO_ATENDIDO)
+
+
+def test_criterio_atendido_na_gold_com_gradiente(tmp_path_factory: pytest.TempPathFactory) -> None:
+    env_g = build_dashboard_env(tmp_path_factory.mktemp("grad"), muns_gradiente())
+    g = data.load_gold(env_g.config.paths.warehouse)
+    for quartil, exposicao in (("quartil_sem_rede_agua", "pct_dom_sem_rede_agua"),
+                               ("quartil_esgoto_precario", "pct_dom_esgoto_precario")):
+        criterio = data.criterio_quartis(data.taxas_por_quartil(g.municipios, quartil, exposicao, MULT, 4), MULT)
+        assert (criterio.estado, criterio.valores) == (data.ATENDIDO, {"dif_pos": 9.0, "dif_precoce": 0.0})
+    ids = data.ids_criterio_prestador(env_g.config)
+    h3 = data.criterio_prestador(data.taxas_por_grupo(g.municipios, g.grupos, MULT), ids, MULT)
+    assert h3.estado == data.ATENDIDO
+    assert h3.valores["grupos"][1] == {"descricao": "Companhia estadual (COSANPA)", "taxa": 10.5, "mediana": 63.0}
+    assert (h3.valores["maior_taxa"], h3.valores["maior_taxa_grupo"]) == (6.5, "Empresa privada")
+    assert (h3.valores["maior_mediana"], h3.valores["maior_mediana_grupo"]) == (39.0, "Empresa privada")
+
+
+# --- Critério de H3 ------------------------------------------------------------------------------------------------
+
+
+def _tabela_grupos(linhas: list[tuple[int, int, int, float | None]]) -> pd.DataFrame:
+    """(id, nascidos vivos, óbitos, mediana exata) por grupo; ids 1..5 com as descrições da config."""
+    nomes = {1: "Companhia estadual (COSANPA)", 2: "Serviço municipal", 3: "Empresa privada",
+             4: "Mais de um prestador", 5: "Sem informação no SINISA 2023"}
+    return pd.DataFrame([{"id_tipo_prestador": i, "descricao": nomes[i], "municipios": 1 if nv else 0,
+                          "nascidos_vivos": nv, "obitos_pos_neonatal": ob,
+                          "tx_pos_neonatal": None, "mediana_pct_sem_rede_agua": None,
+                          "mediana_pct_sem_rede_agua_exata": med} for i, nv, ob, med in linhas])
+
+
+IDS_H3 = (1, 2, 3)
+
+
+@pytest.mark.parametrize(
+    "linhas, estado",
+    [([(1, 1000, 5, 70.0), (2, 1000, 3, 40.0), (3, 1000, 4, 60.0)], data.ATENDIDO),
+     # COSANPA acima do menor, mas abaixo do maior dos outros dois → não atendido (comparador = máximo)
+     ([(1, 1000, 5, 50.0), (2, 1000, 3, 40.0), (3, 1000, 4, 60.0)], data.NAO_ATENDIDO),
+     ([(1, 1000, 3, 70.0), (2, 1000, 2, 40.0), (3, 1000, 4, 60.0)], data.NAO_ATENDIDO),
+     # empates: mediana igual ao maior / taxa igual à maior → não atendido
+     ([(1, 1000, 5, 60.0), (2, 1000, 3, 40.0), (3, 1000, 4, 60.0)], data.NAO_ATENDIDO),
+     ([(1, 1000, 4, 70.0), (2, 1000, 3, 40.0), (3, 1000, 4, 60.0)], data.NAO_ATENDIDO),
+     ([(1, 2000, 8, 70.0), (2, 1000, 3, 40.0), (3, 1000, 4, 60.0)], data.NAO_ATENDIDO),  # 8/2000 = 4/1000
+     # decidido pelos valores não arredondados: 59,014 > 59,006 e 3,0004 > 3,0001 (ambos 59,01 e 3,00 na tela)
+     ([(1, 10_000, 30_004, 59.014), (2, 10_000, 30_001, 59.006), (3, 10_000, 20_000, 10.0)], data.ATENDIDO),
+     ([(1, 10_000, 30_001, 59.006), (2, 10_000, 30_004, 59.014), (3, 10_000, 20_000, 10.0)], data.NAO_ATENDIDO)],
+    ids=["atendido", "abaixo_do_maior_mediana", "abaixo_do_maior_taxa", "empate_mediana", "empate_taxa",
+         "empate_taxa_fracao", "exato_atendido", "exato_nao_atendido"],
+)
+def test_dashboard__criterio_de_h3(linhas: list[tuple[int, int, int, float]], estado: str) -> None:
+    criterio = data.criterio_prestador(_tabela_grupos(linhas), IDS_H3, 1)  # multiplicador 1: taxa = óbitos/NV
+
+    assert criterio.estado == estado
+
+
+def test_criterio_de_h3_valores_exibidos_e_maior_dos_outros() -> None:
+    linhas = [(1, 1000, 5, 59.01), (2, 1000, 3, 38.015), (3, 1000, 4, 59.615), (4, 10, 9, 99.0), (5, 0, 0, 1.0)]
+    criterio = data.criterio_prestador(_tabela_grupos(linhas), IDS_H3, MULT)
+
+    assert criterio.estado == data.NAO_ATENDIDO
+    assert set(criterio.valores["grupos"]) == {1, 2, 3}  # "Mais de um" e "Sem informação" fora do critério
+    assert criterio.valores["grupos"][2] == {"descricao": "Serviço municipal", "taxa": 3.0, "mediana": 38.02}
+    assert criterio.valores["grupos"][3]["mediana"] == 59.62  # meio para cima
+    assert (criterio.valores["maior_mediana"], criterio.valores["maior_mediana_grupo"]) == (59.62, "Empresa privada")
+    assert (criterio.valores["maior_taxa"], criterio.valores["maior_taxa_grupo"]) == (4.0, "Empresa privada")
+
+
+@pytest.mark.parametrize(
+    "linhas, nome",
+    [([(1, 1000, 5, 70.0), (2, 1000, 3, 40.0)], "grupo 3"),
+     ([(1, 1000, 5, 70.0), (2, 1000, 3, 40.0), (3, 0, 0, 60.0)], "Empresa privada"),
+     ([(1, 0, 0, 70.0), (2, 1000, 3, 40.0), (3, 1000, 4, 60.0)], "Companhia estadual (COSANPA)")],
+    ids=["grupo_ausente", "grupo_sem_nascidos_vivos", "alvo_sem_nascidos_vivos"],
+)
+def test_dashboard__criterio_com_filtros__grupo_vazio_indisponivel(linhas: list[tuple[int, int, int, float]],
+                                                                   nome: str) -> None:
+    criterio = data.criterio_prestador(_tabela_grupos(linhas), IDS_H3, MULT)
+    assert criterio.estado == data.INDISPONIVEL and nome in criterio.motivo and criterio.valores == {}
+
+
+def test_criterio_de_h3_na_gold_sintetica(env: DashboardEnv, gold: data.GoldData,
+                                          fato_gold: dict[str, dict[str, Any]]) -> None:
+    def grupo(i: int) -> tuple[Fraction, Fraction]:
+        membros = [g for g in fato_gold.values() if g["id_tipo_prestador"] == i]
+        pcts = sorted(Fraction(str(g["pct_dom_sem_rede_agua"])) for g in membros)
+        n = len(pcts)
+        mediana = pcts[n // 2] if n % 2 else (pcts[n // 2 - 1] + pcts[n // 2]) / 2
+        return Fraction(sum(g["obitos_pos_neonatal"] for g in membros) * MULT,
+                        sum(g["nascidos_vivos"] for g in membros)), mediana
+
+    (tx1, md1), outros = grupo(1), [grupo(2), grupo(3)]
+    esperado = data.ATENDIDO if tx1 > max(t for t, _ in outros) and md1 > max(m for _, m in outros) \
+        else data.NAO_ATENDIDO
+    ids = data.ids_criterio_prestador(env.config)
+
+    criterio = data.criterio_prestador(data.taxas_por_grupo(gold.municipios, gold.grupos, MULT), ids, MULT)
+
+    assert ids == (1, 2, 3) and criterio.estado == esperado
+    for i, (tx, md) in zip((1, 2, 3), (grupo(1), *outros)):
+        assert criterio.valores["grupos"][i]["taxa"] == half_up(tx) and criterio.valores["grupos"][i]["mediana"] == \
+            half_up(md)
+
+
+def test_ids_do_criterio_de_h3_vem_do_config(base_config: dict[str, Any],
+                                             write_config: Callable[[dict[str, Any]], Path]) -> None:
+    assert data.ids_criterio_prestador(PROJETO) == (1, 2, 3)
+    grupos = base_config["gold"]["grupos_prestador"]
+    grupos[0]["sigla_exigida"] = None
+    del grupos[0]["sigla_exigida"]
+    grupos[2]["sigla_exigida"] = "APSA"  # a empresa privada vira o grupo da hipótese
+    config = load_config(write_config(base_config))
+    assert data.ids_criterio_prestador(config) == (3, 1, 2)
+    del grupos[2]["sigla_exigida"]
+    with pytest.raises(ValueError, match="sigla_exigida"):
+        data.ids_criterio_prestador(load_config(write_config(base_config)))
+
+
+# --- Como medimos com as categorias da fonte (lidas do config) ----------------------------------------------------
+
+
+def test_dashboard__como_medimos_com_as_categorias_da_fonte() -> None:
+    h1 = data.como_medimos(PROJETO, "H1")
+    h2 = data.como_medimos(PROJETO, "H2")
+    h3 = data.como_medimos(PROJETO, "H3")
+
+    assert (h1["fonte"], h1["tabela_sidra"], h1["total"]) == ("censo2022_agua", 6803, 72129)
+    assert h1["categorias"] == [(72144, "Possui ligação à rede geral e a utiliza como forma principal")]
+    assert (h2["fonte"], h2["tabela_sidra"], h2["total"]) == ("censo2022_esgoto", 6805, 46292)
+    assert [c for c, _ in h2["categorias"]] == [72113, 92858, 72114, 72115, 92861]
+    assert 46290 not in [c for c, _ in h2["categorias"]]  # subtotal: nunca somado
+    assert (h3["fonte"], h3["coluna_natureza"], h3["separador"]) == ("sinisa2023", "Natureza Jurídica", ";")
+    assert [(g["id"], g["regra"]) for g in h3["grupos"]] == [(1, "natureza"), (2, "natureza"), (3, "natureza"),
+                                                             (4, "mais_de_um"), (5, "sem_informacao")]
+    assert h3["grupos"][1]["naturezas"] == ["Município", "Autarquia"]
+    with pytest.raises(KeyError):
+        data.como_medimos(PROJETO, "H4")
+
+
+def test_como_medimos_segue_o_config(base_config: dict[str, Any],
+                                     write_config: Callable[[dict[str, Any]], Path]) -> None:
+    """Nada digitado: tirar uma categoria precária do config tira a categoria do "Como medimos"."""
+    base_config["silver"]["censo_esgoto"]["categorias"][92858]["precario"] = False
+    config = load_config(write_config(base_config))
+    assert [c for c, _ in data.como_medimos(config, "H2")["categorias"]] == [72113, 72114, 72115, 92861]
+
+
+def test_desfecho_e_contraste_lidos_do_config() -> None:
+    saida = data.desfecho(PROJETO)
+    assert (saida["tabela_obitos"], saida["tabela_nascidos"], saida["anos"]) == (2654, 2612, (2021, 2022, 2023))
+    assert saida["pos"] == {"codigo": 5935, "descricao": "28 a 364 dias", "idade_min": 28, "idade_max": 364}
+    assert saida["precoce"] == {"codigo": 5923, "descricao": "Menos de 7 dias", "idade_min": 0, "idade_max": 6}
+
+
+def test_municipios_por_quartil(gold: data.GoldData) -> None:
+    assert data.municipios_por_quartil(gold.municipios, "quartil_sem_rede_agua", 4) == [3, 3, 3, 3]
+    assert data.municipios_por_quartil(data.filtrar(gold.municipios, [1]), "quartil_sem_rede_agua", 4) == [3, 1, 0, 0]
+
+
+# --- Escala de cores (D8) ------------------------------------------------------------------------------------------
+
+
+def test_escala_nomeada_recortada_e_lista_usada_inteira() -> None:
+    import plotly.express as px
+
+    nomeada = data.escala_cores("Blues", 0.3, 11)
+    assert len(nomeada) == 11 and nomeada[0][0] == 0 and nomeada[-1][0] == 1
+    assert [c for _, c in nomeada] == px.colors.sample_colorscale("Blues", [0.3 + 0.07 * i for i in range(11)])
+    rosa = ("#F7D6E6", "#EFADCE", "#E685B5", "#DE5C9D", "#D63384")
+    assert data.escala_cores(rosa, 0.3, 11) == [[0.0, "#F7D6E6"], [0.25, "#EFADCE"], [0.5, "#E685B5"],
+                                                [0.75, "#DE5C9D"], [1.0, "#D63384"]]  # recorte não se aplica
+    assert data.escala_cores(("#000000", "#FFFFFF"), 0.9, 11) == [[0.0, "#000000"], [1.0, "#FFFFFF"]]
+
+
+# --- Conteúdo ausente ou inválido (carregar_conteudo) ------------------------------------------------------------
+
+
+def _conteudo_editado(tmp_path: Path, alterar: Callable[[dict[str, Any]], Any]) -> Path:
+    documento = yaml.safe_load(PROJETO.dashboard.conteudo.read_text(encoding="utf-8"))
+    alterar(documento)
+    alvo = tmp_path / "conteudo.yaml"
+    alvo.write_text(yaml.safe_dump(documento, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return alvo
+
+
+def test_conteudo_do_projeto_carrega_e_nao_e_alterado() -> None:
+    antes = _sha_mtime(PROJETO.dashboard.conteudo)
+    conteudo, erro = data.carregar_conteudo(PROJETO.dashboard.conteudo)
+    assert erro is None and set(conteudo) >= {"introducao", "dados", "hipoteses", "criterio"}
+    assert _sha_mtime(PROJETO.dashboard.conteudo) == antes
+
+
+@pytest.mark.parametrize(
+    "conteudo_bruto, trecho",
+    [(None, "não pôde ser lido"), (b"introducao: [aberto\n", "não é um YAML válido"),
+     (b"a: b: c\n", "não é um YAML válido"), (b"\xff\xfe\x00", "não pôde ser lido"),
+     (b"", "a chave 'raiz' deve ser um mapeamento"), (b"- uma\n- lista\n", "a chave 'raiz' deve ser um mapeamento"),
+     (b"!!python/object/apply:os.system ['true']\n", "não é um YAML válido")],
+    ids=["ausente", "yaml_invalido", "yaml_invalido_2", "nao_utf8", "vazio", "lista", "tag_python"],
+)
+def test_dashboard__conteudo_ausente_ou_invalido__arquivo(tmp_path: Path, conteudo_bruto: bytes | None,
+                                                          trecho: str) -> None:
+    alvo = tmp_path / "meus_textos.yaml"
+    if conteudo_bruto is not None:
+        alvo.write_bytes(conteudo_bruto)
+
+    conteudo, erro = data.carregar_conteudo(alvo)
+
+    assert conteudo is None and erro is not None
+    assert erro.startswith("meus_textos.yaml:") and trecho in erro
+
+
+@pytest.mark.parametrize(
+    "chave",
+    ["introducao", "introducao.lead", "introducao.contexto", "dados.chave", "dados.regras_ligacao", "dados.fontes",
+     "dados.ligacoes", "hipoteses.H1.mecanismo", "hipoteses.H2.leitura", "hipoteses.H3.limitacao", "hipoteses.H3",
+     "criterio.nota", "criterio.prestador"],
+)
+def test_dashboard__conteudo_ausente_ou_invalido__chave_obrigatoria(tmp_path: Path, chave: str) -> None:
+    def remover(doc: dict[str, Any]) -> None:
+        *caminho, ultima = chave.split(".")
+        for parte in caminho:
+            doc = doc[parte]
+        del doc[ultima]
+
+    conteudo, erro = data.carregar_conteudo(_conteudo_editado(tmp_path, remover))
+
+    assert conteudo is None and erro == f"conteudo.yaml: falta a chave obrigatória '{chave}'"
+
+
+@pytest.mark.parametrize(
+    "chave, valor, trecho",
+    [("introducao.lead", "", "texto não vazio"), ("introducao.lead", "   \n", "texto não vazio"),
+     ("introducao.lead", ["lista"], "texto não vazio"), ("introducao.lead", 3, "texto não vazio"),
+     ("introducao.contexto", [], "lista não vazia"), ("introducao.contexto", ["ok", ""], "lista não vazia"),
+     ("introducao.contexto", "texto", "lista não vazia"), ("hipoteses.H2.leitura", [None], "lista não vazia"),
+     ("dados.fontes", {}, "mapeamento não vazio"), ("dados.fontes.sinisa2023", "texto", "mapeamento com 'uso'"),
+     ("dados.fontes.sinisa2023.uso", "", "texto não vazio"), ("dados.fontes.ibge_municipios.campo_codigo", "",
+                                                             "texto não vazio"),
+     ("dados.ligacoes.fontes", {}, "mapeamento não vazio"), ("dados.ligacoes.silver", [], "mapeamento não vazio"),
+     ("dados.ligacoes.fontes.rc_obitos", "silver.obito_infantil", "lista de nomes"),
+     ("dados.ligacoes.silver.silver.municipio", [""], "lista de nomes"),
+     ("dados.ligacoes.dominios", ["x"], "mapeamento"), ("hipoteses", "H1", "mapeamento")],
+)
+def test_dashboard__conteudo_ausente_ou_invalido__texto_vazio_ou_tipo_errado(tmp_path: Path, chave: str, valor: Any,
+                                                                             trecho: str) -> None:
+    def trocar(doc: dict[str, Any]) -> None:
+        partes = chave.split(".")
+        if partes[:3] == ["dados", "ligacoes", "silver"] and len(partes) > 3:
+            partes = [*partes[:3], ".".join(partes[3:])]  # nome qualificado "silver.municipio"
+        for parte in partes[:-1]:
+            doc = doc[parte]
+        doc[partes[-1]] = valor
+
+    conteudo, erro = data.carregar_conteudo(_conteudo_editado(tmp_path, trocar))
+
+    assert conteudo is None and erro is not None and trecho in erro
+    assert erro.startswith("conteudo.yaml: ") and "'" in erro  # nomeia a chave
+
+
+@pytest.mark.parametrize(
+    "texto, marcador",
+    [("Temos {municipios_do_brasil} municípios.", "{municipios_do_brasil}"),
+     ("O valor {municipios.real} vaza atributo.", "{municipios.real}"),
+     ("O valor {municipios[0]} vaza índice.", "{municipios[0]}"),
+     ("Conversão {municipios!r}.", "{municipios}"), ("Formato {municipios:>9}.", "{municipios}"),
+     ("Posicional {}.", "{}"), ("Posicional {0}.", "{0}"), ("Maiúsculas {Municipios}.", "{Municipios}"),
+     ("Dunder {__class__}.", "{__class__}")],
+    ids=["desconhecido", "atributo", "indice", "conversao", "formato", "vazio", "numerico", "maiusculas", "dunder"],
+)
+@pytest.mark.parametrize("onde", ["introducao.lead", "hipoteses.H1.leitura", "dados.fontes.rc_obitos.uso"])
+def test_dashboard__conteudo_ausente_ou_invalido__marcador_desconhecido(tmp_path: Path, texto: str, marcador: str,
+                                                                        onde: str) -> None:
+    def trocar(doc: dict[str, Any]) -> None:
+        *caminho, ultima = onde.split(".")
+        for parte in caminho:
+            doc = doc[parte]
+        if isinstance(doc[ultima], list):
+            doc[ultima].append(texto)
+        else:
+            doc[ultima] = texto
+
+    conteudo, erro = data.carregar_conteudo(_conteudo_editado(tmp_path, trocar))
+
+    assert conteudo is None and erro is not None
+    assert "marcador desconhecido ou inválido" in erro and f"'{marcador}'" in erro and onde in erro
+
+
+@pytest.mark.parametrize("texto", ["Chave sem fechar {municipios", "Fechamento solto }", "Aninhado {{municipios}"])
+def test_conteudo_com_chaves_malformadas(tmp_path: Path, texto: str) -> None:
+    conteudo, erro = data.carregar_conteudo(_conteudo_editado(tmp_path, lambda d: d["dados"].update(lead=texto)))
+    assert conteudo is None and "dados.lead" in erro
+
+
+def test_conteudo_com_chaves_literais_escapadas_e_aceito(tmp_path: Path) -> None:
+    alvo = _conteudo_editado(tmp_path, lambda d: d["dados"].update(lead="Conjunto {{a, b}} e {municipios} municípios."))
+    conteudo, erro = data.carregar_conteudo(alvo)
+    assert erro is None
+    assert data.preencher(conteudo["dados"]["lead"], {"municipios": "144"}) == "Conjunto {a, b} e 144 municípios."
+
+
+def test_carregar_conteudo_nunca_levanta_excecao(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    pasta = tmp_path / "um_diretorio.yaml"
+    pasta.mkdir()
+    conteudo, erro = data.carregar_conteudo(pasta)
+    assert conteudo is None and erro.startswith("um_diretorio.yaml:")
+    assert any("conteúdo textual indisponível" in r.getMessage() for r in caplog.records)
+
+
+# --- Textos sem números da Gold digitados --------------------------------------------------------------------------
+
+NUMEROS_PERMITIDOS: frozenset[str] = frozenset({*(str(a) for a in range(2020, 2034)), "14.026", "99", "90"})
+"""Únicos números que o `conteudo.yaml` pode escrever (design D4, RR4): anos 2020–2033, nº da Lei 14.026 e as metas
+99 % e 90 % do Marco Legal. Qualquer outro (inclusive 144, 116, 28, 36, 51…) tem de vir de marcador."""
+
+
+def _textos_do_yaml(valor: Any, caminho: str = "") -> Iterator[tuple[str, str]]:
+    if isinstance(valor, dict):
+        for chave, item in valor.items():
+            if not (caminho == "hipoteses" and re.fullmatch(r"H\d", str(chave))):  # ids das hipóteses
+                yield f"{caminho}.<chave>", str(chave)
+            yield from _textos_do_yaml(item, f"{caminho}.{chave}" if caminho else str(chave))
+    elif isinstance(valor, list):
+        for i, item in enumerate(valor):
+            yield from _textos_do_yaml(item, f"{caminho}[{i}]")
+    else:
+        yield caminho, str(valor)
+
+
+def test_dashboard__textos_sem_numeros_da_gold_digitados() -> None:
+    bruto = PROJETO.dashboard.conteudo.read_text(encoding="utf-8")
+    documento = yaml.safe_load(bruto)
+    textos = list(_textos_do_yaml(documento))
+
+    assert len(textos) > 80
+    proibidos = [(onde, n) for onde, texto in textos for n in re.findall(r"\d+(?:[.,]\d+)*", texto)
+                 if n not in NUMEROS_PERMITIDOS]
+    assert proibidos == []
+    # também fora dos valores (texto cru sem comentários), para nada escapar do parse
+    sem_comentarios = "\n".join(li for li in bruto.splitlines() if not li.lstrip().startswith("#"))
+    soltos = set(re.findall(r"\d+(?:[.,]\d+)*", sem_comentarios)) - NUMEROS_PERMITIDOS - {"1", "2", "3"}
+    assert soltos == set()
+    assert not re.search(r"\b\d+\s*%", sem_comentarios.replace("99%", "").replace("90%", ""))
+    # contagens da Gold por extenso também não
+    for extenso in ("cento e quarenta e quatro", "cento e dezesseis", "vinte e oito", "trinta e seis", "cinquenta e um",
+                    "quarenta e seis", "dezoito municípios"):
+        assert extenso not in bruto.lower(), extenso
+
+
+def test_dashboard__textos_sem_numeros_da_gold_digitados__marcadores_do_conjunto_fechado() -> None:
+    import string as string_mod
+
+    usados = {campo for _, texto in _textos_do_yaml(yaml.safe_load(PROJETO.dashboard.conteudo.read_text("utf-8")))
+              for _, campo, _, _ in string_mod.Formatter().parse(texto) if campo is not None}
+    assert usados and usados <= set(data.MARCADORES), usados - set(data.MARCADORES)
+    assert {"sinisa_cobertos", "sem_informacao", "agua_taxa_quartil_maior_sem_ele",
+            "esgoto_taxa_quartil_maior_sem_ele", "municipios"} <= usados
+    assert len(set(data.MARCADORES)) == len(data.MARCADORES)
+
+
+def test_marcadores_da_gold_sintetica(env: DashboardEnv, gold: data.GoldData,
+                                      fato_gold: dict[str, dict[str, Any]]) -> None:
+    """Valores dos marcadores = oráculo sobre a Gold sem filtro (Bragança, i = 11, é o de mais nascidos vivos)."""
+    s = somas(env.muns)
+
+    def taxa_q(quartil: str, q: int, sem: str | None = None) -> str:
+        membros = [g for c, g in fato_gold.items() if g[quartil] == q and c != sem]
+        return _ptbr(half_up(Fraction(sum(g["obitos_pos_neonatal"] for g in membros) * MULT,
+                                      sum(g["nascidos_vivos"] for g in membros))))
+
+    braganca = fato_gold["1510011"]
+    qa, qe = braganca["quartil_sem_rede_agua"], braganca["quartil_esgoto_precario"]
+
+    m = data.marcadores(gold, env.config)
+
+    assert set(m) == set(data.MARCADORES) and all(isinstance(v, str) for v in m.values())
+    assert (m["municipios"], m["n_quantis"], m["multiplicador"]) == ("12", "4", "1.000")
+    assert (m["idade_pos_min"], m["idade_pos_max"], m["idade_precoce_min"], m["idade_precoce_max"]) == (
+        "28", "364", "0", "6")
+    assert m["nascidos_vivos"] == _ptbr(s["nascidos_vivos"], 0) and m["obitos_pos_neonatal"] == str(
+        s["obitos_pos_neonatal"])
+    assert m["taxa_pos_para"] == _ptbr(taxa(s["obitos_pos_neonatal"], s["nascidos_vivos"]))
+    assert (m["maior_municipio"], m["maior_municipio_nv"]) == ("Bragança", "3.307")
+    assert m["maior_municipio_pct_nv"] == _ptbr(half_up(Fraction(3307 * 100, s["nascidos_vivos"]), "0.1"), 1)
+    assert (m["agua_quartil_maior"], m["esgoto_quartil_maior"]) == (str(qa), str(qe))
+    assert m["agua_taxa_quartil_maior"] == taxa_q("quartil_sem_rede_agua", qa)
+    assert m["agua_taxa_quartil_maior_sem_ele"] == taxa_q("quartil_sem_rede_agua", qa, sem="1510011")
+    assert m["esgoto_taxa_quartil_maior_sem_ele"] == taxa_q("quartil_esgoto_precario", qe, sem="1510011")
+    assert m["agua_taxa_melhor_quartil"] == taxa_q("quartil_sem_rede_agua", 1)
+    assert (m["sinisa_cobertos"], m["sem_informacao"], m["mais_de_um"], m["mais_de_um_nomes"]) == (
+        "11", "1", "1", "Bragança")
+    assert (m["grupo_alvo"], m["grupo_alvo_n"]) == ("Companhia estadual (COSANPA)", "4")
+    assert m["grupo_alvo_nv"] == _ptbr(sum(g["nascidos_vivos"] for g in fato_gold.values()
+                                           if g["id_tipo_prestador"] == 1), 0)
+    assert (m["nv_min"], m["nv_max"], m["nv_alerta"]) == ("0", "3.307", "1.000")
+    assert m["municipios_abaixo_alerta"] == str(sum(1 for g in fato_gold.values() if g["nascidos_vivos"] < 1000))
+    assert m["municipios_por_quartil"] == "3"
+    assert m["quartis_coincidem_melhor"] == str(sum(1 for g in fato_gold.values() if g["quartil_sem_rede_agua"] == 1
+                                                    and g["quartil_esgoto_precario"] == 1))
+
+
+def test_preencher_usa_so_os_marcadores(env: DashboardEnv, gold: data.GoldData) -> None:
+    conteudo = _conteudo_projeto()
+    m = data.marcadores(gold, env.config)
+    texto = data.preencher(conteudo["dados"]["regras_ligacao"][5], m)
+    assert "{" not in texto and f"({m['sem_informacao']} municípios)" in texto
+    assert f"Cobertura do SINISA: {m['sinisa_cobertos']} de {m['municipios']} municípios" in texto
+
+
+# --- Utilitários da seção Dados -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("sha, esperado", [("ce53dd86b3c9dc3fc524b94ce0bb9a6ff5781368a9b3b581ffdb62b7ed1f2025",
+                                            "ce53dd86…ed1f2025"), ("abc", "abc"), ("a" * 17, "a" * 17),
+                                           ("a" * 18, "aaaaaaaa…aaaaaaaa")])
+def test_sha_abreviado(sha: str, esperado: str) -> None:
+    assert data.sha_abreviado(sha) == esperado
+
+
+@pytest.mark.parametrize("tamanho, esperado", [(23_219_849, "23.219.849 bytes (22,14 MiB)"), (1024, "1.024 bytes (1,00 KiB)"),
+                                               (1023, "1.023 bytes"), (0, "0 bytes")])
+def test_fmt_bytes(tamanho: int, esperado: str) -> None:
+    assert data.fmt_bytes(tamanho) == esperado
