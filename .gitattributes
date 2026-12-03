@@ -1,0 +1,2 @@
+# Bronze: bytes exatos como vieram da fonte (sha256 do manifesto). Nunca normalizar fins de linha.
+data/bronze/** -text

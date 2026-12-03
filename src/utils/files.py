@@ -57,6 +57,19 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def display_path(path: Path, root: Path) -> Path:
+    """Caminho relativo a `root` quando `path` está dentro dele (para logs sem caminhos absolutos da máquina).
+
+    Args:
+        path: Caminho a exibir.
+        root: Raiz do projeto.
+
+    Returns:
+        `path` relativo a `root`, ou `path` inalterado se estiver fora dele.
+    """
+    return path.relative_to(root) if path.is_relative_to(root) else path
+
+
 def part_path(path: Path) -> Path:
     """Devolve o caminho do arquivo temporário (`<nome>.part`) usado para gravar `path`."""
     return path.with_name(path.name + PART_SUFFIX)
@@ -110,4 +123,4 @@ def _remove_quietly(path: Path) -> None:
     try:
         path.unlink(missing_ok=True)
     except OSError as exc:
-        logger.warning("Não foi possível remover o arquivo temporário %s: %s", path, exc)
+        logger.warning("Não foi possível remover o arquivo temporário %s: %s", path.name, exc)

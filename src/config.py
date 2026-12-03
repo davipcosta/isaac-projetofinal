@@ -1,6 +1,7 @@
 """Carregamento e validação do `config.yaml` do pipeline.
 
-Todos os parâmetros do pipeline (caminhos, HTTP, paralelismo, benchmark, notebooks, fontes) vêm de um único arquivo
+Todos os parâmetros do pipeline (caminhos, HTTP, paralelismo, benchmark, notebooks, fontes, regras de limpeza da
+Silver e de agregação da Gold, impressão digital e referência de reprodução) vêm de um único arquivo
 YAML. Este módulo o converte em dataclasses congeladas, resolve os caminhos relativos contra o diretório do
 arquivo (raiz do projeto) e valida as chaves obrigatórias, levantando `ConfigError` com o nome da chave
 ausente ou inválida.
@@ -58,6 +59,7 @@ class PathsConfig:
         logs: Diretório dos arquivos de log.
         warehouse: Arquivo do banco DuckDB (schemas `silver` e `gold`).
         benchmarks: Diretório dos resultados de benchmark (por exemplo, o da coleta da Bronze).
+        reports: Diretório dos relatórios gerados pelas camadas (por exemplo, o de qualidade da Silver).
     """
 
     data: Path
@@ -65,6 +67,7 @@ class PathsConfig:
     logs: Path
     warehouse: Path
     benchmarks: Path
+    reports: Path
 
 
 @dataclass(frozen=True)
@@ -154,6 +157,282 @@ class SourceConfig:
     expected_member: str | None = None
 
 
+COMPONENTES_OBITO: tuple[str, ...] = ("neonatal_precoce", "neonatal_tardio", "pos_neonatal")
+"""Componentes da mortalidade infantil aceitos em `silver.obitos.faixas` (os mesmos do CHECK do DDL)."""
+
+
+@dataclass(frozen=True)
+class SidraCampos:
+    """Campos das linhas de dados do JSON do SIDRA usados pela Silver.
+
+    Attributes:
+        municipio: Campo do código do município (ex.: `D1C`).
+        nome_municipio: Campo do nome do município (ex.: `D1N`; usado só para conferir nomes entre fontes).
+        ano: Campo do código do ano (ex.: `D3C`).
+        valor: Campo do valor (ex.: `V`).
+    """
+
+    municipio: str
+    nome_municipio: str
+    ano: str
+    valor: str
+
+
+@dataclass(frozen=True)
+class CensoCategoria:
+    """Categoria-folha do Censo gravada na Silver.
+
+    Attributes:
+        codigo: Código da categoria no SIDRA.
+        descricao: Rótulo oficial (conferido com o rótulo do arquivo).
+        marcada: Valor da marcação da tabela (`rede_geral_principal` na água, `precario` no esgoto).
+    """
+
+    codigo: int
+    descricao: str
+    marcada: bool
+
+
+@dataclass(frozen=True)
+class CensoTabelaConfig:
+    """Regras de uma tabela do Censo 2022 no SIDRA (água ou esgoto).
+
+    Attributes:
+        fonte: Id da fonte em `sources`.
+        tabela_sidra: Número da tabela no SIDRA (para mensagens).
+        campo_categoria: Campo do código da categoria.
+        campo_rotulo: Campo do rótulo da categoria.
+        total: Código da categoria "Total" (só valida a soma das folhas; não é gravado).
+        subtotais_descartados: Códigos de subtotais descartados.
+        marcacao: Nome da marcação booleana de cada categoria (`rede_geral_principal` ou `precario`).
+        categorias: Categorias-folha, na ordem do arquivo de configuração.
+    """
+
+    fonte: str
+    tabela_sidra: int
+    campo_categoria: str
+    campo_rotulo: str
+    total: int
+    subtotais_descartados: tuple[int, ...]
+    marcacao: str
+    categorias: tuple[CensoCategoria, ...]
+
+
+@dataclass(frozen=True)
+class FaixaIdade:
+    """Faixa de idade do óbito infantil gravada na Silver.
+
+    Attributes:
+        codigo: Código da faixa no SIDRA (classificação 260).
+        descricao: Rótulo oficial (conferido com o rótulo do arquivo).
+        componente: Componente da mortalidade infantil (um de `COMPONENTES_OBITO`).
+        idade_min_dias: Idade mínima, em dias completos.
+        idade_max_dias: Idade máxima, em dias completos.
+    """
+
+    codigo: int
+    descricao: str
+    componente: str
+    idade_min_dias: int
+    idade_max_dias: int
+
+
+@dataclass(frozen=True)
+class ObitosConfig:
+    """Regras da tabela de óbitos infantis (SIDRA 2654).
+
+    Attributes:
+        fonte: Id da fonte em `sources` (anual).
+        tabela_sidra: Número da tabela no SIDRA.
+        campo_categoria: Campo do código da faixa de idade.
+        campo_rotulo: Campo do rótulo da faixa de idade.
+        total: Código da faixa "Menos de 1 ano" (só valida a soma dos componentes; não é gravado).
+        faixas: Faixas gravadas (componentes neonatal precoce, neonatal tardio e pós-neonatal).
+    """
+
+    fonte: str
+    tabela_sidra: int
+    campo_categoria: str
+    campo_rotulo: str
+    total: int
+    faixas: tuple[FaixaIdade, ...]
+
+
+@dataclass(frozen=True)
+class NascidosConfig:
+    """Regras da tabela de nascidos vivos (SIDRA 2612).
+
+    Attributes:
+        fonte: Id da fonte em `sources` (anual).
+        tabela_sidra: Número da tabela no SIDRA.
+    """
+
+    fonte: str
+    tabela_sidra: int
+
+
+@dataclass(frozen=True)
+class SinisaColunas:
+    """Nomes, no cabeçalho da planilha do SINISA, das colunas usadas pela Silver."""
+
+    cod_municipio: str
+    uf: str
+    municipio: str
+    natureza: str
+    prestador: str
+    sigla: str
+    pct_dom_atendidos: str
+
+
+@dataclass(frozen=True)
+class SinisaConfig:
+    """Regras de leitura do SINISA (membro de água por município do zip da Bronze).
+
+    Attributes:
+        fonte: Id da fonte em `sources` (formato `zip`; o membro é `expected_member`).
+        ano_referencia: Ano de referência da publicação.
+        aba: Nome da aba lida.
+        linha_cabecalho: Linha (contada a partir de 1) com os nomes das colunas.
+        colunas: Colunas usadas.
+        separador_prestadores: Separador de vários prestadores na mesma célula.
+        naturezas_locais: Naturezas jurídicas de prestador local (chave natural inclui o município atendido).
+        prefixo_nao_calculado: Início do texto que o SINISA usa para indicador não calculado.
+        status_calculado: Status gravado quando o indicador é numérico.
+        limiar_nomes_parecidos: Similaridade (0–1) a partir da qual dois prestadores regionais entram no alerta.
+        max_bytes_membro: Teto do tamanho descompactado do membro lido do zip (defesa contra zip bomb).
+    """
+
+    fonte: str
+    ano_referencia: int
+    aba: str
+    linha_cabecalho: int
+    colunas: SinisaColunas
+    separador_prestadores: str
+    naturezas_locais: tuple[str, ...]
+    prefixo_nao_calculado: str
+    status_calculado: str
+    limiar_nomes_parecidos: float
+    max_bytes_membro: int
+
+
+@dataclass(frozen=True)
+class SilverConfig:
+    """Regras de limpeza e validação da camada Silver (seção `silver` do `config.yaml`).
+
+    Attributes:
+        relatorio_qualidade: Nome do arquivo do relatório de qualidade, gravado em `paths.reports`.
+        uf_codigo: Prefixo de 2 dígitos do código IBGE dos municípios da UF.
+        uf_sigla: Sigla da UF (filtro da planilha do SINISA).
+        municipios_esperados: Número de municípios esperado na API de Localidades.
+        sidra_simbolos: Símbolos não numéricos aceitos no SIDRA e o valor em que viram.
+        sidra_campos: Campos das linhas de dados do SIDRA.
+        censo_agua: Regras da tabela de água do Censo.
+        censo_esgoto: Regras da tabela de esgotamento do Censo.
+        obitos: Regras da tabela de óbitos infantis.
+        nascidos: Regras da tabela de nascidos vivos.
+        sinisa: Regras da planilha do SINISA.
+    """
+
+    relatorio_qualidade: str
+    uf_codigo: str
+    uf_sigla: str
+    municipios_esperados: int
+    sidra_simbolos: dict[str, int]
+    sidra_campos: SidraCampos
+    censo_agua: CensoTabelaConfig
+    censo_esgoto: CensoTabelaConfig
+    obitos: ObitosConfig
+    nascidos: NascidosConfig
+    sinisa: SinisaConfig
+
+
+REGRA_NATUREZA: str = "natureza"
+"""Regra de grupo de prestador: único prestador no município, com natureza jurídica na lista do grupo."""
+
+REGRA_MAIS_DE_UM: str = "mais_de_um"
+"""Regra de grupo de prestador: o município tem mais de um prestador de água."""
+
+REGRA_SEM_INFORMACAO: str = "sem_informacao"
+"""Regra de grupo de prestador: o município não tem prestador de água no SINISA."""
+
+REGRAS_GRUPO_PRESTADOR: tuple[str, ...] = (REGRA_NATUREZA, REGRA_MAIS_DE_UM, REGRA_SEM_INFORMACAO)
+"""Regras aceitas em `gold.grupos_prestador[].regra`."""
+
+N_QUANTIS_DDL_GOLD: int = 4
+"""Número de quantis aceito pelo DDL da Gold: `src/gold/schema.sql` restringe `quartil_sem_rede_agua` e
+`quartil_esgoto_precario` a 1–4 (CHECK). `gold.n_quantis` precisa ser igual a ele."""
+
+ID_GRUPO_MAX_DDL_GOLD: int = 5
+"""Maior id de grupo de prestador aceito pelo DDL da Gold: `src/gold/schema.sql` restringe
+`dim_tipo_prestador_agua.id_tipo_prestador` a 1–5 (CHECK). Os ids de `gold.grupos_prestador` ficam nesse intervalo."""
+
+
+@dataclass(frozen=True)
+class GrupoPrestador:
+    """Grupo de prestador de água de H3 (linha de `gold.dim_tipo_prestador_agua`).
+
+    Attributes:
+        id: Id fixo do grupo (ordem de apresentação).
+        descricao: Rótulo do grupo.
+        regra: Uma de `REGRAS_GRUPO_PRESTADOR`.
+        naturezas: Naturezas jurídicas do grupo (só na regra `natureza`; vazio nas demais).
+        sigla_exigida: Sigla que todo prestador com natureza do grupo precisa ter (validação bloqueante), ou `None`.
+    """
+
+    id: int
+    descricao: str
+    regra: str
+    naturezas: tuple[str, ...] = ()
+    sigla_exigida: str | None = None
+
+
+@dataclass(frozen=True)
+class GoldConfig:
+    """Regras de agregação e validação da camada Gold (seção `gold` do `config.yaml`).
+
+    Attributes:
+        relatorio_qualidade: Nome do arquivo do relatório da Gold, gravado em `paths.reports`.
+        multiplicador_taxa: Multiplicador das taxas de mortalidade (por 1.000 nascidos vivos).
+        n_quantis: Número de quantis das exposições (4 = quartis).
+        grupos_prestador: Grupos de prestador de água, ordenados por `id`.
+    """
+
+    relatorio_qualidade: str
+    multiplicador_taxa: int
+    n_quantis: int
+    grupos_prestador: tuple[GrupoPrestador, ...]
+
+    def grupo_da_regra(self, regra: str) -> GrupoPrestador:
+        """Devolve o grupo (único) de uma regra sem natureza (`mais_de_um` ou `sem_informacao`).
+
+        Args:
+            regra: `REGRA_MAIS_DE_UM` ou `REGRA_SEM_INFORMACAO`.
+
+        Returns:
+            O grupo correspondente.
+
+        Raises:
+            KeyError: Se nenhum grupo tiver a regra.
+        """
+        for grupo in self.grupos_prestador:
+            if grupo.regra == regra:
+                return grupo
+        raise KeyError(regra)
+
+
+@dataclass(frozen=True)
+class ReproducaoConfig:
+    """Impressão digital da Gold e referência de reprodução (seção `reproducao` do `config.yaml`).
+
+    Attributes:
+        impressao_digital: Nome do arquivo da impressão digital da Gold, gravado em `paths.reports` ao fim da camada.
+        referencia: Caminho absoluto da referência versionada (`lauda/reproducao.json`), usada por `make reproduce`.
+    """
+
+    impressao_digital: str
+    referencia: Path
+
+
 @dataclass(frozen=True)
 class Config:
     """Configuração completa e validada do pipeline.
@@ -167,6 +446,9 @@ class Config:
         benchmark: Parâmetros do benchmark de coleta.
         notebooks: Notebooks de camada e seu timeout.
         sources: Fontes de dados, na ordem em que aparecem no arquivo.
+        silver: Regras de limpeza e validação da camada Silver.
+        gold: Regras de agregação e validação da camada Gold.
+        reproducao: Arquivo da impressão digital da Gold e referência de reprodução.
     """
 
     root: Path
@@ -177,11 +459,46 @@ class Config:
     benchmark: BenchmarkConfig
     notebooks: NotebooksConfig
     sources: tuple[SourceConfig, ...]
+    silver: SilverConfig
+    gold: GoldConfig
+    reproducao: ReproducaoConfig
 
     @property
     def log_file(self) -> Path:
         """Caminho absoluto do arquivo de log."""
         return self.paths.logs / self.logging.filename
+
+    @property
+    def silver_report_file(self) -> Path:
+        """Caminho absoluto do relatório de qualidade da Silver (`paths.reports` / `silver.relatorio_qualidade`)."""
+        return self.paths.reports / self.silver.relatorio_qualidade
+
+    @property
+    def gold_report_file(self) -> Path:
+        """Caminho absoluto do relatório da Gold (`paths.reports` / `gold.relatorio_qualidade`)."""
+        return self.paths.reports / self.gold.relatorio_qualidade
+
+    @property
+    def fingerprint_file(self) -> Path:
+        """Caminho absoluto da impressão digital da Gold (`paths.reports` / `reproducao.impressao_digital`)."""
+        return self.paths.reports / self.reproducao.impressao_digital
+
+    def source(self, source_id: str) -> SourceConfig:
+        """Devolve a fonte declarada com o id dado.
+
+        Args:
+            source_id: Id da fonte (chave em `sources`).
+
+        Returns:
+            A fonte correspondente.
+
+        Raises:
+            KeyError: Se a fonte não estiver declarada.
+        """
+        for item in self.sources:
+            if item.id == source_id:
+                return item
+        raise KeyError(source_id)
 
 
 def load_config(path: str | Path) -> Config:
@@ -200,6 +517,7 @@ def load_config(path: str | Path) -> Config:
     config_path = Path(path).resolve()
     raw = _read_yaml(config_path)
     root = config_path.parent
+    sources = _parse_sources(_section(raw, "sources"))
     config = Config(
         root=root,
         project_name=_str(_section(raw, "project"), "name", "project"),
@@ -208,7 +526,10 @@ def load_config(path: str | Path) -> Config:
         http=_parse_http(_section(raw, "http")),
         benchmark=_parse_benchmark(_section(raw, "benchmark")),
         notebooks=_parse_notebooks(_section(raw, "notebooks"), root),
-        sources=_parse_sources(_section(raw, "sources")),
+        sources=sources,
+        silver=_parse_silver(_section(raw, "silver"), sources),
+        gold=_parse_gold(_section(raw, "gold")),
+        reproducao=_parse_reproducao(_section(raw, "reproducao"), root),
     )
     logger.debug("Configuração carregada de %s", config_path)
     return config
@@ -286,6 +607,7 @@ def _parse_paths(section: Mapping[str, Any], root: Path) -> PathsConfig:
         logs=_path(section, "logs", root),
         warehouse=_path(section, "warehouse", root),
         benchmarks=_path(section, "benchmarks", root),
+        reports=_path(section, "reports", root),
     )
 
 
@@ -430,3 +752,320 @@ def _parse_expected_member(params: Mapping[str, Any], source_format: str, prefix
     if params.get("expected_member") is not None:
         raise ConfigError(f"A chave '{prefix}.expected_member' só se aplica a fontes com 'format: zip'")
     return None
+
+
+# --- Seção `silver` --------------------------------------------------------------------------------------------
+
+
+def _mapping(section: Mapping[str, Any], key: str, prefix: str) -> Mapping[Any, Any]:
+    """Lê um mapeamento não vazio."""
+    value = _require(section, key, prefix)
+    if not isinstance(value, Mapping) or not value:
+        raise ConfigError(f"A chave '{prefix}.{key}' deve ser um mapeamento não vazio")
+    return value
+
+
+def _bool(section: Mapping[str, Any], key: str, prefix: str) -> bool:
+    """Lê um booleano obrigatório (`true`/`false`)."""
+    value = _require(section, key, prefix)
+    if not isinstance(value, bool):
+        raise ConfigError(f"A chave '{prefix}.{key}' deve ser true ou false, recebido: {value!r}")
+    return value
+
+
+def _code(value: Any, key: str) -> int:
+    """Valida um código de categoria do SIDRA (inteiro positivo)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ConfigError(f"A chave '{key}' deve ser um código inteiro positivo, recebido: {value!r}")
+    return value
+
+
+def _code_list(section: Mapping[str, Any], key: str, prefix: str) -> tuple[int, ...]:
+    """Lê uma lista (possivelmente vazia) de códigos inteiros positivos, sem repetição."""
+    value = section.get(key, [])
+    if not isinstance(value, list):
+        raise ConfigError(f"A chave '{prefix}.{key}' deve ser uma lista de códigos")
+    codes = tuple(_code(item, f"{prefix}.{key}") for item in value)
+    if len(set(codes)) != len(codes):
+        raise ConfigError(f"A chave '{prefix}.{key}' tem códigos repetidos: {value!r}")
+    return codes
+
+
+def _source_ref(
+    section: Mapping[str, Any], prefix: str, sources: tuple[SourceConfig, ...], fmt: str, *, annual: bool
+) -> str:
+    """Lê `fonte` e exige que seja uma fonte declarada em `sources`, com o formato e a periodicidade esperados."""
+    source_id = _str(section, "fonte", prefix)
+    declared = {source.id: source for source in sources}
+    if source_id not in declared:
+        raise ConfigError(f"A chave '{prefix}.fonte' cita a fonte '{source_id}', que não está em 'sources'")
+    source = declared[source_id]
+    if source.format != fmt or bool(source.years) != annual:
+        kind = "anual" if annual else "de arquivo único"
+        raise ConfigError(f"A chave '{prefix}.fonte' deve citar uma fonte '{fmt}' {kind}; '{source_id}' não é")
+    return source_id
+
+
+def _check_unique(values: list[Any], key: str, what: str) -> None:
+    """Exige valores sem repetição."""
+    repeated = sorted({value for value in values if values.count(value) > 1}, key=str)
+    if repeated:
+        raise ConfigError(f"A chave '{key}' tem {what} repetidos: {repeated!r}")
+
+
+def _parse_silver(section: Mapping[str, Any], sources: tuple[SourceConfig, ...]) -> SilverConfig:
+    """Converte a seção `silver`, conferindo as referências às fontes de `sources`."""
+    prefix = "silver"
+    report = _str(section, "relatorio_qualidade", prefix)
+    _check_filename(report, f"{prefix}.relatorio_qualidade")
+    uf_codigo = _str(section, "uf_codigo", prefix)
+    if not re.fullmatch(r"[0-9]{2}", uf_codigo):
+        raise ConfigError(f"A chave '{prefix}.uf_codigo' deve ter 2 dígitos (como texto), recebido: {uf_codigo!r}")
+    return SilverConfig(
+        relatorio_qualidade=report,
+        uf_codigo=uf_codigo,
+        uf_sigla=_str(section, "uf_sigla", prefix),
+        municipios_esperados=_int(section, "municipios_esperados", prefix, minimum=1),
+        sidra_simbolos=_parse_symbols(section, prefix),
+        sidra_campos=_parse_sidra_fields(_section_of(section, "sidra_campos", prefix), f"{prefix}.sidra_campos"),
+        censo_agua=_parse_censo(section, "censo_agua", "rede_geral_principal", sources),
+        censo_esgoto=_parse_censo(section, "censo_esgoto", "precario", sources),
+        obitos=_parse_obitos(_section_of(section, "obitos", prefix), f"{prefix}.obitos", sources),
+        nascidos=_parse_nascidos(_section_of(section, "nascidos", prefix), f"{prefix}.nascidos", sources),
+        sinisa=_parse_sinisa(_section_of(section, "sinisa", prefix), f"{prefix}.sinisa", sources),
+    )
+
+
+def _section_of(section: Mapping[str, Any], key: str, prefix: str) -> Mapping[str, Any]:
+    """Devolve a subseção `key`, exigindo que seja um mapeamento."""
+    value = _require(section, key, prefix)
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"A chave '{prefix}.{key}' deve ser um mapeamento")
+    return value
+
+
+def _parse_symbols(section: Mapping[str, Any], prefix: str) -> dict[str, int]:
+    """Lê `sidra_simbolos`: símbolo não numérico → inteiro >= 0."""
+    raw = _mapping(section, "sidra_simbolos", prefix)
+    symbols: dict[str, int] = {}
+    for symbol, value in raw.items():
+        key = f"{prefix}.sidra_simbolos"
+        if not isinstance(symbol, str) or not symbol.strip() or symbol.strip().isdigit():
+            raise ConfigError(f"A chave '{key}' deve ter símbolos de texto não numéricos, recebido: {symbol!r}")
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ConfigError(f"A chave '{key}.{symbol}' deve ser um inteiro >= 0, recebido: {value!r}")
+        symbols[symbol] = value
+    return symbols
+
+
+def _parse_sidra_fields(section: Mapping[str, Any], prefix: str) -> SidraCampos:
+    """Converte `sidra_campos`."""
+    return SidraCampos(
+        municipio=_str(section, "municipio", prefix),
+        nome_municipio=_str(section, "nome_municipio", prefix),
+        ano=_str(section, "ano", prefix),
+        valor=_str(section, "valor", prefix),
+    )
+
+
+def _parse_censo(
+    parent: Mapping[str, Any], name: str, flag: str, sources: tuple[SourceConfig, ...]
+) -> CensoTabelaConfig:
+    """Converte uma tabela do Censo; toda categoria precisa da marcação `flag` (true/false)."""
+    prefix = f"silver.{name}"
+    section = _section_of(parent, name, "silver")
+    categories: list[CensoCategoria] = []
+    for code, params in _mapping(section, "categorias", prefix).items():
+        key = f"{prefix}.categorias.{code}"
+        _code(code, key)
+        if not isinstance(params, Mapping):
+            raise ConfigError(f"A chave '{key}' deve ser um mapeamento com 'descricao' e '{flag}'")
+        categories.append(CensoCategoria(code, _str(params, "descricao", key), _bool(params, flag, key)))
+    total = _code(_require(section, "total", prefix), f"{prefix}.total")
+    subtotals = _code_list(section, "subtotais_descartados", prefix)
+    leaf_codes = [category.codigo for category in categories]
+    _check_unique([category.descricao for category in categories], f"{prefix}.categorias", "rótulos")
+    overlap = sorted(set(leaf_codes) & ({total} | set(subtotals)))
+    if overlap or total in subtotals:
+        raise ConfigError(f"A chave '{prefix}' repete códigos entre folhas, total e subtotais: {overlap or [total]}")
+    return CensoTabelaConfig(
+        fonte=_source_ref(section, prefix, sources, "sidra_json", annual=False),
+        tabela_sidra=_int(section, "tabela_sidra", prefix, minimum=1),
+        campo_categoria=_str(section, "campo_categoria", prefix),
+        campo_rotulo=_str(section, "campo_rotulo", prefix),
+        total=total,
+        subtotais_descartados=subtotals,
+        marcacao=flag,
+        categorias=tuple(categories),
+    )
+
+
+def _parse_obitos(section: Mapping[str, Any], prefix: str, sources: tuple[SourceConfig, ...]) -> ObitosConfig:
+    """Converte `silver.obitos`: faixas com componente único e idades coerentes."""
+    faixas: list[FaixaIdade] = []
+    for code, params in _mapping(section, "faixas", prefix).items():
+        key = f"{prefix}.faixas.{code}"
+        _code(code, key)
+        if not isinstance(params, Mapping):
+            raise ConfigError(f"A chave '{key}' deve ser um mapeamento")
+        componente = _str(params, "componente", key)
+        if componente not in COMPONENTES_OBITO:
+            raise ConfigError(f"A chave '{key}.componente' deve ser um de {list(COMPONENTES_OBITO)}, recebido: {componente!r}")
+        minimo = _int(params, "idade_min_dias", key, minimum=0)
+        maximo = _int(params, "idade_max_dias", key, minimum=0)
+        if minimo > maximo:
+            raise ConfigError(f"A chave '{key}' tem idade_min_dias ({minimo}) > idade_max_dias ({maximo})")
+        faixas.append(FaixaIdade(code, _str(params, "descricao", key), componente, minimo, maximo))
+    _check_unique([faixa.componente for faixa in faixas], f"{prefix}.faixas", "componentes")
+    _check_unique([faixa.descricao for faixa in faixas], f"{prefix}.faixas", "rótulos")
+    total = _code(_require(section, "total", prefix), f"{prefix}.total")
+    if total in {faixa.codigo for faixa in faixas}:
+        raise ConfigError(f"A chave '{prefix}.total' ({total}) não pode ser também uma faixa")
+    return ObitosConfig(
+        fonte=_source_ref(section, prefix, sources, "sidra_json", annual=True),
+        tabela_sidra=_int(section, "tabela_sidra", prefix, minimum=1),
+        campo_categoria=_str(section, "campo_categoria", prefix),
+        campo_rotulo=_str(section, "campo_rotulo", prefix),
+        total=total,
+        faixas=tuple(faixas),
+    )
+
+
+def _parse_nascidos(section: Mapping[str, Any], prefix: str, sources: tuple[SourceConfig, ...]) -> NascidosConfig:
+    """Converte `silver.nascidos`."""
+    return NascidosConfig(
+        fonte=_source_ref(section, prefix, sources, "sidra_json", annual=True),
+        tabela_sidra=_int(section, "tabela_sidra", prefix, minimum=1),
+    )
+
+
+def _parse_sinisa(section: Mapping[str, Any], prefix: str, sources: tuple[SourceConfig, ...]) -> SinisaConfig:
+    """Converte `silver.sinisa`."""
+    columns_prefix = f"{prefix}.colunas"
+    columns = _section_of(section, "colunas", prefix)
+    colunas = SinisaColunas(**{name: _str(columns, name, columns_prefix) for name in SinisaColunas.__dataclass_fields__})
+    _check_unique(list(colunas.__dict__.values()), columns_prefix, "nomes de coluna")
+    locais = _require(section, "naturezas_locais", prefix)
+    if not isinstance(locais, list) or not locais or not all(isinstance(item, str) and item.strip() for item in locais):
+        raise ConfigError(f"A chave '{prefix}.naturezas_locais' deve ser uma lista não vazia de textos")
+    limiar = _positive_float(section, "limiar_nomes_parecidos", prefix)
+    if limiar > 1:
+        raise ConfigError(f"A chave '{prefix}.limiar_nomes_parecidos' deve estar entre 0 e 1, recebido: {limiar}")
+    separator = _require(section, "separador_prestadores", prefix)
+    if not isinstance(separator, str) or not separator.strip():
+        raise ConfigError(f"A chave '{prefix}.separador_prestadores' deve ser um texto não vazio")
+    return SinisaConfig(
+        fonte=_source_ref(section, prefix, sources, "zip", annual=False),
+        ano_referencia=_int(section, "ano_referencia", prefix, minimum=_MIN_YEAR),
+        aba=_str(section, "aba", prefix),
+        linha_cabecalho=_int(section, "linha_cabecalho", prefix, minimum=1),
+        colunas=colunas,
+        separador_prestadores=separator,
+        naturezas_locais=tuple(item.strip() for item in locais),
+        prefixo_nao_calculado=_str(section, "prefixo_nao_calculado", prefix),
+        status_calculado=_str(section, "status_calculado", prefix),
+        limiar_nomes_parecidos=limiar,
+        max_bytes_membro=_int(section, "max_bytes_membro", prefix, minimum=1),
+    )
+
+
+# --- Seção `gold` ----------------------------------------------------------------------------------------------
+
+
+def _parse_gold(section: Mapping[str, Any]) -> GoldConfig:
+    """Converte a seção `gold`: relatório, multiplicador das taxas, número de quantis e grupos de prestador.
+
+    `n_quantis` e os ids dos grupos são conferidos contra os limites fixos do DDL (`N_QUANTIS_DDL_GOLD`,
+    `ID_GRUPO_MAX_DDL_GOLD`), para que um valor fora deles pare em `load_config` com `ConfigError` que nomeia a chave,
+    em vez de violar um CHECK no meio da carga.
+    """
+    prefix = "gold"
+    report = _str(section, "relatorio_qualidade", prefix)
+    _check_filename(report, f"{prefix}.relatorio_qualidade")
+    n_quantis = _int(section, "n_quantis", prefix, minimum=2)
+    if n_quantis != N_QUANTIS_DDL_GOLD:
+        raise ConfigError(
+            f"A chave '{prefix}.n_quantis' deve ser {N_QUANTIS_DDL_GOLD}: o DDL da Gold (src/gold/schema.sql) restringe "
+            f"os quartis a 1–{N_QUANTIS_DDL_GOLD}; recebido: {n_quantis!r}"
+        )
+    return GoldConfig(
+        relatorio_qualidade=report,
+        multiplicador_taxa=_int(section, "multiplicador_taxa", prefix, minimum=1),
+        n_quantis=n_quantis,
+        grupos_prestador=_parse_grupos(section, f"{prefix}.grupos_prestador"),
+    )
+
+
+def _parse_grupos(section: Mapping[str, Any], key: str) -> tuple[GrupoPrestador, ...]:
+    """Lê `gold.grupos_prestador`: ids e rótulos únicos, uma natureza em no máximo um grupo e exatamente um grupo de
+    cada regra sem natureza (`mais_de_um`, `sem_informacao`). Devolve os grupos ordenados por `id`."""
+    raw = _require(section, "grupos_prestador", "gold")
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError(f"A chave '{key}' deve ser uma lista não vazia de grupos")
+    grupos = [_parse_grupo(item, f"{key}[{index}]") for index, item in enumerate(raw)]
+    _check_unique([grupo.id for grupo in grupos], key, "ids")
+    _check_unique([grupo.descricao for grupo in grupos], key, "rótulos")
+    _check_unique([natureza for grupo in grupos for natureza in grupo.naturezas], key, "nomes de natureza jurídica")
+    for regra in REGRAS_GRUPO_PRESTADOR:
+        found = sum(grupo.regra == regra for grupo in grupos)
+        if regra == REGRA_NATUREZA and found == 0:
+            raise ConfigError(f"A chave '{key}' precisa de ao menos um grupo com regra '{REGRA_NATUREZA}'")
+        if regra != REGRA_NATUREZA and found != 1:
+            raise ConfigError(
+                f"A chave '{key}' precisa de exatamente um grupo com regra '{regra}', encontrado: {found}"
+            )
+    return tuple(sorted(grupos, key=lambda grupo: grupo.id))
+
+
+def _parse_grupo(item: Any, key: str) -> GrupoPrestador:
+    """Converte um grupo de prestador; `naturezas` é obrigatória na regra `natureza` e proibida nas demais."""
+    if not isinstance(item, Mapping):
+        raise ConfigError(f"A chave '{key}' deve ser um mapeamento com 'id', 'descricao' e 'regra'")
+    regra = _str(item, "regra", key)
+    if regra not in REGRAS_GRUPO_PRESTADOR:
+        raise ConfigError(f"A chave '{key}.regra' deve ser um de {list(REGRAS_GRUPO_PRESTADOR)}, recebido: {regra!r}")
+    naturezas: tuple[str, ...] = ()
+    sigla: str | None = None
+    if regra == REGRA_NATUREZA:
+        raw = _require(item, "naturezas", key)
+        if not isinstance(raw, list) or not raw or not all(isinstance(n, str) and n.strip() for n in raw):
+            raise ConfigError(f"A chave '{key}.naturezas' deve ser uma lista não vazia de textos")
+        naturezas = tuple(n.strip() for n in raw)
+        _check_unique(list(naturezas), f"{key}.naturezas", "nomes de natureza jurídica")
+        if item.get("sigla_exigida") is not None:
+            sigla = _str(item, "sigla_exigida", key)
+    else:
+        for extra in ("naturezas", "sigla_exigida"):
+            if item.get(extra) is not None:
+                raise ConfigError(f"A chave '{key}.{extra}' só se aplica a grupos com regra '{REGRA_NATUREZA}'")
+    grupo_id = _int(item, "id", key, minimum=1)
+    if grupo_id > ID_GRUPO_MAX_DDL_GOLD:
+        raise ConfigError(
+            f"A chave '{key}.id' deve estar entre 1 e {ID_GRUPO_MAX_DDL_GOLD}: o DDL da Gold (src/gold/schema.sql) "
+            f"restringe id_tipo_prestador a 1–{ID_GRUPO_MAX_DDL_GOLD}; recebido: {grupo_id!r}"
+        )
+    return GrupoPrestador(
+        id=grupo_id,
+        descricao=_str(item, "descricao", key),
+        regra=regra,
+        naturezas=naturezas,
+        sigla_exigida=sigla,
+    )
+
+
+# --- Seção `reproducao` ----------------------------------------------------------------------------------------
+
+
+def _parse_reproducao(section: Mapping[str, Any], root: Path) -> ReproducaoConfig:
+    """Converte a seção `reproducao`: nome do arquivo da impressão digital (em `paths.reports`) e caminho da
+    referência versionada (relativo à raiz do projeto quando não absoluto)."""
+    prefix = "reproducao"
+    fingerprint = _str(section, "impressao_digital", prefix)
+    _check_filename(fingerprint, f"{prefix}.impressao_digital")
+    reference = Path(_str(section, "referencia", prefix))
+    if reference.suffix != ".json":
+        raise ConfigError(f"A chave '{prefix}.referencia' deve apontar para um arquivo .json, recebido: {str(reference)!r}")
+    return ReproducaoConfig(
+        impressao_digital=fingerprint,
+        referencia=reference if reference.is_absolute() else (root / reference).resolve(),
+    )

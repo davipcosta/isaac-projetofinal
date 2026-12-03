@@ -48,7 +48,7 @@ from tests.bronze_support import (
 )
 from tests.conftest import PROJECT_ROOT, SINISA_MEMBER
 
-collect_module = importlib.import_module("src.bronze.collect")  # `src.bronze.collect` é sombreado pela função
+collect_module = importlib.import_module("src.bronze.collect")  # o submódulo (não a função `collect`)
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "bronze"
 
@@ -488,9 +488,12 @@ def test_ingestao_bronze__gravacao_atomica__erro_de_disco_via_coleta(
 
 
 @pytest.mark.parametrize("desfecho", ["baixado", "pulado", "falhou"])
-def test_part_residual_de_execucao_anterior_nao_permanece(config: Config, desfecho: str) -> None:
-    """Um `.part` deixado por uma execução anterior interrompida (ex.: processo morto) não deve sobrar no diretório,
-    qualquer que seja o desfecho do arquivo nesta execução (cenário "Gravação atômica")."""
+def test_ingestao_bronze__residuo_de_execucao_interrompida(
+    config: Config, desfecho: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Cenário "Resíduo de execução interrompida": um `.part` deixado por uma execução anterior interrompida (ex.:
+    processo morto) não sobra no diretório, qualquer que seja o desfecho do arquivo nesta execução, e o log
+    registra a remoção do resíduo."""
     server, contents = serve_plan(config)
     task = _task(config, "rc_obitos_2021.json")
     if desfecho == "pulado":
@@ -501,13 +504,109 @@ def test_part_residual_de_execucao_anterior_nao_permanece(config: Config, desfec
     stale.parent.mkdir(parents=True, exist_ok=True)
     stale.write_bytes(b'[{"V": "Valor"}, {"V": "pela met')
 
-    report = _collect(config, server)
+    with caplog.at_level(logging.WARNING, logger="src.bronze.collect"):
+        report = _collect(config, server)
 
     result = next(r for r in report.results if r.task == task)
     assert result.outcome.value == desfecho
     assert not list(config.paths.bronze.rglob("*.part")), "`.part` residual permaneceu na Bronze"
     if desfecho != "falhou":
         assert _path(config, task).read_bytes() == contents[task.url]
+    removals = [r.getMessage() for r in caplog.records if "residual" in r.getMessage()]
+    assert len(removals) == 1 and "rc_obitos/rc_obitos_2021.json.part" in removals[0]
+
+
+def test_part_residual_varios_niveis_log_e_so_arquivos(config: Config, caplog: pytest.LogCaptureFixture) -> None:
+    """A limpeza remove `.part` em qualquer profundidade (inclusive de fonte que saiu do config), com um WARNING
+    por arquivo (caminho relativo, sem o absoluto da máquina); não toca diretórios chamados `*.part`, nem arquivos
+    que só contêm "part" no nome, nem arquivos fora da Bronze."""
+    server, _ = serve_plan(config)
+    _collect(config, server)
+    bronze = config.paths.bronze
+    stale = [bronze / "rc_obitos" / "rc_obitos_2022.json.part", bronze / "fonte_antiga" / "x" / "y.zip.part",
+             bronze / "solto.part"]
+    for path in stale:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"parcial")
+    keep_dir = bronze / "diretorio.part"
+    keep_dir.mkdir()
+    keep_files = [bronze / "rc_obitos" / "part.json", bronze / "rc_obitos" / "x.partial", keep_dir / "dentro.txt"]
+    for path in keep_files:
+        path.write_bytes(b"manter")
+    outside = config.paths.data / "fora.part"
+    outside.write_bytes(b"fora da bronze")
+
+    with caplog.at_level(logging.WARNING, logger="src.bronze.collect"):
+        report = _collect(config, server)
+
+    assert report.count(Outcome.SKIPPED) == 10
+    assert not any(p.exists() for p in stale)
+    assert all(p.read_bytes() == b"manter" for p in keep_files) and keep_dir.is_dir()
+    assert outside.read_bytes() == b"fora da bronze"
+    warnings = [r.getMessage() for r in caplog.records if "residual" in r.getMessage()]
+    assert len(warnings) == 3
+    assert any("fonte_antiga/x/y.zip.part" in w for w in warnings)
+    assert not any(str(bronze) in w for w in warnings)
+
+
+def test_part_residual_que_nao_pode_ser_removido_nao_derruba_a_coleta(
+    config: Config, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Se apagar um `.part` falha (permissão, disco somente leitura), a coleta avisa e segue com os demais."""
+    server, contents = serve_plan(config)
+    bronze = config.paths.bronze
+    bloqueado = bronze / "rc_obitos" / "rc_obitos_2021.json.part"
+    removivel = bronze / "rc_obitos" / "rc_obitos_2023.json.part"
+    for path in (bloqueado, removivel):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"parcial")
+    real_unlink = Path.unlink
+
+    def unlink(self: Path, *args: Any, **kwargs: Any) -> None:
+        if self == bloqueado:
+            raise PermissionError(13, "Permission denied", str(self))
+        real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with caplog.at_level(logging.WARNING, logger="src.bronze.collect"):
+        removed = collect_module.remove_stale_parts(bronze)
+
+    assert removed == [removivel] and bloqueado.exists() and not removivel.exists()
+    assert any("Não foi possível remover" in r.getMessage() and "rc_obitos_2021.json.part" in r.getMessage()
+               for r in caplog.records)
+    monkeypatch.setattr(Path, "unlink", real_unlink)
+    report = _collect(config, server)
+    assert report.count(Outcome.DOWNLOADED) == 10 and not report.failures
+    assert _path(config, _task(config, "rc_obitos_2021.json")).read_bytes() == contents[
+        _task(config, "rc_obitos_2021.json").url]
+
+
+def test_part_residual_sem_diretorio_da_bronze_nao_falha(tmp_path: Path) -> None:
+    assert collect_module.remove_stale_parts(tmp_path / "nao_existe") == []
+
+
+def test_erro_de_leitura_ao_conferir_sha256_rebaixa_o_arquivo(config: Config, monkeypatch: pytest.MonkeyPatch,
+                                                              caplog: pytest.LogCaptureFixture) -> None:
+    """Variante de `test_arquivo_ilegivel_em_disco_e_rebaixado` que roda também como root: o cálculo do sha256
+    levanta `OSError` só para um arquivo; ele conta como não íntegro (aviso no log) e é baixado de novo."""
+    server, contents = serve_plan(config)
+    _collect(config, server)
+    task = _task(config, "censo2022_esgoto.json")
+    real_sha = collect_module.sha256_file
+
+    def flaky(path: Path) -> str:
+        if Path(path) == _path(config, task):
+            raise OSError(5, "Input/output error")
+        return real_sha(path)
+
+    monkeypatch.setattr(collect_module, "sha256_file", flaky)
+    with caplog.at_level(logging.WARNING, logger="src.bronze.collect"):
+        report = _collect(config, server)
+
+    assert next(r for r in report.results if r.task == task).outcome is Outcome.DOWNLOADED
+    assert report.count(Outcome.SKIPPED) == 9
+    assert _path(config, task).read_bytes() == contents[task.url]
+    assert any("Não foi possível ler" in r.getMessage() for r in caplog.records)
 
 
 # --- Manifesto consistente ---------------------------------------------------------------------------------
@@ -792,6 +891,76 @@ def test_benchmark_fora_da_suite_padrao__nenhum_teste_unitario_acessa_a_rede(_bl
     _bloqueia_rede.clear()  # tentativas provocadas de propósito por este teste
 
 
+@pytest.mark.parametrize("via", ["variavel_de_ambiente", "proxies_explicito"])
+def test_guarda_de_rede_resiste_a_proxy_em_loopback(
+    _bloqueia_rede: list[str], monkeypatch: pytest.MonkeyPatch, via: str
+) -> None:
+    """Com um proxy HTTP(S) escutando em `127.0.0.1` (como nos ambientes em nuvem, em que `HTTPS_PROXY` aponta para
+    um host local), a conexão com o proxy passaria pela guarda de socket e o proxy acessaria a rede. A guarda
+    remove as variáveis de proxy e recusa a URL externa no `HTTPAdapter`, antes de qualquer conexão: o proxy não
+    recebe nenhuma conexão, qualquer que seja a configuração da máquina."""
+    import os
+    import socket
+
+    from tests.conftest import PROXY_ENV_VARS
+
+    assert [name for name in PROXY_ENV_VARS if name in os.environ] == []  # camada 1: ambiente limpo
+    fake_proxy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    fake_proxy.bind(("127.0.0.1", 0))
+    fake_proxy.listen(8)
+    fake_proxy.settimeout(0.3)
+    proxy_url = f"http://127.0.0.1:{fake_proxy.getsockname()[1]}"
+    kwargs: dict[str, Any] = {}
+    if via == "variavel_de_ambiente":  # o teste reintroduz o proxy depois da limpeza feita pela fixture
+        for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+            monkeypatch.setenv(name, proxy_url)
+    else:
+        kwargs["proxies"] = {"https": proxy_url, "http": proxy_url}
+
+    try:
+        with pytest.raises(requests.ConnectionError, match="rede bloqueada"):
+            requests.get("https://apisidra.ibge.gov.br/values/t/6803", timeout=1, **kwargs)
+        with pytest.raises(OSError, match="rede bloqueada"):  # camada 3: cliente sem `requests`
+            socket.create_connection(("servicodados.ibge.gov.br", 443), timeout=1)
+        with pytest.raises(TimeoutError):
+            fake_proxy.accept()  # nenhuma conexão chegou ao proxy
+    finally:
+        fake_proxy.close()
+    assert len(_bloqueia_rede) == 2
+    assert "apisidra.ibge.gov.br" in _bloqueia_rede[0] and "servicodados.ibge.gov.br" in _bloqueia_rede[1]
+    _bloqueia_rede.clear()  # tentativas provocadas de propósito por este teste
+
+
+def test_guarda_de_rede_deixa_passar_loopback(_bloqueia_rede: list[str]) -> None:
+    """A guarda não bloqueia o loopback: um servidor HTTP local responde a `requests` normalmente (sem isso, a
+    guarda poderia "passar" o teste anterior simplesmente bloqueando tudo)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            body = b"[]"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.handle_request, daemon=True)
+    thread.start()
+    try:
+        response = requests.get(f"http://127.0.0.1:{server.server_address[1]}/x", timeout=5)
+    finally:
+        thread.join(timeout=5)
+        server.server_close()
+
+    assert response.status_code == 200 and response.content == b"[]"
+    assert _bloqueia_rede == []
+
+
 def test_makefile_test_exclui_integration_e_benchmark() -> None:
     makefile = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
     recipe = makefile.split("\ntest:\n", 1)[1].split("\n\n", 1)[0]
@@ -844,10 +1013,29 @@ def test_arquivo_ilegivel_em_disco_e_rebaixado(config: Config) -> None:
     assert _path(config, task).read_bytes() == contents[task.url]
 
 
-def test_benchmark_main_rejeita_config_invalida_e_workers_invalidos(tmp_path: Path, config_file: Path) -> None:
-    """Erros de uso do benchmark terminam com código 1 antes de qualquer requisição (a rede está bloqueada)."""
-    assert benchmark.main(["--config", str(tmp_path / "nao_existe.yaml")]) == 1  # guarda-de-rede
-    assert benchmark.main(["--config", str(config_file), "--workers", "0"]) == 1  # guarda-de-rede
+@pytest.mark.parametrize("caso", ["config_inexistente", "config_invalida", "workers_0", "workers_negativo"])
+def test_benchmark_main_rejeita_config_invalida_e_workers_invalidos(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, caso: str
+) -> None:
+    """Erros de uso do benchmark terminam com código 1 **antes** de medir: `run_benchmark` não é chamado, o erro
+    é logado com o motivo e nenhum resultado é gravado (não depende da guarda de rede para falhar)."""
+    calls: list[Any] = []
+    monkeypatch.setattr(benchmark, "run_benchmark", lambda *a, **k: calls.append((a, k)))
+    invalid = tmp_path / "invalido.yaml"
+    invalid.write_text("paths: [isto, nao, e, um, mapa]\n", encoding="utf-8")
+    argv, motivo = {
+        "config_inexistente": (["--config", str(tmp_path / "nao_existe.yaml")], "Configuração inválida"),
+        "config_invalida": (["--config", str(invalid)], "Configuração inválida"),
+        "workers_0": (["--config", str(config_file), "--workers", "0"], "--workers deve ser >= 1"),
+        "workers_negativo": (["--config", str(config_file), "--workers", "-2"], "--workers deve ser >= 1"),
+    }[caso]
+
+    with caplog.at_level(logging.INFO):
+        code = benchmark.main(argv)  # guarda-de-rede: run_benchmark substituído, termina antes de medir
+
+    assert code == 1 and calls == []
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert any(motivo in message for message in errors), errors
     assert benchmark.load_result(load_config(config_file)) is None
 
 
@@ -864,10 +1052,24 @@ def test_notebook_ilegivel_e_nomeado(tmp_path: Path) -> None:
     assert broken.read_text(encoding="utf-8") == "{nao é notebook"  # não regravado
 
 
-def test_notebooks_main_com_config_invalida_retorna_1(tmp_path: Path) -> None:
+@pytest.mark.parametrize("caso", ["inexistente", "invalida"])
+def test_notebooks_main_com_config_invalida_retorna_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, caso: str
+) -> None:
+    """Config inexistente ou inválida: código 1, erro logado e nenhum notebook executado."""
     from src.utils import notebooks
 
-    assert notebooks.main(["--config", str(tmp_path / "nao_existe.yaml")]) == notebooks.EXIT_FAILURE
+    executed: list[Any] = []
+    monkeypatch.setattr(notebooks, "execute_all", lambda *a, **k: executed.append(a))
+    path = tmp_path / f"{caso}.yaml"
+    if caso == "invalida":
+        path.write_text("notebooks: 3\n", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO):
+        code = notebooks.main(["--config", str(path)])
+
+    assert code == notebooks.EXIT_FAILURE and code != notebooks.EXIT_OK and executed == []
+    assert any("Configuração inválida" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)
 
 
 # --- follow-up do reviewer: mutantes sobreviventes ----------------------------------------------------------
@@ -959,11 +1161,11 @@ def test_skip_exige_mesmo_formato_e_mesma_url_do_manifesto(config: Config, campo
 
 
 @pytest.mark.parametrize("ordem", ["correta_primeiro", "correta_por_ultimo"])
-def test_manifesto_com_chave_repetida_rebaixa_o_arquivo(config: Config, ordem: str) -> None:
-    """(c) Duas entradas com a mesma chave (fonte, arquivo), uma com o sha256 certo e outra com sha256 errado.
-    Comportamento sugerido pelo coordenador (a confirmar no design): chave repetida = manifesto corrompido para
-    aquele arquivo → nenhuma das duas é confiável, o arquivo é baixado de novo e o manifesto final tem uma única
-    entrada. Valer a primeira ou valer a última faz um dos dois casos pular o arquivo."""
+def test_ingestao_bronze__chave_repetida_no_manifesto(config: Config, ordem: str) -> None:
+    """Cenário "Chave repetida no manifesto" (mutante (c) da auditoria): duas entradas com a mesma chave (fonte,
+    arquivo), uma com o sha256 certo e outra com sha256 errado, nas duas ordens. Nenhuma das duas é usada: o
+    arquivo é baixado de novo e o manifesto final tem uma única entrada. Valer a primeira ou valer a última faz
+    um dos dois casos pular o arquivo (os dois mutantes morrem)."""
     server, contents = serve_plan(config)
     _collect(config, server)
     task = _task(config, "rc_nascidos_2022.json")

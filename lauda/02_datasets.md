@@ -4,9 +4,12 @@
 pode ser usada, o que cobre, como se conecta às demais e o que ela **não** mostra — com números medidos nos arquivos
 brutos da camada Bronze.
 
-Todos os volumes abaixo foram medidos nos arquivos coletados em **2026-12-01** (datas exatas de coleta, em UTC, no
-manifesto `data/bronze/manifest.json`). Os arquivos ficam em `data/bronze/<fonte>/`, byte a byte como vieram; as URLs
-exatas estão em `config.yaml` (`sources`) e repetidas no manifesto. Prévia e volume de cada arquivo também aparecem em
+Todos os volumes abaixo foram medidos nos arquivos coletados em **2026-12-01** (datas exatas de coleta, em UTC, e sha256
+no manifesto `data/bronze/manifest.json`; a coleta versionada no repositório é a de 19:04 UTC). Os arquivos ficam em
+`data/bronze/<fonte>/`, byte a byte como vieram, e **são versionados no git** (ver decisão 12 em
+`09_registro_decisoes.md`); as URLs exatas estão em `config.yaml` (`sources`) e repetidas no manifesto. Os números desta
+página foram conferidos de novo nos arquivos da coleta de 19:04 UTC (mesmos tamanhos, mesmas contagens e totais da
+coleta de 17:25 UTC usada na primeira medição). Prévia e volume de cada arquivo também aparecem em
 `notebooks/01_bronze.ipynb`.
 
 ## Visão geral das fontes
@@ -29,7 +32,7 @@ Total na Bronze: 10 arquivos, 22.464.291 bytes (o zip do SINISA é 88% do volume
 - **Órgão:** Instituto Brasileiro de Geografia e Estatística (IBGE).
 - **Link:** <https://servicodados.ibge.gov.br/api/v1/localidades/estados/15/municipios> (documentação:
   <https://servicodados.ibge.gov.br/api/docs/localidades>, que pode recusar clientes que não sejam navegador).
-- **Acesso:** 2026-12-01T17:25:01Z (manifesto).
+- **Acesso:** 2026-12-01T19:04:00Z (manifesto; sha256 `734d69f1…14b9d`).
 - **Licença/termos:** informação pública (Lei 12.527/2011); o IBGE permite a reprodução e o reuso com citação da fonte.
 - **Período e granularidade:** divisão territorial vigente; uma linha por município.
 - **Volume:** 144 municípios × 4 campos de topo (`id`, `nome`, `microrregiao`, `regiao-imediata`), que viram 22 colunas
@@ -46,7 +49,7 @@ Total na Bronze: 10 arquivos, 22.464.291 bytes (o zip do SINISA é 88% do volume
   com todas as categorias (`c1821/all`), nível município (`n6`) dentro do PA (`in n3 15`).
 - **Link:** <https://apisidra.ibge.gov.br/values/t/6803/n6/in%20n3%2015/v/381/p/all/c1821/all> (página:
   <https://sidra.ibge.gov.br/tabela/6803>).
-- **Acesso:** 2026-12-01T17:25:02Z.
+- **Acesso:** 2026-12-01T19:04:01Z (sha256 `ce53dd86…1f2025`).
 - **Licença/termos:** como acima (IBGE).
 - **Período e granularidade:** data de referência do Censo 2022; município × categoria de abastecimento.
 - **Volume:** 2.592 linhas de dados × 13 colunas (144 municípios × 18 categorias; a linha 0 do JSON é o cabeçalho e não
@@ -62,7 +65,7 @@ Total na Bronze: 10 arquivos, 22.464.291 bytes (o zip do SINISA é 88% do volume
   classificação 11558 com todas as categorias, municípios do PA.
 - **Link:** <https://apisidra.ibge.gov.br/values/t/6805/n6/in%20n3%2015/v/381/p/all/c11558/all> (página:
   <https://sidra.ibge.gov.br/tabela/6805>).
-- **Acesso:** 2026-12-01T17:25:02Z.
+- **Acesso:** 2026-12-01T19:04:00Z (sha256 `003b10c5…bbfa73`).
 - **Licença/termos:** como acima (IBGE).
 - **Período e granularidade:** Censo 2022; município × tipo de esgotamento.
 - **Volume:** 1.440 linhas de dados × 13 colunas (144 municípios × 10 categorias); 15 valores `-`.
@@ -79,7 +82,7 @@ Total na Bronze: 10 arquivos, 22.464.291 bytes (o zip do SINISA é 88% do volume
   precoce), 5931 7 a 27 dias (neonatal tardio), 5935 28 a 364 dias (pós-neonatal). Nível município = lugar de residência.
 - **Link (modelo):** `https://apisidra.ibge.gov.br/values/t/2654/n6/in%20n3%2015/v/343/p/{ano}/c244/0/c1836/0/c2/0/c260/5922,5923,5931,5935/c257/0`
   — uma requisição por ano (página: <https://sidra.ibge.gov.br/tabela/2654>).
-- **Acesso:** 2026-12-01T17:25:03Z (os três anos).
+- **Acesso:** 2026-12-01T19:04:02Z (os três anos; sha256 de cada ano no manifesto).
 - **Licença/termos:** como acima (IBGE).
 - **Período e granularidade:** óbitos ocorridos e registrados em cada ano; município de residência × faixa de idade.
 - **Volume:** por ano, 576 linhas de dados × 21 colunas (144 municípios × 4 faixas de idade). Valores `-`: 186 (2021),
@@ -105,7 +108,7 @@ Total na Bronze: 10 arquivos, 22.464.291 bytes (o zip do SINISA é 88% do volume
   classificações = Total (`c235/0`, `c2/0`, `c237/0`, `c238/0`, `c240/0`). Nível município = residência da mãe.
 - **Link (modelo):** `https://apisidra.ibge.gov.br/values/t/2612/n6/in%20n3%2015/v/218/p/{ano}/c235/0/c2/0/c237/0/c238/0/c240/0`
   (página: <https://sidra.ibge.gov.br/tabela/2612>).
-- **Acesso:** 2026-12-01T17:25:02Z–17:25:03Z.
+- **Acesso:** 2026-12-01T19:04:01Z (os três anos; sha256 de cada ano no manifesto).
 - **Licença/termos:** como acima (IBGE).
 - **Período e granularidade:** nascimentos ocorridos e registrados em cada ano; município de residência da mãe.
 - **Volume:** por ano, 144 linhas de dados × 21 colunas; nenhum valor `-`. Totais do PA: 126.664 (2021), 122.205
@@ -120,7 +123,7 @@ Total na Bronze: 10 arquivos, 22.464.291 bytes (o zip do SINISA é 88% do volume
 - **Link:** <https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa/arquivos/SINISA_Resultados_Ref2023.zip>
   (página: <https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa>). O servidor
   responde 403 a `HEAD` (conferido em 2026-12-01); a coleta usa só `GET`.
-- **Acesso:** 2026-12-01T17:25:12Z.
+- **Acesso:** 2026-12-01T19:04:25Z (sha256 `1af66e82…bf9fea`).
 - **Licença/termos:** informação pública do Governo Federal (Lei 12.527/2011; Decreto 8.777/2016, Política de Dados
   Abertos); reuso livre com citação da fonte.
 - **Período e granularidade:** ano de referência 2023; município (com o prestador do serviço de água).
@@ -170,7 +173,14 @@ Silver (chaves estrangeiras).
 - **DATASUS descartado (decisão da equipe).** SIM e SINASC dariam causa do óbito e melhor cobertura, mas o projeto usa só
   IBGE e Ministério das Cidades; a perda (sem causa, mais sub-registro) está documentada acima.
 - **Módulo de esgoto do SINISA descartado.** O zip coletado traz só o módulo de água; o módulo de esgoto do SINISA 2023
-  (publicação separada) cobre só 22 municípios do PA, segundo verificação da equipe registrada em
-  `01_objetivo_e_recorte.md`, e por isso não é usado: H2 usa o Censo 2022, que cobre os 144.
+  é uma publicação separada e cobre só **22 municípios do PA**, por isso não é usado: H2 usa o Censo 2022, que cobre os
+  144. Evidência (verificada em 2026-12-01, download em diretório isolado, fora da Bronze): zip
+  `https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa/resultados-sinisa/SINISA_ESGOTO_Planilhas_2023_v2.zip`
+  (10.223.000 bytes, sha256 `2ae2b09d…b1e6`) → membro `Esgoto - Base Municipal/SINISA_ESGOTO_Indicadores_Base Municipal_2023_V2.xlsx`, aba
+  `Atendimento`, cabeçalho na linha 8 (`header=7`), filtro `UF = PA` → **22 linhas / 22 municípios**, de 2.756 linhas no
+  Brasil (decisão 11 em `09_registro_decisoes.md`).
 - **Revisões das fontes.** O IBGE pode revisar séries do Registro Civil; a Bronze guarda o sha256 e a data de coleta de
-  cada arquivo, e uma recoleta só acontece com `--refresh` explícito.
+  cada arquivo, é versionada no git (os bytes exatos usados pela pesquisa ficam preservados mesmo que a fonte mude) e
+  uma recoleta só acontece com `--refresh` explícito. Os sha256 dos 10 arquivos também estão em `lauda/reproducao.json`:
+  se uma recoleta trouxer bytes diferentes, `make reproduce` acusa "a fonte mudou", nomeia os arquivos e não compara a
+  Gold (ver `README.md`, "Passo a passo").

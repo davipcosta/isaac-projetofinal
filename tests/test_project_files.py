@@ -44,11 +44,41 @@ def test_python_versao_declarada() -> None:
     assert any(m.startswith("integration:") for m in pyproject["tool"]["pytest"]["ini_options"]["markers"])
 
 
-def test_gitignore_ignora_data() -> None:
-    entries = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+def _gitignore_entries() -> list[str]:
+    return [line.strip() for line in (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()]
 
-    for entry in ["data/", ".venv/", "__pycache__/", ".pytest_cache/", ".ipynb_checkpoints/"]:
+
+def _git_ignorados(caminhos: list[str]) -> set[str]:
+    """Subconjunto de `caminhos` (relativos à raiz) que o `.gitignore` do projeto ignora.
+
+    Usa `git check-ignore --no-index`, que aplica as regras do `.gitignore` como o git as aplica (inclusive a
+    re-inclusão `!data/bronze/`) e ignora se o arquivo já está versionado. Os caminhos não precisam existir."""
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        pytest.skip("git não encontrado no PATH; as regras do .gitignore não podem ser avaliadas")
+    saida = subprocess.run(
+        ["git", "-C", str(PROJECT_ROOT), "-c", "core.excludesFile=/dev/null", "check-ignore", "--no-index",
+         "--stdin", "-z"],
+        input="\0".join(caminhos) + "\0", capture_output=True, text=True, check=False,
+    )
+    if saida.returncode not in (0, 1):  # 128 = fora de um repositório git
+        pytest.skip(f"git check-ignore indisponível aqui: {saida.stderr.strip()}")
+    return {c for c in saida.stdout.split("\0") if c}
+
+
+def _caminho_relativo(path: Path) -> str:
+    return path.relative_to(PROJECT_ROOT).as_posix()
+
+
+def test_gitignore_ignora_ambiente_e_caches() -> None:
+    entries = _gitignore_entries()
+
+    for entry in [".venv/", "__pycache__/", ".pytest_cache/", ".ipynb_checkpoints/"]:
         assert entry in entries
+    assert _git_ignorados([".venv/bin/python", "src/__pycache__/x.pyc", ".pytest_cache/v/x"]) == {
+        ".venv/bin/python", "src/__pycache__/x.pyc", ".pytest_cache/v/x"}
 
 
 def test_makefile_alvos() -> None:
@@ -141,11 +171,85 @@ def test_execucao_pipeline__versoes_fixas__formato_estrito() -> None:
     assert len(nomes) == len(set(nomes)), "dependência repetida em requirements.txt"
 
 
-def test_execucao_pipeline__data_ignorado__entrada_exata() -> None:
-    linhas = [line.strip() for line in (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()]
+def test_execucao_pipeline__data_ignorado__entradas() -> None:
+    """Cenário "data/ ignorado" (delta MODIFIED desta change): o `.gitignore` ignora o **conteúdo** de `data/`
+    (`data/*`), reinclui `data/bronze/` e ignora `data/bronze/**/*.part`. A entrada antiga `data/` (o diretório
+    inteiro) não pode voltar: com ela o git não consegue reincluir nada abaixo de `data/`."""
+    entries = _gitignore_entries()
 
-    assert "data/" in linhas
-    assert not any(line.startswith("!data") for line in linhas), "exceção re-incluindo data/"
+    for entry in ["data/*", "!data/bronze/", "data/bronze/**/*.part"]:
+        assert entry in entries, entry
+    assert "data/" not in entries and "/data/" not in entries and "data" not in entries
+    assert entries.index("data/*") < entries.index("!data/bronze/") < entries.index("data/bronze/**/*.part")
+
+
+def test_execucao_pipeline__bronze_versionada_sem_arquivos_temporarios__banco_logs_benchmarks_ignorados() -> None:
+    """Banco DuckDB (e o `.wal`), logs, benchmarks e qualquer outro arquivo novo sob `data/` (fora da Bronze) são
+    ignorados pelo git. Caminhos tirados do `config.yaml` (não fixados no teste)."""
+    from src.config import load_config
+
+    config = load_config(PROJECT_ROOT / "config.yaml")
+    gerados = [
+        _caminho_relativo(config.paths.warehouse),
+        _caminho_relativo(config.paths.warehouse) + ".wal",
+        _caminho_relativo(config.log_file),
+        _caminho_relativo(config.paths.benchmarks / "bronze_download.json"),
+        _caminho_relativo(config.paths.data / "silver_rascunho.parquet"),
+    ]
+
+    assert _git_ignorados(gerados) == set(gerados)
+
+
+def test_execucao_pipeline__bronze_versionada_sem_arquivos_temporarios__manifesto_e_brutos_nao_ignorados() -> None:
+    """Decisão do usuário (2026-12-01): a Bronze (arquivos brutos + manifesto) é versionada, porque o IBGE pode
+    revisar as séries e mudar o sha256. Nenhum arquivo do plano real nem o manifesto pode ser ignorado."""
+    from src.bronze.manifest import MANIFEST_FILENAME
+    from src.bronze.plan import plan_downloads
+    from src.config import load_config
+
+    config = load_config(PROJECT_ROOT / "config.yaml")
+    bronze = config.paths.bronze
+    caminhos = [_caminho_relativo(bronze / MANIFEST_FILENAME)]
+    caminhos += [_caminho_relativo(bronze / task.source_id / task.filename) for task in plan_downloads(config)]
+    assert len(caminhos) == 11
+
+    assert _git_ignorados(caminhos) == set()
+
+
+def test_execucao_pipeline__bronze_versionada_sem_arquivos_temporarios__part_ignorado() -> None:
+    """Arquivos temporários `.part` da gravação atômica nunca são versionados, em qualquer profundidade da Bronze;
+    um `.part` fora da Bronze continua ignorado por estar em `data/`."""
+    from src.config import load_config
+
+    bronze = _caminho_relativo(load_config(PROJECT_ROOT / "config.yaml").paths.bronze)
+    parts = [f"{bronze}/x.json.part", f"{bronze}/rc_obitos/rc_obitos_2021.json.part",
+             f"{bronze}/sinisa2023/SINISA_Resultados_Ref2023.zip.part", "data/outro.part"]
+    nao_part = [f"{bronze}/rc_obitos/rc_obitos_2021.json", f"{bronze}/rc_obitos/part.json"]
+
+    assert _git_ignorados(parts + nao_part) == set(parts)
+
+
+def test_execucao_pipeline__bronze_versionada_sem_arquivos_temporarios__arquivos_reais_rastreados() -> None:
+    """Os arquivos da Bronze presentes em disco estão no índice do git (versionados de fato), exceto `.part`."""
+    import shutil
+    import subprocess
+
+    from src.config import load_config
+
+    bronze = load_config(PROJECT_ROOT / "config.yaml").paths.bronze
+    em_disco = sorted(_caminho_relativo(p) for p in bronze.rglob("*") if p.is_file() and p.suffix != ".part")
+    if not em_disco:
+        pytest.skip("data/bronze/ vazia nesta cópia; nada a conferir")
+    if shutil.which("git") is None:
+        pytest.skip("git não encontrado no PATH")
+    saida = subprocess.run(["git", "-C", str(PROJECT_ROOT), "ls-files", "-z", "--", _caminho_relativo(bronze)],
+                           capture_output=True, text=True, check=False)
+    if saida.returncode != 0:
+        pytest.skip(f"git ls-files indisponível aqui: {saida.stderr.strip()}")
+    rastreados = {c for c in saida.stdout.split("\0") if c}
+
+    assert [c for c in em_disco if c not in rastreados] == []
+    assert not any(c.endswith(".part") for c in rastreados)
 
 
 def test_paths_do_config_ficam_dentro_de_data() -> None:
@@ -157,7 +261,7 @@ def test_paths_do_config_ficam_dentro_de_data() -> None:
 
     assert config.paths.data == data
     for caminho in (config.paths.bronze, config.paths.logs, config.paths.warehouse, config.paths.benchmarks,
-                    config.log_file):
+                    config.paths.reports, config.log_file, config.silver_report_file):
         assert data in caminho.parents, caminho
 
 
@@ -165,8 +269,10 @@ def test_makefile_clean_remove_banco_logs_e_benchmarks() -> None:
     makefile = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
     clean_block = makefile.split("\nclean:", 1)[1]
 
-    for alvo in ["$(WAREHOUSE)", "$(LOGS_DIR)", "$(BENCH_DIR)"]:
+    for alvo in ["$(WAREHOUSE)", "$(LOGS_DIR)", "$(BENCH_DIR)", "$(REPORTS_DIR)"]:
         assert alvo in clean_block, alvo
+    # o relatório da Silver (paths.reports) é apagado por `make clean`, a Bronze nunca
+    assert re.search(r"rm -rf [^\n]*\$\(REPORTS_DIR\)", clean_block)
 
 
 def _makefile_variaveis() -> dict[str, str]:
@@ -177,7 +283,7 @@ def _makefile_variaveis() -> dict[str, str]:
 
 
 def test_makefile_caminhos_espelham_config_yaml() -> None:
-    """WAREHOUSE, LOGS_DIR e BENCH_DIR do Makefile apontam para os mesmos caminhos de `paths` do config.yaml."""
+    """WAREHOUSE, LOGS_DIR, BENCH_DIR e REPORTS_DIR do Makefile apontam para os mesmos caminhos de `paths` do config.yaml."""
     from src.config import load_config
 
     paths = load_config(PROJECT_ROOT / "config.yaml").paths
@@ -188,6 +294,8 @@ def test_makefile_caminhos_espelham_config_yaml() -> None:
     assert Path(variaveis["WAREHOUSE"]).as_posix() == paths.warehouse.relative_to(PROJECT_ROOT).as_posix()
     assert Path(variaveis["LOGS_DIR"]).as_posix() == paths.logs.relative_to(PROJECT_ROOT).as_posix()
     assert Path(variaveis["BENCH_DIR"]).as_posix() == paths.benchmarks.relative_to(PROJECT_ROOT).as_posix()
+    # ressalva R5 da auditoria da limpeza-silver: REPORTS_DIR também espelha paths.reports
+    assert Path(variaveis["REPORTS_DIR"]).as_posix() == paths.reports.relative_to(PROJECT_ROOT).as_posix()
 
 
 _IGNORAR_NA_COPIA = (".venv", "data", "__pycache__", ".pytest_cache", ".coverage", "htmlcov", ".ipynb_checkpoints")
