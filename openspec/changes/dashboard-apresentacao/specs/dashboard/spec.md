@@ -11,7 +11,7 @@ O comando `make dashboard` SHALL iniciar a aplicação Streamlit `src/dashboard/
 
 #### Scenario: Somente Gold
 - **WHEN** o código de `src/dashboard/` é inspecionado
-- **THEN** toda consulta SQL referencia apenas tabelas `gold.*`, a conexão é aberta com `read_only=True` e fechada depois da leitura, não há bibliotecas de rede nem comandos de escrita, o mapa não usa `choropleth_map`/`mapbox`, e `.streamlit/config.toml` desliga a telemetria e escuta só em `localhost`
+- **THEN** toda consulta SQL referencia apenas tabelas `gold.*`, a conexão é aberta com `read_only=True` e fechada depois da leitura, não há bibliotecas de rede nem comandos de escrita, nenhum módulo de `src.bronze` é importado, o mapa não usa `choropleth_map`/`mapbox`, e `.streamlit/config.toml` desliga a telemetria e escuta só em `localhost`
 
 #### Scenario: Banco ausente
 - **WHEN** o app é executado com `paths.warehouse` apontando para um arquivo inexistente ou sem esquema `gold`
@@ -53,6 +53,13 @@ O dashboard SHALL NOT executar testes estatísticos, ajustar modelos, calcular c
 
 ## ADDED Requirements
 
+### Requirement: Arquivos lidos fora da Gold
+Fora do banco, o app SHALL ler, só para leitura, apenas: o `config.yaml`, o arquivo de `dashboard.conteudo`, `paths.bronze/manifest.json`, `dashboard.resultados_gold`, `reproducao.referencia` e a impressão digital da Gold.
+
+#### Scenario: Lista fechada de arquivos
+- **WHEN** o código de `src/dashboard/` é inspecionado e o app é renderizado
+- **THEN** só esses arquivos são abertos, todos em modo leitura, e o sha256 e o horário de modificação de cada um não mudam
+
 ### Requirement: Seções da apresentação
 O dashboard SHALL organizar o conteúdo em seções navegáveis, nesta ordem: Introdução, Dados e ligações, H1 — Água, H2 — Esgoto, H3 — Prestador de água e Municípios. Os rótulos das seções e o apresentador de cada uma SHALL vir do `config.yaml`; seção com apresentador configurado SHALL mostrar o nome dele no cabeçalho.
 
@@ -65,8 +72,16 @@ O dashboard SHALL organizar o conteúdo em seções navegáveis, nesta ordem: In
 - **THEN** os cabeçalhos da Introdução e de Dados e ligações mostram "Rafael da Cruz Diniz", o de H1 "Ramon Silva de Souza", o de H2 "Thiago Gomes Beltrão Pamplona" e o de H3 "Davi Pimentel Costa"
 
 #### Scenario: Configuração inválida das seções
-- **WHEN** o `config.yaml` omite uma das seis seções, repete uma, ou dá a uma seção um apresentador vazio
+- **WHEN** o `config.yaml` omite uma das seis seções, repete uma, põe as seções fora da ordem, ou dá a uma seção um apresentador vazio
 - **THEN** `load_config` levanta `ConfigError` nomeando a chave
+
+#### Scenario: Pipeline independente dos textos do dashboard
+- **WHEN** `dashboard.conteudo` aponta para um arquivo inexistente
+- **THEN** `load_config` não falha (só resolve o caminho) e `make run`/`make reproduce` não leem esse arquivo
+
+#### Scenario: Conteúdo ausente ou inválido
+- **WHEN** o arquivo de `dashboard.conteudo` não existe, não é YAML válido, ou falta uma chave obrigatória/texto vazio
+- **THEN** o app mostra um aviso nomeando o arquivo e a chave, as seções renderizam sem os textos longos (números, gráficos e tabelas continuam) e não há stack trace
 
 ### Requirement: Introdução
 A seção Introdução SHALL mostrar o contexto do tema (por que o componente pós-neonatal), a pergunta central, as três hipóteses em cartões (enunciado e apresentador), os KPIs do Pará, o mapa panorama com métrica selecionável e o ranking pela mesma métrica, e o aviso de taxas registradas.
@@ -76,7 +91,7 @@ A seção Introdução SHALL mostrar o contexto do tema (por que o componente p�
 - **THEN** ela mostra a pergunta do `config.yaml`, os enunciados de H1, H2 e H3, os KPIs 371.017 nascidos vivos, 1.087 óbitos pós-neonatais, 2,93 e 3,97, o mapa com 144 municípios e o aviso de sub-registro
 
 ### Requirement: Seção de dados e ligações
-A seção Dados e ligações SHALL mostrar, para cada fonte do `config.yaml`, os arquivos brutos da Bronze com nome, formato, tamanho, data/hora de coleta (UTC), sha256 abreviado e URL, lidos de `data/bronze/manifest.json` sem escrita, o campo que traz o código IBGE e o uso no projeto; e SHALL mostrar como as fontes se ligam (diagrama Bronze → Silver → Gold e regras de ligação).
+A seção Dados e ligações SHALL mostrar, para cada fonte do `config.yaml`, os arquivos brutos da Bronze com nome, formato, tamanho, data/hora de coleta (UTC), sha256 abreviado e URL, lidos de `data/bronze/manifest.json` sem escrita, o campo que traz o código IBGE (lido do `config.yaml`) e o uso no projeto; textos vindos do manifesto SHALL ser exibidos escapados, nunca como HTML; e SHALL mostrar como as fontes se ligam (diagrama Bronze → Silver → Gold e regras de ligação).
 
 #### Scenario: Arquivos da Bronze listados
 - **WHEN** a seção é renderizada com o manifesto versionado
@@ -89,6 +104,14 @@ A seção Dados e ligações SHALL mostrar, para cada fonte do `config.yaml`, os
 #### Scenario: Manifesto ausente ou inválido
 - **WHEN** `data/bronze/manifest.json` não existe ou não é um JSON válido
 - **THEN** a seção mostra um aviso dizendo que o manifesto não pôde ser lido, as demais seções renderizam normalmente e nada é gravado
+
+#### Scenario: Entrada malformada no manifesto
+- **WHEN** uma entrada do manifesto não tem um dos campos `source_id`, `filename`, `format`, `size_bytes`, `collected_at_utc`, `sha256`, `url`, ou tem `size_bytes` não inteiro, ou uma fonte do `config.yaml` não tem arquivo no manifesto
+- **THEN** a entrada é omitida com um aviso que nomeia o arquivo, e o cartão da fonte sem arquivo diz que não há arquivo no manifesto, sem exceção
+
+#### Scenario: Diagrama fiel ao esquema
+- **WHEN** o diagrama de ligação é montado
+- **THEN** toda tabela da Silver e da Gold que ele cita existe como `CREATE TABLE` em `src/silver/schema.sql` ou `src/gold/schema.sql`, toda fonte do `config.yaml` aparece, e cobertura do SINISA (116 municípios) e "Sem informação" (28) são calculados da Gold, não digitados
 
 #### Scenario: Somente leitura do manifesto
 - **WHEN** o app é renderizado
@@ -107,22 +130,26 @@ Cada seção H1, H2 e H3 SHALL apresentar, em blocos nesta ordem: a hipótese e 
 
 #### Scenario: Critério descritivo avaliado sobre os números exibidos
 - **WHEN** H1 e H2 são renderizadas sem filtros sobre a Gold da Bronze versionada
-- **THEN** cada uma mostra o critério de `lauda/01_objetivo_e_recorte.md` (Q4 − Q1 da taxa pós-neonatal positivo e maior que o da neonatal precoce) como "não atendido", com Q4 − Q1 pós-neonatal de −0,48 em H1 e −1,10 em H2
+- **THEN** cada uma mostra a parte descritiva do critério de `lauda/01_objetivo_e_recorte.md` (Q4 − Q1 da taxa pós-neonatal positivo e maior que o da neonatal precoce) como "não atendida", com Q4 − Q1 pós-neonatal de −0,48 e neonatal precoce de +0,68 em H1, e −1,10 e −0,80 em H2, calculados das contagens sem arredondar no meio; o texto diz que a parte inferencial (Spearman) fica na Análise seguinte e não usa as palavras "confirmada", "refutada" nem "significativo"
 
 #### Scenario: Critério de H3
 - **WHEN** H3 é renderizada sem filtros sobre a Gold da Bronze versionada
-- **THEN** ela mostra o critério de H3 (mediana do % sem rede e taxa agregada pós-neonatal da COSANPA acima das do serviço municipal e da empresa privada) como "não atendido", com COSANPA 59,01 e 2,91, serviço municipal 38,02 e 2,99, empresa privada 59,62 e 3,13
+- **THEN** ela mostra a parte descritiva do critério de H3 (mediana do % sem rede **e** taxa agregada pós-neonatal da COSANPA estritamente acima do maior valor entre serviço municipal e empresa privada, comparando valores não arredondados; empate = não atendida) como "não atendida", com COSANPA 59,01 e 2,91, serviço municipal 38,02 e 2,99, empresa privada 59,62 e 3,13, sem as palavras "confirmada", "refutada" nem "significativo"
 
 #### Scenario: Critério com filtros
 - **WHEN** o usuário filtra a seleção
 - **THEN** o critério exibido é reavaliado sobre os números da seleção e o texto indica que vale para a seleção atual; se um quartil ou grupo necessário ficar vazio, o critério aparece como "indisponível na seleção" sem erro
+
+#### Scenario: Textos sem números da Gold digitados
+- **WHEN** o arquivo de `dashboard.conteudo` é inspecionado
+- **THEN** ele não contém números decimais nem contagens da Gold; valores que o texto cita entram por marcadores `{nome}` de um conjunto fechado preenchido pelo app a partir da Gold, e todo marcador usado existe nesse conjunto
 
 ### Requirement: Sem gráficos de linha e afins
 Nenhuma figura do dashboard SHALL ter traço com linhas (gráfico de linha, área ou linhas ligando pontos), linha de referência ou de tendência, nem gráfico de pizza, rosca, velocímetro/indicador ou eixo vertical duplo. Os tipos permitidos são mapa coroplético, barras, dispersão de pontos e tabelas.
 
 #### Scenario: Figuras renderizadas sem linhas
 - **WHEN** todas as figuras Plotly do app renderizado são inspecionadas
-- **THEN** nenhum traço é do tipo `pie`, `indicator`, `funnelarea`, `sunburst` ou `treemap`, nenhum traço `scatter` tem `lines` no `mode` nem `fill`, o layout não tem `shapes` nem `yaxis2`, e cada traço é `choropleth`, `bar` ou `scatter` só com marcadores
+- **THEN** nenhum traço é do tipo `pie`, `indicator`, `funnelarea`, `sunburst` ou `treemap`, todo traço `scatter` tem `mode` exatamente `markers` e nenhum `fill`, o layout não tem `shapes` nem `yaxis2`, e cada traço é `choropleth`, `bar` ou `scatter`
 
 #### Scenario: Código sem linhas
 - **WHEN** o código de `src/dashboard/` é inspecionado
@@ -144,8 +171,8 @@ O mapa da taxa pós-neonatal SHALL usar uma escala sequencial de rosa que começ
 
 #### Scenario: Escala rosa do mapa
 - **WHEN** o mapa da taxa pós-neonatal é montado
-- **THEN** todas as cores da escala têm matiz HSL entre 300° e 350° (rosa/magenta) e a primeira tem luminosidade HSL de pelo menos 80%
+- **THEN** todas as cores da escala têm matiz HSL entre 300° e 350° (rosa/magenta), a primeira tem luminosidade HSL de pelo menos 80% e saturação HSL de pelo menos 50%, o cinza dos municípios fora do filtro tem saturação HSL de no máximo 10% e luminosidade pelo menos 5 pontos abaixo da primeira cor rosa, e as barras do ranking têm contorno na cor do desfecho
 
 #### Scenario: Mesma cor nas barras
 - **WHEN** as barras por quartil de H1 e H2 e as barras por grupo de H3 são montadas
-- **THEN** as barras da taxa pós-neonatal usam a cor rosa configurada, distinta do cinza dos municípios fora do filtro e da cor do contraste neonatal precoce
+- **THEN** as barras da taxa pós-neonatal usam a cor rosa configurada, distinta do cinza dos municípios fora do filtro e da cor do contraste neonatal precoce, e as cores dos grupos de prestador (mapa de H3) vêm do `config.yaml` e nenhuma tem matiz HSL entre 300° e 350°

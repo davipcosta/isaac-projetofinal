@@ -57,26 +57,39 @@ critério e tabela de todas as seções; a Ficha continua ignorando-os. **Altern
 
 ### D4. Textos longos em `src/dashboard/conteudo.yaml`
 Contexto da Introdução, mecanismo de cada hipótese, "como medimos", pontos de leitura e as descrições de cada fonte na
-seção de dados ficam num YAML próprio, apontado por `dashboard.conteudo` no `config.yaml` e validado por `load_config`
-(chaves obrigatórias, strings não vazias). `config.yaml` ganha só parâmetros curtos: `dashboard.secoes` (lista ordenada
+seção de dados ficam num YAML próprio, apontado por `dashboard.conteudo` no `config.yaml`. **`load_config` só resolve o caminho** (não abre o arquivo): o
+pipeline (`make run`, `make reproduce`) e as fixtures dos testes de Bronze/Silver/Gold não passam a depender dele
+(revisão B1). O dashboard lê e valida o YAML (`data.carregar_conteudo`: `yaml.safe_load`, chaves obrigatórias, strings
+não vazias, marcadores conhecidos) e, se faltar ou estiver inválido, mostra um aviso nomeando arquivo e chave e segue
+sem os textos longos. `config.yaml` ganha só parâmetros curtos: `dashboard.secoes` (lista ordenada
 de `{id, rotulo, apresentador?}` com ids fixos `intro`, `dados`, `H1`, `H2`, `H3`, `municipios`), `dashboard.cores`
-(desfecho rosa, contraste) e a escala rosa. Os textos **não** repetem números que o app calcula: números exibidos vêm
-de `data.py` (KPIs, Q4 − Q1, medianas, critério); o texto só usa números fixos da Gold sem filtro quando a frase diz
-"no Pará inteiro" (ex.: Belém no Q2 de água). Os códigos de categoria citados em "Como medimos" (6803/72144;
-6805/72113, 92858, 72114, 72115, 92861) são lidos do `config.yaml` (`sources`/`silver.censo_*`), não digitados no YAML.
+(desfecho rosa, contraste) e a escala rosa. Os textos **não** têm números da Gold digitados: números exibidos vêm de
+`data.py` (KPIs, Q4 − Q1, medianas, critério). Quando um ponto de leitura precisa citar um valor do Pará inteiro (ex.:
+"sem Belém a taxa do Q2 cai para 3,02"), o texto usa um marcador `{nome}` de um conjunto fechado
+(`data.marcadores(gold, config)` → dict, calculado sobre a Gold sem filtro: taxa de um quartil sem o maior município,
+cobertura do SINISA, n de cada grupo etc.) preenchido com `str.format_map`; marcador desconhecido = conteúdo inválido.
+Um teste garante que o YAML não tem números decimais (`\d+,\d+`) nem contagens com separador de milhar (revisão R6). Os códigos de categoria citados em "Como medimos" (6803/72144;
+6805/72113, 92858, 72114, 72115, 92861) e os campos do código IBGE de cada fonte (`id`, `properties.codarea`, `D1C`,
+`Codigo do IBGE`) são lidos do `config.yaml` (`sources`/`silver.*`), não digitados no YAML (R4).
 **Por quê:** CLAUDE.md centraliza configuração no `config.yaml`, mas parágrafos de apresentação incham o arquivo de
 configuração; separá-los mantém o config legível e os textos editáveis pela equipe sem mexer em código.
 **Alternativa rejeitada:** markdown em `lauda/` com parsing por título (frágil; o `lauda/08` já é lido só para a
 "Análise seguinte").
 
 ### D5. Seção Dados e ligações a partir do manifesto e do config
-Nova função `data.arquivos_bronze(config)` lê `paths.bronze/manifest.json` (só leitura, `json.loads`), valida os campos
-(`source_id`, `filename`, `format`, `size_bytes`, `collected_at_utc`, `sha256`, `url`) e devolve um `DataFrame` ordenado
-por fonte e arquivo; erro de leitura ou JSON inválido vira lista vazia + aviso na tela (sem exceção). Cada fonte vira um
+Nova função `data.arquivos_bronze(config)` — leitor **próprio** do dashboard, sem importar `src.bronze` (que traria o
+coletor e bibliotecas de rede; R10) — lê `paths.bronze/manifest.json` (só leitura, `json.loads`), valida os campos
+(`source_id`, `filename`, `format`, `size_bytes` inteiro, `collected_at_utc`, `sha256`, `url`) e devolve um `DataFrame`
+ordenado por fonte e arquivo, mais a lista de avisos (entrada malformada omitida e nomeada; fonte sem arquivo). Erro de
+leitura ou JSON inválido vira tabela vazia + aviso na tela (sem exceção). URL, nome e sha256 vão para a tela só via
+`st.dataframe`/`st.column_config.LinkColumn` ou `html.escape`, nunca como HTML cru. Cada fonte vira um
 cartão (órgão, descrição e página de `config.sources`; campo do código IBGE, uso no projeto e municípios cobertos de
 `conteudo.yaml`; tabela dos arquivos). O total de bytes e de arquivos aparece em KPIs. O diagrama de ligação é um DOT
 montado em `data.py` (função pura, testável) e exibido com `st.graphviz_chart`: fontes → tabelas da Silver → tabelas da
-Gold, com a aresta rotulada pela chave `cod_municipio`. Abaixo, um cartão "Regras de ligação" (soma 2021+2022+2023,
+Gold, com a aresta rotulada pela chave `cod_municipio`. O mapeamento fonte → tabelas da Silver → tabelas da Gold é um
+dado declarado em `conteudo.yaml` (`ligacoes`), e um teste confere cada tabela citada contra os `CREATE TABLE` de
+`src/silver/schema.sql` e `src/gold/schema.sql` e cada fonte contra `config.sources` (R5). A cobertura do SINISA (116)
+e o n "Sem informação" (28) vêm da Gold (contagem por grupo), não do texto. Abaixo, um cartão "Regras de ligação" (soma 2021+2022+2023,
 `"-"` = 0, categorias-folha do Censo, precário = 5 categorias, grupos do SINISA por natureza jurídica, 28 sem
 informação) com texto de `conteudo.yaml`. **Por quê `st.graphviz_chart`:** o Streamlit já embute o renderizador no
 front-end (sem rede, sem dependência nova). **Alternativa rejeitada:** imagem estática do diagrama (desatualiza
@@ -90,18 +103,24 @@ Uma função `_secao_hipotese` com cinco blocos, cada um um cartão:
    `gold.dim_tipo_prestador_agua` e a regra da natureza jurídica), desfecho e contraste, quartis de 36 municípios / grupos,
    fórmula da taxa agregada.
 3. **Onde** — H1/H2: dois mapas lado a lado, exposição (escala da métrica: `Blues`/`Purples`) e taxa pós-neonatal (rosa);
-   H3: mapa categórico dos grupos de prestador (um traço `choropleth` por grupo, cor fixa, legenda com o n).
+   H3: mapa categórico dos grupos de prestador (um traço `choropleth` por grupo, cor de `dashboard.cores.grupos` no
+   config — sem tons de rosa, para não confundir com o desfecho; R8 — e legenda com o n).
 4. **O que os dados mostram** — KPIs (H1/H2: Q4 − Q1 pós-neonatal, Q4 − Q1 neonatal precoce, taxa do Pará como número;
-   H3: taxa e mediana da COSANPA × melhor dos outros dois), barras (H1/H2: quartis, pós-neonatal × precoce; H3: duas
-   barras por grupo — taxa pós-neonatal em rosa e mediana do % sem rede em azul), dispersão exposição × taxa (ponto ∝
+   H3: taxa e mediana da COSANPA × o maior valor entre serviço municipal e empresa privada), barras (H1/H2: quartis, pós-neonatal × precoce; H3: duas
+   figuras de barras **separadas** — taxa pós-neonatal por grupo em rosa e mediana do % sem rede por grupo na cor da
+   água `dashboard.cores.agua` — porque eixo duplo é proibido; R8), dispersão exposição × taxa (ponto ∝
    nascidos vivos) e a tabela por quartil/grupo aberta (não mais em expander).
-5. **Leitura** — critério descritivo avaliado (`alert-success` "atendido" / `alert-secondary` "não atendido" /
-   `alert-warning` "indisponível na seleção"), pontos de leitura de `conteudo.yaml` (Pará inteiro), limitação específica
+5. **Leitura** — parte descritiva do critério de `lauda/01` avaliada (`alert-success` "atendida" / `alert-secondary`
+   "não atendida" / `alert-warning` "indisponível na seleção"), com a frase fixa de que a parte inferencial (Spearman,
+   testes) fica na Análise seguinte e de que, com sub-registro, resultado nulo ou invertido é inconclusivo; nunca as
+   palavras "confirmada", "refutada" ou "significativo" (R1), pontos de leitura de `conteudo.yaml` (Pará inteiro), limitação específica
    e "Análise seguinte" de `lauda/08`.
 
 O critério é calculado em `data.py`: `criterio_quartis(tabela)` → `atendido` se Q4 − Q1 pós-neonatal > 0 **e** maior
 que Q4 − Q1 neonatal precoce; `criterio_prestador(tabela)` → `atendido` se a mediana do % sem rede **e** a taxa
-agregada da COSANPA forem maiores que as do serviço municipal e da empresa privada; `indisponivel` se faltar quartil 1
+agregada da COSANPA forem estritamente maiores que o **maior** valor entre serviço municipal e empresa privada (R2);
+as comparações usam valores não arredondados (taxa de Σ óbitos/Σ NV; mediana em DOUBLE; Q4 − Q1 das contagens, decisão
+47 — com taxas arredondadas H1 daria −0,47 em vez de −0,48) e empate conta como não atendido; `indisponivel` se faltar quartil 1
 ou 4, ou um dos três grupos, ou houver taxa `None`. São comparações descritivas entre números já exibidos (mesmo
 critério de `lauda/01`, sem Spearman, que é inferência/correlação e fica na "Análise seguinte"). Os ids dos três
 grupos comparados em H3 vêm do config (`gold.grupos_prestador`), não de texto fixo.
@@ -115,10 +134,13 @@ regra do professor e já era quase verdade; uma checagem automática impede regr
 ### D8. Paleta: rosa para o desfecho
 `MetricaDashboard.escala` passa a aceitar o nome de uma escala do Plotly **ou** uma lista de cores hex (`#RRGGBB`,
 mínimo 2), validada no `load_config`. A taxa pós-neonatal usa a escala rosa do Bootstrap
-`["#FCE4EF", "#F7D6E6", "#EFADCE", "#E685B5", "#DE5C9D", "#D63384"]` (pink-50 aproximado → pink-500). O recorte
+`["#F7D6E6", "#EFADCE", "#E685B5", "#DE5C9D", "#D63384"]` (pink-100 → pink-500; começa em rosa-claro, L ≈ 90%,
+S ≈ 67%). Para não confundir o rosa-claro com "fora do filtro" (R7), o cinza dos municípios fora do filtro passa a
+`#CED4DA` (gray-400 do Bootstrap, S ≈ 10%, L ≈ 83%) e as barras do ranking ganham contorno de 1 px na cor do desfecho. O recorte
 `escala_inicio` deixa de se aplicar às escalas em lista (elas já começam visíveis; aplicar o recorte apagaria o
 rosa-claro pedido) e continua valendo para as escalas nomeadas. `COR_POS` vira a cor do desfecho configurada
-(`dashboard.cores.desfecho = "#D63384"`), usada nas barras, na dispersão e no destaque da ficha; o contraste neonatal
+(`dashboard.cores.desfecho = "#D63384"`; também `cores.agua = "#0D6EFD"`, `cores.fora = "#CED4DA"` e `cores.grupos`,
+uma cor sem rosa por grupo), usada nas barras, na dispersão e no destaque da ficha; o contraste neonatal
 precoce passa a `#6C757D` (secondary do Bootstrap), distinto do cinza-claro `#E5E8EB` dos municípios fora do filtro.
 
 ### D9. Ranking e Ficha
@@ -136,6 +158,11 @@ Dados e ligações; o rodapé (fontes resumidas + hash atual × referência) con
   existem na Gold (ex.: Belém no quartil 2 de água).
 - [`st.graphviz_chart` renderiza no navegador; o `AppTest` só vê o DOT] → teste do DOT em `data.py` (nós e arestas) e
   verificação visual com Playwright na entrega.
+- [Sete mapas por execução (~673 KB de geometria cada, ≈ 4,7 MB a cada mudança de filtro)] → `st.cache_data` nas
+  FeatureCollections por (métrica, conjunto de códigos) e nas figuras; a task 4.3 mede o tempo de um rerun após trocar o
+  filtro (R11).
+- [Plotly usa `lines+markers` em `scatter` sem `mode` com até 20 pontos] → toda dispersão declara `mode="markers"`, e
+  o teste exige `mode == "markers"` (R9).
 - [Página mais longa por seção] → cartões com cabeçalho e as pílulas no topo; cada seção cabe numa apresentação de ~5
   minutos.
 - [Mudança de interface quebra testes de tela existentes] → o `tester` atualiza `tests/test_dashboard_app.py` mantendo
