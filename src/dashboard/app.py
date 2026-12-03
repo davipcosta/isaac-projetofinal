@@ -45,6 +45,7 @@ from src.config import (  # noqa: E402
     REGRA_SEM_INFORMACAO,
     Config,
     ConfigError,
+    DatabaseConfig,
     MetricaDashboard,
     SecaoDashboard,
     load_config,
@@ -121,7 +122,7 @@ class Contexto:
         config: Configuração.
         gold: Gold lida (Pará inteiro).
         selecao: Municípios selecionados pelos filtros.
-        assinatura: Data de modificação e tamanho do banco (chave dos caches).
+        assinatura: OIDs das tabelas da Gold (`data.assinatura_gold`; chave dos caches).
         conteudo: Textos de `dashboard.conteudo` (`None` se ausentes ou inválidos).
         marcadores: Valores dos marcadores `{nome}` dos textos (Pará inteiro).
         analises: Texto "Análise seguinte" de cada hipótese (`lauda/08`).
@@ -130,7 +131,7 @@ class Contexto:
     config: Config
     gold: data.GoldData
     selecao: pd.DataFrame
-    assinatura: tuple[float, int]
+    assinatura: tuple[int, ...]
     conteudo: dict[str, Any] | None
     marcadores: dict[str, str]
     analises: dict[str, str]
@@ -182,20 +183,16 @@ def main(config_path: str | Path | None = None) -> None:
 
 
 @st.cache_data(show_spinner="Lendo a camada Gold…")
-def _carregar(warehouse: str, assinatura: tuple[float, int]) -> data.GoldData:
-    """Lê a Gold (em cache; a assinatura do arquivo invalida o cache depois de um novo `make run`)."""
-    return data.load_gold(Path(warehouse))
+def _carregar(_db: DatabaseConfig, rotulo: str, assinatura: tuple[int, ...]) -> data.GoldData:
+    """Lê a Gold (em cache por banco e assinatura; um novo `make run` recria as tabelas e muda a assinatura)."""
+    return data.load_gold(_db)
 
 
-def _gold_ou_parar(config: Config) -> tuple[data.GoldData, tuple[float, int]]:
+def _gold_ou_parar(config: Config) -> tuple[data.GoldData, tuple[int, ...]]:
     """Lê a Gold ou mostra uma mensagem orientando `make run` e interrompe a página (sem stack trace)."""
-    warehouse = config.paths.warehouse
     try:
-        if not warehouse.is_file():
-            raise data.GoldIndisponivel(f"o banco {warehouse} não existe")
-        estado = warehouse.stat()
-        assinatura = (estado.st_mtime, estado.st_size)
-        return _carregar(str(warehouse), assinatura), assinatura
+        assinatura = data.assinatura_gold(config.database)
+        return _carregar(config.database, config.database.label, assinatura), assinatura
     except (OSError, data.GoldIndisponivel) as exc:
         logger.warning("Dashboard sem Gold: %s", exc)
         st.title(config.dashboard.titulo)
@@ -209,7 +206,7 @@ def _gold_ou_parar(config: Config) -> tuple[data.GoldData, tuple[float, int]]:
 
 
 @st.cache_data(show_spinner=False, max_entries=64)
-def _colecao(_gold: data.GoldData, assinatura: tuple[float, int], coluna: str,
+def _colecao(_gold: data.GoldData, assinatura: tuple[int, ...], coluna: str,
              codigos: tuple[str, ...]) -> dict[str, Any]:
     """FeatureCollection (já na orientação do d3) dos municípios dados, em cache por (banco, métrica, códigos).
 
@@ -1229,7 +1226,7 @@ def _rodape(config: Config) -> None:
     orgaos = sorted({f["orgao"] for f in data.fontes(config)})
     st.divider()
     st.caption(
-        f"Fontes: {'; '.join(orgaos)}. Dados lidos só do esquema gold de {config.paths.warehouse.name} "
+        f"Fontes: {'; '.join(orgaos)}. Dados lidos só do esquema gold do banco {config.database.dbname} "
         "(somente leitura). Leitura descritiva: nenhum teste estatístico ou modelo."
     )
     st.caption(

@@ -20,7 +20,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import nbformat
 import pytest
 import yaml
@@ -30,7 +29,7 @@ from src import pipeline
 from src.config import Config, ConfigError, load_config
 from src.silver.bronze_input import BronzeInputError
 from src.silver.build import SilverInput
-from src.utils.db import fetch_all
+from src.utils.db import Connection, DatabaseError, database_exists, fetch_all, register_frame
 from src.silver.load import SILVER_TABLES, apply_schema
 from src.silver.quality import CHECKS, QualityContext, SilverQualityError
 from src.silver.readers.sidra import SidraFormatError
@@ -38,6 +37,7 @@ from src.silver.transform import SilverDataError
 from src.utils.run_options import RunOptions
 from tests.conftest import PROJECT_ROOT
 from tests.silver_support import MINI_MUNICIPIOS, populate_silver_bronze, silver_content
+from tests.db_support import ConstraintError, abrir, catalogo
 
 BLOQUEANTES: set[str] = {
     "municipios_esperados", "agua_folhas_somam_total", "esgoto_folhas_somam_total",
@@ -68,15 +68,15 @@ def _run(config: Config) -> None:
 
 def _dump(config: Config) -> dict[str, list[tuple[Any, ...]]]:
     """Conteúdo de todas as tabelas da Silver, ordenado (para comparar execuções)."""
-    con = duckdb.connect(str(config.paths.warehouse), read_only=True)
+    con = abrir(config.database, read_only=True)
     try:
-        return {t: fetch_all(con, f"SELECT * FROM silver.{t} ORDER BY ALL") for t in SILVER_TABLES}
+        return {t: fetch_all(con, f"SELECT * FROM silver.{t} AS t ORDER BY t") for t in SILVER_TABLES}
     finally:
         con.close()
 
 
 def _query(config: Config, sql: str) -> list[tuple[Any, ...]]:
-    con = duckdb.connect(str(config.paths.warehouse), read_only=True)
+    con = abrir(config.database, read_only=True)
     try:
         return fetch_all(con, sql)
     finally:
@@ -115,14 +115,15 @@ def config(silver_config_file: Path) -> Config:
 
 
 def test_silver_roda_sobre_a_bronze_sintetica_e_grava_as_13_tabelas(config: Config) -> None:
-    assert not config.paths.warehouse.exists()
+    assert not database_exists(config.database)
 
     _run(config)
 
     dump = _dump(config)
     assert {t: len(rows) for t, rows in dump.items()} == CONTAGENS_MINI
-    for gerado in (config.paths.warehouse, config.silver_report_file):  # tudo em tmp_path, nunca em data/ do projeto
-        assert gerado.is_file() and gerado.is_relative_to(config.root) and not gerado.is_relative_to(PROJECT_ROOT)
+    gerado = config.silver_report_file  # em tmp_path, nunca em data/ do projeto
+    assert gerado.is_file() and gerado.is_relative_to(config.root) and not gerado.is_relative_to(PROJECT_ROOT)
+    assert config.database.dbname.startswith("saneamento_teste_")  # banco temporário, nunca o do projeto
 
 
 def test_limpeza_silver__duas_execucoes_seguidas(config: Config) -> None:
@@ -231,7 +232,7 @@ def test_bronze_ausente_na_primeira_execucao_nao_cria_o_banco(config: Config) ->
     with pytest.raises(BronzeInputError, match=re.escape(rel)):
         _run(config)
 
-    assert not config.paths.warehouse.exists()
+    assert not database_exists(config.database)
     assert not config.silver_report_file.exists()
 
 
@@ -279,7 +280,7 @@ def test_limpeza_silver__simbolo_inesperado__ponta_a_ponta(config: Config, simbo
     mensagem = str(info.value)
     assert "SIDRA 6805" in mensagem and "censo2022_esgoto" in mensagem
     assert f"município 1504208, categoria {alvo}, ano 2022: símbolo {simbolo!r}" in mensagem
-    assert not config.paths.warehouse.exists()
+    assert not database_exists(config.database)
 
 
 def test_limpeza_silver__traco_vira_zero__ponta_a_ponta(config: Config) -> None:
@@ -463,7 +464,7 @@ def test_validacao_bloqueante_falha_na_primeira_execucao_nao_deixa_esquema(write
     with pytest.raises(SilverQualityError, match="municipios_esperados"):
         _run(cfg)
 
-    assert _query(cfg, "SELECT COUNT(*) FROM duckdb_tables() WHERE schema_name = 'silver'") == [(0,)]
+    assert _query(cfg, catalogo("SELECT COUNT(*) FROM {tabelas} WHERE schema_name = 'silver'")) == [(0,)]
     relatorio = _report(cfg)
     assert relatorio["bloqueantes_que_falharam"] == ["municipios_esperados"]
     assert relatorio["contagens_por_tabela"]["municipio"] == 3  # contagens do que teria sido gravado
@@ -557,7 +558,7 @@ def test_excecao_no_meio_da_carga_desfaz_a_transacao(config: Config, monkeypatch
     antes = _dump(config)
     real = src.silver.load_tables
 
-    def carga_que_quebra(con: duckdb.DuckDBPyConnection, data: SilverInput, *, ano_referencia: int) -> dict[str, int]:
+    def carga_que_quebra(con: Connection, data: SilverInput, *, ano_referencia: int) -> dict[str, int]:
         real(con, data, ano_referencia=ano_referencia)
         raise RuntimeError("falha simulada depois da carga")
 
@@ -584,10 +585,10 @@ def test_violacao_de_restricao_na_carga_desfaz_a_transacao(config: Config, monke
 
     _adultera(monkeypatch, negativo)
 
-    with pytest.raises(duckdb.Error) as info:
+    with pytest.raises(DatabaseError) as info:
         _run(config)
     cadeia = [info.value, info.value.__cause__, info.value.__context__]
-    assert any(isinstance(e, duckdb.ConstraintException) and "nascidos_vivos" in str(e) for e in cadeia)
+    assert any(isinstance(e, ConstraintError) and "nascidos_vivos" in str(e) for e in cadeia)
     assert _dump(config) == antes
 
 
@@ -601,7 +602,7 @@ def test_violacao_de_restricao_na_carga_e_o_erro_levantado(config: Config, monke
 
     _adultera(monkeypatch, negativo)
 
-    with pytest.raises(duckdb.ConstraintException, match="nascidos_vivos"):
+    with pytest.raises(ConstraintError, match="nascidos_vivos"):
         _run(config)
 
 
@@ -627,10 +628,10 @@ def _check(nome: str):  # type: ignore[no-untyped-def]
 def test_validacao_sinisa_municipios_existem_isolada() -> None:
     import pandas as pd
 
-    con = duckdb.connect()
+    con = abrir()
     apply_schema(con)
     con.execute("INSERT INTO silver.municipio VALUES ('1500107', 'A')")
-    con.register("ref_sinisa_municipios", pd.DataFrame({"cod_municipio": ["1500107", "1599999"]}))
+    register_frame(con, "ref_sinisa_municipios", pd.DataFrame({"cod_municipio": ["1500107", "1599999"]}))
     ctx = QualityContext(1, (2021,), ("Município",), 0.85)
 
     ok, detalhe = _check("sinisa_municipios_existem")(con, ctx)
@@ -639,7 +640,7 @@ def test_validacao_sinisa_municipios_existem_isolada() -> None:
 
 
 def test_validacao_percentuais_isolada_conta_fora_de_faixa() -> None:
-    con = duckdb.connect()
+    con = abrir()
     apply_schema(con)
     con.execute("INSERT INTO silver.municipio VALUES ('1500107', 'A'), ('1501402', 'B')")
     con.execute("INSERT INTO silver.sinisa_atendimento_agua VALUES ('1500107', 2023, 0, 'calculado'), "
@@ -654,7 +655,7 @@ def test_validacao_percentuais_isolada_conta_fora_de_faixa() -> None:
 def test_validacao_percentuais_isolada_reprova_fora_de_faixa() -> None:
     """O CHECK do DDL já barra percentual fora de 0–100; a validação é a segunda barreira. Para exercitá-la, a
     tabela é criada aqui sem o CHECK."""
-    con = duckdb.connect()
+    con = abrir()
     con.execute("CREATE SCHEMA silver; CREATE TABLE silver.sinisa_atendimento_agua (cod_municipio VARCHAR, "
                 "ano_referencia SMALLINT, pct_dom_atendidos DECIMAL(6,2), status_calculo VARCHAR)")
     con.execute("INSERT INTO silver.sinisa_atendimento_agua VALUES ('1500107', 2023, 100.5, 'calculado'), "
@@ -666,7 +667,7 @@ def test_validacao_percentuais_isolada_reprova_fora_de_faixa() -> None:
 
 
 def test_validacao_municipios_esperados_isolada() -> None:
-    con = duckdb.connect()
+    con = abrir()
     apply_schema(con)
     con.execute("INSERT INTO silver.municipio VALUES ('1500107', 'A')")
 
@@ -726,7 +727,7 @@ def test_limpeza_silver__sem_logica_de_limpeza_duplicada() -> None:
                      r"CREATE\s+(OR\s+REPLACE\s+)?(VIEW|SCHEMA|INDEX)"):
         assert not re.search(proibido, code, flags=re.IGNORECASE), proibido
     assert "src.silver.run(" in code
-    conexoes = re.findall(r"duckdb\.connect\(.*", code)
+    conexoes = re.findall(r"\bconnect\(.*", code)
     assert conexoes and all("read_only=True" in c for c in conexoes), conexoes  # o notebook só consulta o banco
 
 
@@ -793,7 +794,7 @@ def test_erro_de_leitura_ao_conferir_sha256_nomeia_o_arquivo(config: Config, mon
 
     with pytest.raises(BronzeInputError, match="erro de leitura: Permission denied"):
         _run(config)
-    assert not config.paths.warehouse.exists()
+    assert not database_exists(config.database)
 
 
 def test_files_of_fonte_sem_arquivo() -> None:
@@ -804,7 +805,7 @@ def test_files_of_fonte_sem_arquivo() -> None:
 
 
 def test_rollback_sem_transacao_nao_mascara_o_erro() -> None:
-    con = duckdb.connect()
+    con = abrir()
     src.silver._rollback_quietly(con)  # sem transação ativa: só registra em DEBUG, não levanta
     con.close()
 
@@ -812,7 +813,8 @@ def test_rollback_sem_transacao_nao_mascara_o_erro() -> None:
 def test_fetch_frame_do_notebook() -> None:
     from src.utils.db import fetch_frame
 
-    con = duckdb.connect()
-    frame = fetch_frame(con, "SELECT ? AS a, 2 AS b", [1])
+    con = abrir()
+    frame = fetch_frame(con, "SELECT %s::INTEGER AS a, 2 AS b, 1.50::NUMERIC(5,2) AS c, NULL::NUMERIC AS d", [1])
 
-    assert frame.to_dict("records") == [{"a": 1, "b": 2}]
+    assert frame.to_dict("records")[0] | {"d": None} == {"a": 1, "b": 2, "c": 1.5, "d": None}
+    assert str(frame["c"].dtype) == "float64" and frame["d"].isna().all()  # DECIMAL → float64, NULL → NaN

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -58,7 +59,6 @@ class PathsConfig:
         data: Diretório raiz dos dados gerados (fora do versionamento).
         bronze: Diretório dos arquivos brutos da camada Bronze.
         logs: Diretório dos arquivos de log.
-        warehouse: Arquivo do banco DuckDB (schemas `silver` e `gold`).
         benchmarks: Diretório dos resultados de benchmark (por exemplo, o da coleta da Bronze).
         reports: Diretório dos relatórios gerados pelas camadas (por exemplo, o de qualidade da Silver).
     """
@@ -66,9 +66,42 @@ class PathsConfig:
     data: Path
     bronze: Path
     logs: Path
-    warehouse: Path
     benchmarks: Path
     reports: Path
+
+
+@dataclass(frozen=True)
+class DatabaseConfig:
+    """Conexão com o PostgreSQL que guarda os esquemas `silver` e `gold`.
+
+    A senha nunca fica no `config.yaml`: a libpq a lê de `PGPASSWORD` ou do `~/.pgpass` (`%APPDATA%\\postgresql\\pgpass.conf`
+    no Windows). As variáveis `PGHOST`, `PGPORT`, `PGDATABASE` e `PGUSER`, quando definidas e não vazias, têm
+    precedência sobre os valores do arquivo (`DATABASE_ENV`).
+
+    Attributes:
+        host: Servidor (nome ou IP).
+        port: Porta TCP.
+        dbname: Banco do projeto (criado pela camada silver se ainda não existir).
+        user: Usuário.
+        connect_timeout: Segundos de espera pela conexão.
+        maintenance_dbname: Banco usado só para criar o banco do projeto (`CREATE DATABASE`).
+    """
+
+    host: str
+    port: int
+    dbname: str
+    user: str
+    connect_timeout: int
+    maintenance_dbname: str
+
+    @property
+    def label(self) -> str:
+        """Identificação do banco sem senha (`postgresql://usuário@host:porta/banco`), para logs e relatórios."""
+        return f"postgresql://{self.user}@{self.host}:{self.port}/{self.dbname}"
+
+
+DATABASE_ENV: dict[str, str] = {"host": "PGHOST", "port": "PGPORT", "dbname": "PGDATABASE", "user": "PGUSER"}
+"""Variáveis de ambiente (as mesmas da libpq) que substituem as chaves da seção `database`."""
 
 
 @dataclass(frozen=True)
@@ -644,6 +677,7 @@ class Config:
         root: Raiz do projeto (diretório do `config.yaml`).
         project_name: Nome do projeto.
         paths: Caminhos absolutos.
+        database: Conexão com o PostgreSQL (esquemas `silver` e `gold`).
         logging: Parâmetros de logging.
         http: Parâmetros de HTTP e paralelismo.
         benchmark: Parâmetros do benchmark de coleta.
@@ -658,6 +692,7 @@ class Config:
     root: Path
     project_name: str
     paths: PathsConfig
+    database: DatabaseConfig
     logging: LoggingConfig
     http: HttpConfig
     benchmark: BenchmarkConfig
@@ -717,7 +752,8 @@ def load_config(path: str | Path) -> Config:
 
     Raises:
         ConfigError: Se o arquivo não existir, não for YAML válido ou faltar/for inválida alguma chave
-            obrigatória (a mensagem nomeia a chave, por exemplo `paths.warehouse`).
+            obrigatória (a mensagem nomeia a chave, por exemplo `database.host`). As variáveis `PGHOST`,
+            `PGPORT`, `PGDATABASE` e `PGUSER` substituem as chaves da seção `database`.
     """
     config_path = Path(path).resolve()
     raw = _read_yaml(config_path)
@@ -728,6 +764,7 @@ def load_config(path: str | Path) -> Config:
         root=root,
         project_name=_str(_section(raw, "project"), "name", "project"),
         paths=_parse_paths(_section(raw, "paths"), root),
+        database=_parse_database(_section(raw, "database")),
         logging=_parse_logging(_section(raw, "logging")),
         http=_parse_http(_section(raw, "http")),
         benchmark=_parse_benchmark(_section(raw, "benchmark")),
@@ -820,9 +857,30 @@ def _parse_paths(section: Mapping[str, Any], root: Path) -> PathsConfig:
         data=_path(section, "data", root),
         bronze=_path(section, "bronze", root),
         logs=_path(section, "logs", root),
-        warehouse=_path(section, "warehouse", root),
         benchmarks=_path(section, "benchmarks", root),
         reports=_path(section, "reports", root),
+    )
+
+
+def _parse_database(section: Mapping[str, Any]) -> DatabaseConfig:
+    """Converte a seção `database`, aplicando as variáveis `PGHOST`, `PGPORT`, `PGDATABASE` e `PGUSER`."""
+    merged: dict[str, Any] = dict(section)
+    for key, variable in DATABASE_ENV.items():
+        value = os.environ.get(variable, "").strip()
+        if value:
+            merged[key] = int(value) if key == "port" and value.isdigit() else value
+    if "password" in merged:
+        raise ConfigError("A chave 'database.password' não é permitida: use PGPASSWORD ou o arquivo ~/.pgpass")
+    port = _int(merged, "port", "database", 1)
+    if port > 65535:
+        raise ConfigError(f"A chave 'database.port' deve estar entre 1 e 65535, recebido: {port}")
+    return DatabaseConfig(
+        host=_str(merged, "host", "database"),
+        port=port,
+        dbname=_str(merged, "dbname", "database"),
+        user=_str(merged, "user", "database"),
+        connect_timeout=_int(merged, "connect_timeout", "database", 1),
+        maintenance_dbname=_str(merged, "maintenance_dbname", "database"),
     )
 
 

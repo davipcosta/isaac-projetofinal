@@ -2,15 +2,15 @@
 -- transação junto com a carga e as validações: se qualquer passo falhar, o esquema anterior fica intacto.
 -- Um fato no grão município (fato_saneamento_mortalidade) e duas dimensões só para rotular (dim_municipio, com a
 -- geometria do mapa coroplético desde a change dashboard-streamlit, e dim_tipo_prestador_agua). Toda coluna é usada no notebook notebooks/03_gold.ipynb e está mapeada a uma hipótese em
--- lauda/08_resultados_gold.md. Os COMMENT ON COLUMN são a fonte única do dicionário da Gold: o notebook os lê de
--- duckdb_columns() e lauda/04_modelagem_dados.md traz o mesmo texto.
--- Toda coluna de FK tem um CREATE INDEX explícito (duckdb_indexes() só lista índices criados assim).
+-- lauda/08_resultados_gold.md. Os COMMENT ON COLUMN são a fonte única do dicionário da Gold: o notebook os lê do
+-- catálogo do PostgreSQL (col_description) e lauda/04_modelagem_dados.md traz o mesmo texto.
+-- Toda coluna de FK tem um CREATE INDEX explícito (o PostgreSQL não indexa FKs sozinho; pg_indexes lista os índices).
 
 DROP SCHEMA IF EXISTS gold CASCADE;
 CREATE SCHEMA gold;
 
 CREATE TABLE gold.dim_municipio (
-    cod_municipio     VARCHAR(7) NOT NULL CHECK (regexp_full_match(cod_municipio, '15[0-9]{5}')),
+    cod_municipio     VARCHAR(7) NOT NULL CHECK (cod_municipio ~ '^15[0-9]{5}$'),
     nome_municipio    VARCHAR    NOT NULL,
     geometria_geojson VARCHAR    NOT NULL,
     PRIMARY KEY (cod_municipio)

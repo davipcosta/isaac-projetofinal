@@ -1,11 +1,13 @@
 """Impressão digital da Gold e reprodução do zero: `python -m src.gold.fingerprint {--gravar-referencia|--reproduzir}`.
 
 **Impressão digital** (decisão 50 de `lauda/09_registro_decisoes.md`): um sha256 por tabela do esquema `gold` e um
-sha256 global, sobre uma serialização canônica do conteúdo (e não sobre o arquivo `.duckdb`, que muda com metadados
-internos mesmo com o mesmo conteúdo):
+sha256 global, sobre uma serialização canônica do conteúdo (e não sobre os arquivos do servidor, que mudam com
+metadados internos mesmo com o mesmo conteúdo):
 
-- tabelas: `duckdb_tables()` com `schema_name = 'gold'`, em ordem alfabética;
-- colunas: `duckdb_columns()`, na ordem de declaração; cabeçalho = `json.dumps([[nome, tipo], …])`;
+- tabelas: `information_schema.tables` com `table_schema = 'gold'`, em ordem alfabética;
+- colunas: `pg_attribute`, na ordem de declaração, com o tipo do catálogo (`format_type`) traduzido para o vocabulário
+  canônico (`character varying`/`text` → `VARCHAR`, `numeric(p,s)` → `DECIMAL(p,s)`, `integer` → `INTEGER`,
+  `smallint` → `SMALLINT`; decisão 75); cabeçalho = `json.dumps([[nome, tipo], …])`;
 - linhas: `SELECT <colunas> … ORDER BY <colunas da PK>`, cada uma como `json.dumps([valores], ensure_ascii=False)`,
   com DECIMAL → `str(Decimal)` (escala fixa do tipo, ex.: `"0.00"`), INTEGER/SMALLINT → `int`, VARCHAR → `str` e
   NULL → `null`; o JSON escapa separadores, quebras de linha e aspas, então a serialização é inequívoca;
@@ -13,8 +15,9 @@ internos mesmo com o mesmo conteúdo):
 - hash global = sha256(UTF-8 de `json.dumps([[tabela, hash], …])`).
 
 Tabela do esquema `gold` sem PK, ou coluna de tipo fora de {DECIMAL, INTEGER, SMALLINT, VARCHAR}, interrompem o cálculo
-com `FingerprintError` que nomeia a tabela ou a coluna. A versão do DuckDB, a data/hora e o sha256 do `manifest.json`
-da Bronze vão para o arquivo, mas ficam fora do hash.
+com `FingerprintError` que nomeia a tabela ou a coluna. A versão do PostgreSQL, a data/hora e o sha256 do
+`manifest.json` da Bronze vão para o arquivo, mas ficam fora do hash. Como o vocabulário e a serialização não dependem
+do banco, a mesma Gold tem o mesmo hash que tinha quando o projeto usava DuckDB (decisão 75).
 
 A camada gold (`src.gold.run`) grava a impressão digital em `<paths.reports>/<reproducao.impressao_digital>` ao fim de
 cada execução bem-sucedida. Este módulo também é a linha de comando da reprodução:
@@ -22,7 +25,8 @@ cada execução bem-sucedida. Este módulo também é a linha de comando da repr
 - `--gravar-referencia`: calcula a impressão digital do banco atual e grava a referência versionada
   (`reproducao.referencia`, `lauda/reproducao.json`) com os hashes e o sha256 de cada arquivo da Bronze do manifesto;
 - `--reproduzir` (`make reproduce`): confere o sha256 de cada arquivo da Bronze contra a referência (se a fonte mudou,
-  para **antes de apagar qualquer coisa**), apaga o banco, os relatórios das camadas e a impressão digital anterior
+  para **antes de apagar qualquer coisa**), apaga os esquemas `silver` e `gold` do banco, os relatórios das camadas e
+  a impressão digital anterior
   (preserva a Bronze, os benchmarks e os logs), roda `python -m src.pipeline --camadas silver gold`, recalcula a
   impressão digital em processo e a compara com a referência, listando as tabelas divergentes.
 
@@ -43,11 +47,18 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-import duckdb
-
 from src.bronze.manifest import load_manifest, manifest_path, utc_timestamp
-from src.config import Config, ConfigError, load_config
-from src.utils.db import fetch_all
+from src.config import Config, ConfigError, DatabaseConfig, load_config
+from src.utils.db import (
+    Connection,
+    DatabaseError,
+    connect,
+    database_exists,
+    drop_project_schemas,
+    fetch_all,
+    scalar,
+    table_names,
+)
 from src.utils.files import atomic_write_json, display_path, sha256_file
 from src.utils.logging_setup import setup_logging
 
@@ -63,6 +74,17 @@ DEFAULT_CONFIG: Path = PROJECT_ROOT / "config.yaml"
 SCHEMA: str = "gold"
 """Esquema cuja impressão digital é calculada."""
 
+TIPOS_CANONICOS: dict[str, str] = {
+    "character varying": "VARCHAR",
+    "text": "VARCHAR",
+    "integer": "INTEGER",
+    "smallint": "SMALLINT",
+}
+"""Tipo do catálogo do PostgreSQL (`format_type`, sem o comprimento) → tipo canônico da serialização."""
+
+PREFIXO_NUMERIC: str = "numeric("
+"""Prefixo do tipo `numeric(p,s)` no catálogo do PostgreSQL, canonizado como `DECIMAL(p,s)`."""
+
 TIPOS_INTEIROS: frozenset[str] = frozenset({"INTEGER", "SMALLINT"})
 """Tipos do catálogo serializados como `int`."""
 
@@ -70,7 +92,7 @@ TIPO_TEXTO: str = "VARCHAR"
 """Tipo do catálogo serializado como `str`."""
 
 PREFIXO_DECIMAL: str = "DECIMAL("
-"""Prefixo do tipo DECIMAL no catálogo (ex.: `DECIMAL(5,2)`), serializado como `str(Decimal)`."""
+"""Prefixo do tipo DECIMAL canônico (ex.: `DECIMAL(5,2)`), serializado como `str(Decimal)`."""
 
 EXIT_OK: int = 0
 EXIT_FAILURE: int = 1
@@ -123,21 +145,24 @@ class GoldFingerprint:
 # --- Serialização canônica e hashes ------------------------------------------------------------------------------
 
 
-def gold_tables(con: duckdb.DuckDBPyConnection) -> list[str]:
-    """Tabelas do esquema `gold`, em ordem alfabética (do catálogo `duckdb_tables()`)."""
-    rows = fetch_all(con, "SELECT table_name FROM duckdb_tables() WHERE schema_name = $s", {"s": SCHEMA})
-    return sorted(row[0] for row in rows)
+def gold_tables(con: Connection) -> list[str]:
+    """Tabelas do esquema `gold`, em ordem alfabética (de `information_schema.tables`)."""
+    return sorted(table_names(con, SCHEMA))
 
 
-def table_columns(con: duckdb.DuckDBPyConnection, table: str) -> list[tuple[str, str]]:
-    """Colunas `(nome, tipo)` da tabela, na ordem de declaração, conferindo que o tipo é suportado.
+def table_columns(con: Connection, table: str) -> list[tuple[str, str]]:
+    """Colunas `(nome, tipo canônico)` da tabela, na ordem de declaração, conferindo que o tipo é suportado.
 
     Raises:
         FingerprintError: Se alguma coluna tiver tipo fora de {DECIMAL, INTEGER, SMALLINT, VARCHAR}.
     """
-    columns = [(str(name), str(kind)) for name, kind in fetch_all(con, """
-        SELECT column_name, data_type FROM duckdb_columns()
-        WHERE schema_name = $s AND table_name = $t ORDER BY column_index
+    columns = [(str(name), canonical_type(str(kind))) for name, kind in fetch_all(con, """
+        SELECT a.attname, format_type(a.atttypid, a.atttypmod)
+        FROM pg_attribute AS a
+        JOIN pg_class AS c ON c.oid = a.attrelid
+        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE n.nspname = %(s)s AND c.relname = %(t)s AND a.attnum > 0 AND NOT a.attisdropped
+        ORDER BY a.attnum
     """, {"s": SCHEMA, "t": table})]
     for name, kind in columns:
         if not _supported(kind):
@@ -148,19 +173,38 @@ def table_columns(con: duckdb.DuckDBPyConnection, table: str) -> list[tuple[str,
     return columns
 
 
-def primary_key(con: duckdb.DuckDBPyConnection, table: str) -> list[str]:
+def canonical_type(kind: str) -> str:
+    """Traduz o tipo do catálogo do PostgreSQL (`format_type`) para o vocabulário canônico da impressão digital.
+
+    `character varying(7)` e `text` → `VARCHAR` (o comprimento máximo é restrição, não conteúdo), `numeric(5,2)` →
+    `DECIMAL(5,2)`, `integer` → `INTEGER`, `smallint` → `SMALLINT`; qualquer outro tipo volta inalterado (e
+    `table_columns` o recusa).
+    """
+    base = kind.split("(", 1)[0]
+    if base in TIPOS_CANONICOS:
+        return TIPOS_CANONICOS[base]
+    if kind.startswith(PREFIXO_NUMERIC):
+        return PREFIXO_DECIMAL + kind[len(PREFIXO_NUMERIC):]
+    return kind
+
+
+def primary_key(con: Connection, table: str) -> list[str]:
     """Colunas da PK da tabela, na ordem declarada.
 
     Raises:
         FingerprintError: Se a tabela não tiver PK (a ordem das linhas não seria determinística).
     """
     rows = fetch_all(con, """
-        SELECT constraint_column_names FROM duckdb_constraints()
-        WHERE schema_name = $s AND table_name = $t AND constraint_type = 'PRIMARY KEY'
+        SELECT k.column_name
+        FROM information_schema.table_constraints AS t
+        JOIN information_schema.key_column_usage AS k
+          ON k.constraint_schema = t.constraint_schema AND k.constraint_name = t.constraint_name
+        WHERE t.table_schema = %(s)s AND t.table_name = %(t)s AND t.constraint_type = 'PRIMARY KEY'
+        ORDER BY k.ordinal_position
     """, {"s": SCHEMA, "t": table})
     if not rows:
         raise FingerprintError(f"Tabela {SCHEMA}.{table} não tem PRIMARY KEY; a impressão digital ordena as linhas pela PK")
-    return [str(column) for column in rows[0][0]]
+    return [str(row[0]) for row in rows]
 
 
 def serialize_row(values: Sequence[Any], columns: Sequence[tuple[str, str]], table: str) -> str:
@@ -175,7 +219,7 @@ def serialize_row(values: Sequence[Any], columns: Sequence[tuple[str, str]], tab
     )
 
 
-def table_fingerprint(con: duckdb.DuckDBPyConnection, table: str) -> TableFingerprint:
+def table_fingerprint(con: Connection, table: str) -> TableFingerprint:
     """Calcula o sha256 da serialização canônica de uma tabela do esquema `gold`.
 
     Args:
@@ -203,7 +247,7 @@ def global_hash(hashes: Sequence[tuple[str, str]]) -> str:
     return hashlib.sha256(json.dumps([[table, digest] for table, digest in hashes]).encode("utf-8")).hexdigest()
 
 
-def compute_fingerprint(con: duckdb.DuckDBPyConnection) -> GoldFingerprint:
+def compute_fingerprint(con: Connection) -> GoldFingerprint:
     """Calcula a impressão digital de todas as tabelas do esquema `gold`.
 
     Args:
@@ -219,26 +263,32 @@ def compute_fingerprint(con: duckdb.DuckDBPyConnection) -> GoldFingerprint:
     return GoldFingerprint(global_hash([(t.tabela, t.sha256) for t in tables]), tables)
 
 
-def fingerprint_of_warehouse(warehouse: Path) -> GoldFingerprint:
-    """Abre o banco em modo somente leitura e calcula a impressão digital da Gold.
+def fingerprint_of_database(db: DatabaseConfig) -> GoldFingerprint:
+    """Abre uma sessão somente leitura no banco e calcula a impressão digital da Gold.
 
     Raises:
         ReproducaoError: Se o banco não existir.
         FingerprintError: Tabela sem PK ou coluna de tipo não suportado.
+        DatabaseError: Sem conexão com o servidor.
     """
-    if not warehouse.is_file():
-        raise ReproducaoError(f"Banco {warehouse.name} não existe; execute o pipeline antes")
-    con = duckdb.connect(str(warehouse), read_only=True)
-    try:
+    if not database_exists(db):
+        raise ReproducaoError(f"Banco {db.label} não existe; execute o pipeline antes")
+    with connect(db, read_only=True) as con:
         return compute_fingerprint(con)
-    finally:
-        con.close()
+
+
+def server_version(db: DatabaseConfig) -> str | None:
+    """Versão do servidor PostgreSQL (`server_version`), informativa; `None` se o banco não existir."""
+    if not database_exists(db):
+        return None
+    with connect(db, read_only=True) as con:
+        return str(scalar(con, "SHOW server_version"))
 
 
 def write_fingerprint(config: Config, fingerprint: GoldFingerprint) -> Path:
     """Grava a impressão digital em `<paths.reports>/<reproducao.impressao_digital>`.
 
-    O hash global e os hashes por tabela ficam no topo; a versão do DuckDB, a data/hora e o sha256 do `manifest.json`
+    O hash global e os hashes por tabela ficam no topo; a versão do PostgreSQL, a data/hora e o sha256 do `manifest.json`
     da Bronze ficam em `fora_do_hash` (informativos: não entram no cálculo).
 
     Args:
@@ -252,7 +302,7 @@ def write_fingerprint(config: Config, fingerprint: GoldFingerprint) -> Path:
     document = {
         **_hash_section(fingerprint),
         "fora_do_hash": {
-            "duckdb_versao": duckdb.__version__,
+            "postgresql_versao": server_version(config.database),
             "gerado_em_utc": utc_timestamp(),
             "manifesto_bronze_sha256": sha256_file(manifest) if manifest.is_file() else None,
         },
@@ -304,14 +354,14 @@ def write_reference(config: Config) -> dict[str, Any]:
         ReproducaoError: Banco ausente ou Bronze que não confere com o manifesto.
         FingerprintError: Tabela sem PK ou coluna de tipo não suportado.
     """
-    fingerprint = fingerprint_of_warehouse(config.paths.warehouse)
+    fingerprint = fingerprint_of_database(config.database)
     document = {
         "descricao": "Referência de reprodução da Gold: hash global e por tabela da impressão digital "
                      "(src/gold/fingerprint.py) e sha256 de cada arquivo da Bronze usado para obtê-los. "
                      "Gerada por `python -m src.gold.fingerprint --gravar-referencia`; conferida por `make reproduce`.",
         **_hash_section(fingerprint),
         "bronze_sha256": bronze_hashes(config),
-        "fora_do_hash": {"duckdb_versao": duckdb.__version__, "gerado_em_utc": utc_timestamp()},
+        "fora_do_hash": {"postgresql_versao": server_version(config.database), "gerado_em_utc": utc_timestamp()},
     }
     atomic_write_json(config.reproducao.referencia, document)
     logger.info("Referência de reprodução gravada em %s: hash global %s",
@@ -373,16 +423,16 @@ def changed_bronze(config: Config, reference: dict[str, Any]) -> list[str]:
 
 
 def reset_outputs(config: Config) -> list[Path]:
-    """Apaga o banco (e o `.wal`), os relatórios das camadas e a impressão digital anterior.
+    """Apaga os esquemas `silver` e `gold` do banco, os relatórios das camadas e a impressão digital anterior.
 
-    Preserva a Bronze, os benchmarks e os logs (nada fora destes arquivos é tocado).
+    Preserva a Bronze, os benchmarks, os logs e o próprio banco (que pode ter sido criado por outra pessoa, como o
+    administrador do laboratório): só os dois esquemas do projeto são removidos.
 
     Returns:
         Os arquivos efetivamente removidos.
     """
-    warehouse = config.paths.warehouse
-    targets = (warehouse, warehouse.with_name(warehouse.name + ".wal"), config.silver_report_file,
-               config.gold_report_file, config.fingerprint_file)
+    drop_project_schemas(config.database)
+    targets = (config.silver_report_file, config.gold_report_file, config.fingerprint_file)
     removed = [path for path in targets if path.is_file()]
     for path in removed:
         path.unlink()
@@ -453,7 +503,7 @@ def reproduce(config: Config, config_path: Path) -> int:
     if code != 0:
         logger.error("Reconstrução de Silver e Gold falhou (código %d); impressão digital não comparada", code)
         return EXIT_FAILURE
-    fingerprint = fingerprint_of_warehouse(config.paths.warehouse)
+    fingerprint = fingerprint_of_database(config.database)
     if fingerprint.hash_global == reference["hash_global"]:
         logger.info("Reprodução idêntica: hash global %s igual ao de referência", fingerprint.hash_global)
         return EXIT_OK
@@ -507,7 +557,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             write_reference(config)
             return EXIT_OK
         return reproduce(config, args.config.resolve())
-    except (ReproducaoError, FingerprintError, duckdb.Error, OSError) as exc:
+    except (ReproducaoError, FingerprintError, DatabaseError, OSError) as exc:
         logger.error("%s: %s", type(exc).__name__, exc)
         return EXIT_FAILURE
 
@@ -516,7 +566,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _supported(kind: str) -> bool:
-    """Tipo do catálogo aceito pela serialização canônica."""
+    """Tipo canônico aceito pela serialização."""
     return kind in TIPOS_INTEIROS or kind == TIPO_TEXTO or kind.startswith(PREFIXO_DECIMAL)
 
 

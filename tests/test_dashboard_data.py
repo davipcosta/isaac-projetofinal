@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import copy
 import csv
+import dataclasses
 import hashlib
 import io
 import json
@@ -36,15 +37,14 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pandas as pd
 import pytest
 import yaml
 
 from src.config import Config, load_config
 from src.dashboard import data
-from src.gold.fingerprint import fingerprint_of_warehouse
-from src.utils.db import fetch_dicts
+from src.gold.fingerprint import fingerprint_of_database
+from src.utils.db import APPLICATION_NAME, Connection, DatabaseError, database_exists, fetch_all, fetch_dicts
 from tests.conftest import PROJECT_ROOT
 from tests.dashboard_support import (
     LAUDA_08,
@@ -57,6 +57,7 @@ from tests.dashboard_support import (
     somas,
     taxa,
 )
+from tests.db_support import abrir, banco_do_teste, copia_do_banco, estado_do_banco
 
 MULT = 1000
 
@@ -68,13 +69,13 @@ def env(tmp_path_factory: pytest.TempPathFactory) -> DashboardEnv:
 
 @pytest.fixture(scope="module")
 def gold(env: DashboardEnv) -> data.GoldData:
-    return data.load_gold(env.config.paths.warehouse)
+    return data.load_gold(env.config.database)
 
 
 @pytest.fixture(scope="module")
 def fato_gold(env: DashboardEnv) -> dict[str, dict[str, Any]]:
     """Linhas da Gold lidas direto do banco (fonte da verdade dos quartis e grupos)."""
-    con = duckdb.connect(str(env.config.paths.warehouse), read_only=True)
+    con = abrir(env.config.database, read_only=True)
     try:
         linhas = fetch_dicts(con, """
             SELECT f.*, m.nome_municipio, m.geometria_geojson, d.descricao AS grupo
@@ -90,9 +91,6 @@ def _igual(obtido: Any, esperado: float | None) -> bool:
     """Igualdade exata, com ausente = `None` ou `NaN` (o pandas guarda `None` de coluna numérica como `NaN`)."""
     return pd.isna(obtido) if esperado is None else obtido == esperado
 
-
-def _sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 # --- Leitura somente leitura ------------------------------------------------------------------------------------
@@ -117,27 +115,33 @@ def test_load_gold_le_as_tres_tabelas(gold: data.GoldData, fato_gold: dict[str, 
                 else linha.tx_mort_pos_neonatal == float(esperado))
 
 
+def _conexoes_do_app(db: Any) -> int:
+    """Conexões abertas no banco pelo projeto (`application_name` de `src.utils.db`)."""
+    con = abrir(db, read_only=True)
+    try:
+        return int(fetch_all(con, "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = %s AND application_name = %s "
+                                  "AND pid <> pg_backend_pid()", [db.dbname, APPLICATION_NAME])[0][0])
+    finally:
+        con.close()
+
+
 def test_load_gold_nao_altera_o_banco_e_fecha_a_conexao(env: DashboardEnv) -> None:
-    banco = env.config.paths.warehouse
-    antes, mtime = _sha(banco), banco.stat().st_mtime_ns
+    banco = env.config.database
+    antes = estado_do_banco(banco)
 
     data.load_gold(banco)
 
-    assert _sha(banco) == antes and banco.stat().st_mtime_ns == mtime
-    # conexão fechada: no mesmo processo, o DuckDB recusa abrir o arquivo com outra configuração enquanto houver uma
-    # conexão aberta; abrir para escrita aqui só funciona se `load_gold` fechou a dela
-    escrita = duckdb.connect(str(banco))
-    escrita.close()
-    assert _sha(banco) == antes
+    assert estado_do_banco(banco) == antes
+    assert _conexoes_do_app(banco) == 0  # a conexão de `load_gold` foi fechada (nenhuma sessão ficou no servidor)
 
 
 class _ConexaoEspiao:
-    """Embrulha a conexão real do DuckDB e registra o `close()` (o coletor de lixo também fecharia a conexão ao sair
+    """Embrulha a conexão real do PostgreSQL e registra o `close()` (o coletor de lixo também fecharia a conexão ao sair
     da função, então só o registro explícito prova o fechamento pedido pelo design)."""
 
     abertas: list[_ConexaoEspiao] = []
 
-    def __init__(self, real: duckdb.DuckDBPyConnection, kwargs: dict[str, Any]) -> None:
+    def __init__(self, real: Connection, kwargs: dict[str, Any]) -> None:
         self._real, self.kwargs, self.fechada = real, kwargs, False
         _ConexaoEspiao.abertas.append(self)
 
@@ -152,13 +156,13 @@ class _ConexaoEspiao:
 @pytest.mark.parametrize("cenario", ["gold_ok", "sem_gold"])
 def test_load_gold_fecha_a_conexao_explicitamente(env: DashboardEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                   cenario: str) -> None:
-    banco = env.config.paths.warehouse
+    banco = env.config.database
     if cenario == "sem_gold":
-        banco = tmp_path / "w.duckdb"
-        duckdb.connect(str(banco)).close()
-    real_connect = duckdb.connect
+        banco = banco_do_teste("w")
+        abrir(banco).close()
+    real_connect = data.connect
     _ConexaoEspiao.abertas.clear()
-    monkeypatch.setattr(data.duckdb, "connect", lambda *a, **k: _ConexaoEspiao(real_connect(*a, **k), k))
+    monkeypatch.setattr(data, "connect", lambda *a, **k: _ConexaoEspiao(real_connect(*a, **k), k))
 
     if cenario == "gold_ok":
         data.load_gold(banco)
@@ -170,61 +174,71 @@ def test_load_gold_fecha_a_conexao_explicitamente(env: DashboardEnv, tmp_path: P
     assert _ConexaoEspiao.abertas[0].fechada and _ConexaoEspiao.abertas[0].kwargs == {"read_only": True}
 
 
-def test_load_gold_abre_em_somente_leitura(env: DashboardEnv) -> None:
-    """Com outro leitor `read_only` aberto, só uma abertura também `read_only` é aceita pelo DuckDB."""
-    outro = duckdb.connect(str(env.config.paths.warehouse), read_only=True)
+def test_load_gold_abre_em_somente_leitura(env: DashboardEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sessão de `load_gold` é somente leitura: uma escrita por ela seria recusada pelo servidor."""
+    real_connect = data.connect
+    sessoes: list[Any] = []
+
+    def espiao(*a: Any, **k: Any) -> Any:
+        con = real_connect(*a, **k)
+        sessoes.append(fetch_all(con, "SHOW default_transaction_read_only")[0][0])
+        with pytest.raises(DatabaseError, match="read-only transaction"):
+            con.execute("CREATE TABLE gold.intrusa (x INTEGER)")
+        con.rollback()
+        return con
+
+    outro = abrir(env.config.database, read_only=True)  # convive com outro leitor aberto
+    monkeypatch.setattr(data, "connect", espiao)
     try:
-        assert len(data.load_gold(env.config.paths.warehouse).municipios) == 12
+        assert len(data.load_gold(env.config.database).municipios) == 12
     finally:
         outro.close()
+    assert sessoes == ["on"]
 
 
-def test_load_gold_banco_ausente_nao_cria_arquivo(tmp_path: Path) -> None:
-    alvo = tmp_path / "nao_existe.duckdb"
-    with pytest.raises(data.GoldIndisponivel, match="não existe"):
+def test_load_gold_banco_ausente_nao_cria_o_banco(tmp_path: Path) -> None:
+    alvo = banco_do_teste("nao_existe")
+    with pytest.raises(data.GoldIndisponivel, match="não foi possível conectar.*does not exist"):
         data.load_gold(alvo)
-    assert not alvo.exists()
+    assert not database_exists(alvo)
 
 
 def test_load_gold_sem_esquema_gold(tmp_path: Path) -> None:
-    banco = tmp_path / "w.duckdb"
-    con = duckdb.connect(str(banco))
+    banco = banco_do_teste("w")
+    con = abrir(banco)
     con.execute("CREATE SCHEMA silver; CREATE TABLE silver.municipio (cod_municipio VARCHAR)")
     con.close()
-    antes = _sha(banco)
+    antes = estado_do_banco(banco)
 
     with pytest.raises(data.GoldIndisponivel) as info:
         data.load_gold(banco)
 
     assert all(t in str(info.value) for t in data.TABELAS_GOLD)
-    assert _sha(banco) == antes
+    assert estado_do_banco(banco) == antes
 
 
 def test_load_gold_esquema_gold_incompleto_ou_antigo(env: DashboardEnv, tmp_path: Path) -> None:
-    """Gold de antes da change (sem `geometria_geojson`) → GoldIndisponivel, não KeyError/BinderException cru."""
-    copia = tmp_path / "w.duckdb"
-    con = duckdb.connect(str(copia))
-    con.execute(f"ATTACH '{env.config.paths.warehouse}' AS orig (READ_ONLY)")
-    con.execute("CREATE SCHEMA gold")
-    con.execute("CREATE TABLE gold.dim_municipio AS SELECT * EXCLUDE (geometria_geojson) FROM orig.gold.dim_municipio")
-    for tabela in ("dim_tipo_prestador_agua", "fato_saneamento_mortalidade"):
-        con.execute(f"CREATE TABLE gold.{tabela} AS SELECT * FROM orig.gold.{tabela}")
+    """Gold de antes da change (sem `geometria_geojson`) → GoldIndisponivel, não KeyError/UndefinedColumn cru."""
+    copia = copia_do_banco(env.config.database, "w")
+    con = abrir(copia)
+    con.execute("ALTER TABLE gold.dim_municipio DROP COLUMN geometria_geojson")
     con.close()
     with pytest.raises(data.GoldIndisponivel, match="formato esperado"):
         data.load_gold(copia)
 
 
-def test_load_gold_arquivo_que_nao_e_duckdb(tmp_path: Path) -> None:
-    lixo = tmp_path / "w.duckdb"
-    lixo.write_bytes(b"isto nao e um banco duckdb" * 100)
-    with pytest.raises(data.GoldIndisponivel):
-        data.load_gold(lixo)
+def test_load_gold_servidor_inacessivel(tmp_path: Path) -> None:
+    # porta fechada em loopback: a conexão é recusada e vira GoldIndisponivel (sem stack trace na tela)
+    inacessivel = dataclasses.replace(banco_do_teste(), port=9, connect_timeout=2)
+    with pytest.raises(data.GoldIndisponivel, match="não foi possível conectar"):
+        data.load_gold(inacessivel)
+    with pytest.raises(data.GoldIndisponivel, match="não foi possível conectar"):
+        data.assinatura_gold(inacessivel)
 
 
 def test_load_gold_geometria_ilegivel(env: DashboardEnv, tmp_path: Path) -> None:
-    copia = tmp_path / "w.duckdb"
-    copia.write_bytes(env.config.paths.warehouse.read_bytes())
-    con = duckdb.connect(str(copia))
+    copia = copia_do_banco(env.config.database, "w")
+    con = abrir(copia)
     con.execute("UPDATE gold.dim_municipio SET geometria_geojson = '{quebrado' WHERE cod_municipio = '1510003'")
     con.close()
     with pytest.raises(data.GoldIndisponivel, match="geometria_geojson"):
@@ -356,8 +370,8 @@ def test_diferenca_extremos_sobre_taxas_exatas() -> None:
 
 
 def test_dashboard__filtro_nao_altera_a_gold__quartis_e_grupos_da_gold(env: DashboardEnv, gold: data.GoldData) -> None:
-    banco = env.config.paths.warehouse
-    antes_sha, antes_fp = _sha(banco), fingerprint_of_warehouse(banco).hash_global
+    banco = env.config.database
+    antes_sha, antes_fp = estado_do_banco(banco), fingerprint_of_database(banco).hash_global
     original = gold.municipios.copy(deep=True)
 
     sel = data.filtrar(gold.municipios, grupos=[1, 2], nv_minimo=1000)
@@ -372,7 +386,7 @@ def test_dashboard__filtro_nao_altera_a_gold__quartis_e_grupos_da_gold(env: Dash
     assert pd.isna(tabela.iloc[0]["tx_pos_neonatal"]) and pd.isna(tabela.iloc[0]["exposicao_min"])
     sel.loc[:, "quartil_sem_rede_agua"] = 99  # a seleção é cópia: mexer nela não muda os dados lidos
     pd.testing.assert_frame_equal(gold.municipios, original)
-    assert _sha(banco) == antes_sha and fingerprint_of_warehouse(banco).hash_global == antes_fp
+    assert estado_do_banco(banco) == antes_sha and fingerprint_of_database(banco).hash_global == antes_fp
 
 
 def test_taxas_por_quartil_usa_o_quartil_gravado_mesmo_que_incoerente() -> None:
@@ -473,8 +487,8 @@ def env_144(tmp_path_factory: pytest.TempPathFactory) -> DashboardEnv:
 @pytest.mark.parametrize("coluna", ["tx_mort_pos_neonatal", "tx_mort_neonatal_precoce", "pct_dom_sem_rede_agua",
                                     "pct_dom_esgoto_precario"])
 def test_dashboard__mapa_com_os_144_municipios(env_144: DashboardEnv, coluna: str) -> None:
-    gold = data.load_gold(env_144.config.paths.warehouse)
-    con = duckdb.connect(str(env_144.config.paths.warehouse), read_only=True)
+    gold = data.load_gold(env_144.config.database)
+    con = abrir(env_144.config.database, read_only=True)
     try:
         esperado = dict(con.execute(f"SELECT cod_municipio, {coluna} FROM gold.fato_saneamento_mortalidade").fetchall())
     finally:
@@ -630,7 +644,7 @@ def test_analise_seguinte_arquivo_ausente_ou_invalido(tmp_path: Path) -> None:
 
 def test_hashes_atual_e_referencia(env: DashboardEnv, tmp_path: Path) -> None:
     h = data.hashes(env.config)
-    assert h["atual"] == fingerprint_of_warehouse(env.config.paths.warehouse).hash_global
+    assert h["atual"] == fingerprint_of_database(env.config.database).hash_global
     assert h["referencia"] is None  # a config sintética não tem lauda/reproducao.json no diretório dela
 
 
@@ -1061,7 +1075,7 @@ def test_dashboard__criterio_descritivo__gold_sintetica(gold: data.GoldData, fat
 
 def test_criterio_atendido_na_gold_com_gradiente(tmp_path_factory: pytest.TempPathFactory) -> None:
     env_g = build_dashboard_env(tmp_path_factory.mktemp("grad"), muns_gradiente())
-    g = data.load_gold(env_g.config.paths.warehouse)
+    g = data.load_gold(env_g.config.database)
     for quartil, exposicao in (("quartil_sem_rede_agua", "pct_dom_sem_rede_agua"),
                                ("quartil_esgoto_precario", "pct_dom_esgoto_precario")):
         criterio = data.criterio_quartis(data.taxas_por_quartil(g.municipios, quartil, exposicao, MULT, 4), MULT)

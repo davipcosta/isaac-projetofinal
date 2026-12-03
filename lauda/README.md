@@ -49,12 +49,30 @@ python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
+### Banco de dados (PostgreSQL)
+
+Silver e Gold ficam num banco PostgreSQL (versão 12 ou mais nova; testado com a 16), nos schemas `silver` e `gold`.
+A conexão vem da seção `database` do `config.yaml` (padrão: `localhost:5432`, banco `saneamento_para`, usuário
+`postgres`), e as variáveis `PGHOST`, `PGPORT`, `PGDATABASE` e `PGUSER` a sobrepõem. A **senha nunca fica no código nem
+no `config.yaml`**: vem de `PGPASSWORD` (num `.env` local, fora do git) ou do `~/.pgpass`.
+
+```bash
+cp .env.example .env   # e preencha PGPASSWORD (e o resto, se o servidor não for o padrão)
+make db                # cria o banco saneamento_para se ainda não existir e mostra a versão do servidor
+```
+
+O `Makefile` lê o `.env` e exporta as variáveis para todos os alvos. `make run` também cria o banco se faltar; o usuário
+precisa da permissão `CREATEDB` (o `postgres` tem). Os testes (`make test`) criam e apagam um banco temporário por teste
+(`saneamento_teste_*`) no mesmo servidor; sem servidor acessível, eles param com a mensagem "PostgreSQL indisponível".
+
 ## Passo a passo (do clone à Gold reproduzida)
 
 ```bash
 git clone <url-do-repositório> isaac-projetofinal
 cd isaac-projetofinal
 make setup        # cria .venv/ com Python 3.12 e as versões exatas de requirements.txt
+cp .env.example .env   # senha do PostgreSQL em PGPASSWORD (ver "Banco de dados")
+make db           # cria o banco no PostgreSQL
 make all          # pipeline Bronze → Silver → Gold e os 3 notebooks de camada, com as saídas
 make reproduce    # reconstrói Silver e Gold do zero e compara com a referência versionada
 make dashboard    # dashboard Streamlit da Gold em http://localhost:8501 (Ctrl+C encerra)
@@ -62,7 +80,7 @@ make dashboard    # dashboard Streamlit da Gold em http://localhost:8501 (Ctrl+C
 
 1. **O clone já traz a Bronze.** `data/bronze/` (11 arquivos brutos, byte a byte, e `manifest.json`) é versionado.
    `make all` confere o sha256 de cada arquivo contra o manifesto, **pula os 11** e não faz nenhuma requisição às fontes.
-   Silver e Gold são reconstruídas do zero no `data/warehouse.duckdb`, e os notebooks `01_bronze`, `02_silver` e
+   Silver e Gold são reconstruídas do zero no banco PostgreSQL (schemas `silver` e `gold`), e os notebooks `01_bronze`, `02_silver` e
    `03_gold` são executados e salvos com as saídas.
 2. **`make reproduce` prova que a Gold é a mesma.** Ele confere o sha256 de cada arquivo da Bronze contra
    `lauda/reproducao.json` (referência versionada), apaga o banco, os relatórios e a impressão digital anterior
@@ -79,7 +97,7 @@ make dashboard    # dashboard Streamlit da Gold em http://localhost:8501 (Ctrl+C
 4. **Como ler as outras falhas do `reproduce`.** "Reconstrução de Silver e Gold falhou" → veja o erro da camada no log
    (`data/logs/pipeline.log`); nenhum hash é declarado. "Reprodução divergente" com a Bronze íntegra → o código ou as
    dependências mudaram o conteúdo da Gold; o log lista as tabelas cujo hash difere (versões fixadas em
-   `requirements.txt`; a versão do DuckDB da referência está em `lauda/reproducao.json`).
+   `requirements.txt`; a versão do PostgreSQL da referência está em `lauda/reproducao.json`, fora do hash).
 
 ## Como rodar
 
@@ -96,7 +114,8 @@ make dashboard    # dashboard Streamlit da Gold em http://localhost:8501 (Ctrl+C
 | `.venv/bin/python -m src.bronze.benchmark` | Mede a coleta da Bronze com 1 worker × N workers (rede real, ~60 requisições, ~135 MB) e grava `data/benchmarks/bronze_download.json`. |
 | `make test` | Testes unitários (exclui os marcados como `integration`). |
 | `make test-all` | Todos os testes, inclusive os de integração. |
-| `make clean` | Remove o banco DuckDB, `data/logs/`, `data/benchmarks/` e `data/reports/`; **nunca** apaga `data/bronze/`. |
+| `make db` | Cria o banco do `config.yaml`/`.env` no PostgreSQL se ainda não existir (`.venv/bin/python -m src.utils.db`). |
+| `make clean` | Apaga os schemas `silver` e `gold` do banco (`python -m src.utils.db --limpar`; o banco fica), `data/logs/`, `data/benchmarks/` e `data/reports/`; **nunca** apaga `data/bronze/`. |
 | `.venv/bin/python -m src.gold.fingerprint --gravar-referencia` | Regrava `lauda/reproducao.json` a partir do banco atual (só depois de uma Gold auditada). |
 
 O processo termina com código 0 em sucesso e diferente de zero em configuração inválida, camada inexistente ou falha
@@ -112,17 +131,18 @@ nada. Sem ela (ou com `--refresh`), a Bronze baixa os ~22 MiB do IBGE e do gov.b
 
 ```
 config.yaml           configuração única do pipeline
-Makefile              setup, run, notebooks, all, reproduce, test, test-all, clean
+Makefile              setup, db, run, notebooks, all, reproduce, test, test-all, dashboard, clean
+.env.example          variáveis PG* de conexão (copie para .env, fora do git, e preencha PGPASSWORD)
 pyproject.toml        dependências diretas e configuração do pytest
 requirements.txt      dependências com versão exata (gerado por uv pip compile)
 src/
   pipeline.py         orquestrador (python -m src.pipeline)
   config.py           carregamento e validação do config.yaml
   bronze/             coleta dos arquivos brutos + manifesto
-  silver/             limpeza e modelagem em 3FN (DuckDB, schema silver)
-  gold/               tabelas analíticas (DuckDB, schema gold)
+  silver/             limpeza e modelagem em 3FN (PostgreSQL, schema silver)
+  gold/               tabelas analíticas (PostgreSQL, schema gold)
   dashboard/          dashboard Streamlit da Gold (data.py: leitura e cálculos; app.py: a tela; static/: topologia-base local do Plotly)
-  utils/              logging, HTTP com retry, escrita atômica, DuckDB, primitivas de validação, executor de notebooks
+  utils/              logging, HTTP com retry, escrita atômica, conexão PostgreSQL (db.py), primitivas de validação, executor de notebooks
 tests/                testes (pytest)
 .streamlit/           config.toml do dashboard (sem telemetria, só localhost)
 notebooks/            notebooks de camada: 01_bronze.ipynb, 02_silver.ipynb, 03_gold.ipynb
@@ -132,7 +152,6 @@ data/                 dados gerados
   benchmarks/         bronze_download.json (benchmark da coleta) — fora do versionamento
   reports/            silver_qualidade.json e gold_qualidade.json (validações) e gold_fingerprint.json (impressão
                       digital da Gold) — fora do versionamento
-  warehouse.duckdb    banco com os schemas silver e gold — fora do versionamento
 lauda/                documentação da pesquisa (este diretório) e reproducao.json (referência de reprodução da Gold)
 openspec/             especificações e changes (OpenSpec)
 ```

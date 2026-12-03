@@ -5,7 +5,7 @@ Projeto final de Ciência de Dados: pesquisa orientada a dados paraenses.
 **Tema designado:** 3 — Saúde e saneamento
 
 O projeto vai da pergunta de pesquisa até uma camada **Gold** pronta para análise, por um pipeline reexecutável
-Bronze → Silver → Gold (Python 3.12 + DuckDB). Testes estatísticos e modelos ficam fora do escopo: a Gold mostra os
+Bronze → Silver → Gold (Python 3.12 + PostgreSQL). Testes estatísticos e modelos ficam fora do escopo: a Gold mostra os
 dados de cada hipótese de forma descritiva e indica qual análise viria em seguida.
 
 ## Pergunta
@@ -74,10 +74,13 @@ notebook [`notebooks/03_gold.ipynb`](notebooks/03_gold.ipynb).
 
 ## Como reproduzir
 
-Requisitos: `make` e [`uv`](https://docs.astral.sh/uv/) (o `uv` instala o Python 3.12).
+Requisitos: `make`, [`uv`](https://docs.astral.sh/uv/) (o `uv` instala o Python 3.12) e um servidor PostgreSQL
+(padrão `localhost:5432`, usuário `postgres`; ver "Banco de dados" em [`lauda/README.md`](lauda/README.md)).
 
 ```bash
 make setup      # cria .venv/ com as versões exatas de requirements.txt
+cp .env.example .env  # preencha PGPASSWORD (a senha nunca vai para o código)
+make db         # cria o banco saneamento_para no PostgreSQL
 make all        # Bronze → Silver → Gold e os 3 notebooks (a Bronze versionada é pulada pelo sha256)
 make reproduce  # refaz Silver e Gold do zero e compara com lauda/reproducao.json
 make dashboard  # abre o dashboard em http://localhost:8501 (somente leitura da Gold; Ctrl+C encerra)

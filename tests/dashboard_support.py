@@ -29,6 +29,7 @@ import src.gold
 from src.config import Config, load_config
 from src.utils.run_options import RunOptions
 from tests.conftest import BASE_CONFIG, PROJECT_ROOT
+from tests.db_support import banco_compartilhado, usando_banco
 from tests.gold_support import (
     AGUA_POCO,
     AGUA_REDE,
@@ -145,7 +146,7 @@ def build_dashboard_env(diretorio: Path, muns: list[Mun], *, manifesto: Any = Tr
     """Grava a config, o manifesto sintético, a Silver sintética e roda a camada Gold real (tudo em `diretorio`).
 
     Args:
-        diretorio: Pasta do ambiente (config, banco, relatórios e `bronze/manifest.json`).
+        diretorio: Pasta do ambiente (config, relatórios e `bronze/manifest.json`); o banco é um PostgreSQL próprio.
         muns: Municípios da Silver sintética.
         manifesto: `True` grava `manifesto_sintetico`; uma lista/objeto é gravado como JSON; `bytes` é gravado como
             veio (manifesto inválido); `None` não grava nada (manifesto ausente).
@@ -171,11 +172,15 @@ def build_dashboard_env(diretorio: Path, muns: list[Mun], *, manifesto: Any = Tr
         else:
             conteudo_manifesto = json.dumps(manifesto, ensure_ascii=False, indent=2).encode("utf-8")
         (bronze / MANIFESTO).write_bytes(conteudo_manifesto)
+    # banco próprio do ambiente, fixado no config (as fixtures de módulo o usam em vários testes; o `_app` dos testes
+    # da tela põe este nome em PGDATABASE antes de cada execução do script)
+    data["database"]["dbname"] = banco_compartilhado().dbname
     path = diretorio / "config.yaml"
     path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    config = load_config(path)
-    build_silver(config.paths.warehouse, muns)
-    src.gold.run(config, RunOptions())
+    with usando_banco(data["database"]["dbname"]):
+        config = load_config(path)
+        build_silver(config.database, muns)
+        src.gold.run(config, RunOptions())
     return DashboardEnv(config=config, config_path=path, muns=muns, manifesto=entradas)
 
 

@@ -32,7 +32,7 @@ def test_requirements_todas_as_linhas_com_versao_exata() -> None:
 def test_requirements_inclui_dependencias_diretas_e_de_teste() -> None:
     names = {line.split("==")[0].lower() for line in _dependency_lines()}
 
-    expected = {"duckdb", "pandas", "openpyxl", "requests", "pyyaml", "matplotlib", "nbformat", "nbclient",
+    expected = {"psycopg", "psycopg-binary", "pandas", "openpyxl", "requests", "pyyaml", "matplotlib", "nbformat", "nbclient",
                 "ipykernel", "pytest", "pytest-cov"}
     assert expected <= names
 
@@ -84,7 +84,7 @@ def test_gitignore_ignora_ambiente_e_caches() -> None:
 def test_makefile_alvos() -> None:
     makefile = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
 
-    for target in ["setup", "run", "test", "test-all", "clean"]:
+    for target in ["setup", "db", "run", "test", "test-all", "clean"]:
         assert re.search(rf"^{re.escape(target)}:", makefile, re.MULTILINE), target
     assert 'pytest -m "not integration"' in makefile
     assert "-m src.pipeline" in makefile
@@ -184,14 +184,14 @@ def test_execucao_pipeline__data_ignorado__entradas() -> None:
 
 
 def test_execucao_pipeline__bronze_versionada_sem_arquivos_temporarios__banco_logs_benchmarks_ignorados() -> None:
-    """Banco DuckDB (e o `.wal`), logs, benchmarks e qualquer outro arquivo novo sob `data/` (fora da Bronze) são
-    ignorados pelo git. Caminhos tirados do `config.yaml` (não fixados no teste)."""
+    """Relatórios, logs, benchmarks e qualquer outro arquivo novo sob `data/` (fora da Bronze) são ignorados pelo git
+    (o banco fica no servidor PostgreSQL). Caminhos tirados do `config.yaml` (não fixados no teste)."""
     from src.config import load_config
 
     config = load_config(PROJECT_ROOT / "config.yaml")
     gerados = [
-        _caminho_relativo(config.paths.warehouse),
-        _caminho_relativo(config.paths.warehouse) + ".wal",
+        _caminho_relativo(config.gold_report_file),
+        _caminho_relativo(config.fingerprint_file),
         _caminho_relativo(config.log_file),
         _caminho_relativo(config.paths.benchmarks / "bronze_download.json"),
         _caminho_relativo(config.paths.data / "silver_rascunho.parquet"),
@@ -260,7 +260,7 @@ def test_paths_do_config_ficam_dentro_de_data() -> None:
     data = PROJECT_ROOT / "data"
 
     assert config.paths.data == data
-    for caminho in (config.paths.bronze, config.paths.logs, config.paths.warehouse, config.paths.benchmarks,
+    for caminho in (config.paths.bronze, config.paths.logs, config.paths.benchmarks,
                     config.paths.reports, config.log_file, config.silver_report_file):
         assert data in caminho.parents, caminho
 
@@ -269,7 +269,8 @@ def test_makefile_clean_remove_banco_logs_e_benchmarks() -> None:
     makefile = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
     clean_block = makefile.split("\nclean:", 1)[1]
 
-    for alvo in ["$(WAREHOUSE)", "$(LOGS_DIR)", "$(BENCH_DIR)", "$(REPORTS_DIR)"]:
+    assert "-m src.utils.db --limpar" in clean_block  # apaga os esquemas silver e gold (o banco é mantido)
+    for alvo in ["$(LOGS_DIR)", "$(BENCH_DIR)", "$(REPORTS_DIR)"]:
         assert alvo in clean_block, alvo
     # o relatório da Silver (paths.reports) é apagado por `make clean`, a Bronze nunca
     assert re.search(r"rm -rf [^\n]*\$\(REPORTS_DIR\)", clean_block)
@@ -283,15 +284,13 @@ def _makefile_variaveis() -> dict[str, str]:
 
 
 def test_makefile_caminhos_espelham_config_yaml() -> None:
-    """WAREHOUSE, LOGS_DIR, BENCH_DIR e REPORTS_DIR do Makefile apontam para os mesmos caminhos de `paths` do config.yaml."""
+    """LOGS_DIR, BENCH_DIR e REPORTS_DIR do Makefile apontam para os mesmos caminhos de `paths` do config.yaml."""
     from src.config import load_config
 
     paths = load_config(PROJECT_ROOT / "config.yaml").paths
     variaveis = _makefile_variaveis()
 
-    assert (PROJECT_ROOT / variaveis["WAREHOUSE"]).resolve() == paths.warehouse
     assert (PROJECT_ROOT / variaveis["LOGS_DIR"]).resolve() == paths.logs
-    assert Path(variaveis["WAREHOUSE"]).as_posix() == paths.warehouse.relative_to(PROJECT_ROOT).as_posix()
     assert Path(variaveis["LOGS_DIR"]).as_posix() == paths.logs.relative_to(PROJECT_ROOT).as_posix()
     assert Path(variaveis["BENCH_DIR"]).as_posix() == paths.benchmarks.relative_to(PROJECT_ROOT).as_posix()
     # ressalva R5 da auditoria da limpeza-silver: REPORTS_DIR também espelha paths.reports
@@ -326,3 +325,36 @@ def test_execucao_pipeline__instalacao_do_zero(tmp_path: Path) -> None:
     testes = subprocess.run(["make", "test"], cwd=copia, capture_output=True, text=True, timeout=900, check=False)
     assert testes.returncode == 0, testes.stdout[-4000:] + testes.stderr[-2000:]
     assert re.search(r"\d+ passed", testes.stdout)
+
+
+# --- PostgreSQL: credenciais fora do código ----------------------------------------------------------------------
+
+
+def test_env_e_ignorado_e_env_example_e_versionado() -> None:
+    assert ".env" in _gitignore_entries()
+    assert _git_ignorados([".env", ".env.example"]) == {".env"}
+
+
+def test_env_example_lista_as_variaveis_sem_senha() -> None:
+    linhas = [li for li in (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+              if li and not li.startswith("#")]
+    valores = dict(li.split("=", 1) for li in linhas)
+
+    assert set(valores) == {"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD"}
+    assert valores["PGPASSWORD"] == ""  # a senha nunca vem preenchida no modelo
+
+
+def test_makefile_le_o_env_e_exporta_as_variaveis_pg() -> None:
+    makefile = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
+
+    assert re.search(r"^-include \.env$", makefile, re.MULTILINE)
+    assert re.search(r"^export PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD$", makefile, re.MULTILINE)
+
+
+def test_codigo_nao_tem_senha_do_banco() -> None:
+    """Nenhuma senha em src/, config.yaml ou Makefile: a conexão recebe host, porta, banco e usuário, nunca senha."""
+    arquivos = [*_python_sources(), PROJECT_ROOT / "config.yaml", PROJECT_ROOT / "Makefile"]
+    suspeitos = [str(p) for p in arquivos
+                 if re.search(r"password\s*[=:]\s*['\"]?\w|PGPASSWORD\s*[:=]\s*\S", p.read_text(encoding="utf-8"))]
+
+    assert suspeitos == []

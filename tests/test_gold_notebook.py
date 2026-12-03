@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 from functools import cache
 
-import duckdb
 import nbformat
 import pytest
 
@@ -18,6 +17,7 @@ from src.config import load_config
 from src.gold.load import apply_schema
 from src.utils.db import fetch_all
 from tests.conftest import PROJECT_ROOT
+from tests.db_support import abrir, catalogo
 
 NOTEBOOK = PROJECT_ROOT / "notebooks" / "03_gold.ipynb"
 LAUDA_08 = PROJECT_ROOT / "lauda" / "08_resultados_gold.md"
@@ -37,11 +37,11 @@ def _markdown() -> str:
 
 
 def _catalogo() -> set[tuple[str, str]]:
-    con = duckdb.connect()
+    con = abrir()
     try:
         apply_schema(con)
-        return {(r[0], r[1]) for r in fetch_all(con, "SELECT table_name, column_name FROM duckdb_columns() "
-                                                     "WHERE schema_name = 'gold'")}
+        return {(r[0], r[1]) for r in fetch_all(con, catalogo("SELECT table_name, column_name FROM {colunas} "
+                                                     "WHERE schema_name = 'gold'"))}
     finally:
         con.close()
 
@@ -53,7 +53,7 @@ def test_agregacao_gold__somente_gold__so_consulta_tabelas_gold() -> None:
     code = _code()
     referencias = re.findall(r"\b(?:FROM|JOIN)\s+([\w.]+)", code)  # SQL em maiúsculas (o `from` do Python não)
     ctes = set(re.findall(r"\b(\w+)\s+AS\s+\(", code))  # nomes de CTE (WITH t AS (…)) não são tabelas
-    tabelas = [r for r in referencias if not r.startswith("duckdb_") and r not in ctes]
+    tabelas = [r for r in referencias if not r.startswith("pg_") and r != "unnest" and r not in ctes]  # catálogo
 
     assert tabelas, "o notebook deveria consultar o esquema gold"
     assert all(t.startswith("gold.") for t in tabelas), tabelas
@@ -76,7 +76,7 @@ def test_agregacao_gold__somente_gold__sem_rede_e_somente_leitura() -> None:
                      r"\bDELETE\s+FROM\b", r"\bDROP\b", r"ALTER\s+TABLE", r"\bCOPY\b", r"\bATTACH\b",
                      r"\bsrc\.gold\.run\b", r"\bsrc\.silver\b", r"\bsrc\.pipeline\b"):
         assert not re.search(proibido, code), proibido
-    conexoes = re.findall(r"duckdb\.connect\(.*", code)
+    conexoes = re.findall(r"\bconnect\(.*", code)
     assert conexoes and all("read_only=True" in c for c in conexoes), conexoes
 
 
@@ -92,8 +92,8 @@ def test_notebook_nao_executa_teste_estatistico_nem_modelo() -> None:
 def test_notebook_apresenta_o_que_a_spec_exige() -> None:
     markdown, code = _markdown(), _code()
 
-    assert "duckdb_columns()" in code                       # dicionário de dados lido do banco
-    assert "duckdb_constraints()" in code and "duckdb_indexes()" in code   # tabelas, PK, FK e índices
+    assert "col_description" in code                        # dicionário de dados lido do banco
+    assert "pg_constraint" in code and "pg_index" in code   # tabelas, PK, FK e índices
     assert re.search(r"Mapa hipótese → tabela/colunas", markdown)
     for figura, hipotese in (("Figura 1", "H1"), ("Figura 2", "H1"), ("Figura 3", "H2"), ("Figura 4", "H2"),
                              ("Figura 5", "H3")):

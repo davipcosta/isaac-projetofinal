@@ -17,6 +17,7 @@ import pytest
 AQUI = Path(__file__).resolve().parent
 ORACULO = AQUI / "oraculo_bronze.py"
 CONSERVACAO = AQUI / "test_conservacao.py"
+BANCO_REAL = AQUI / "banco_real.py"
 
 
 def _imports(arquivo: Path) -> set[str]:
@@ -41,7 +42,7 @@ def _raiz(modulo: str) -> str:
     return modulo.split(".")[0]
 
 
-@pytest.mark.parametrize("arquivo", [ORACULO, CONSERVACAO], ids=lambda p: p.name)
+@pytest.mark.parametrize("arquivo", [ORACULO, CONSERVACAO, BANCO_REAL], ids=lambda p: p.name)
 def test_oraculo_nao_importa_o_pipeline(arquivo: Path) -> None:
     importados = _imports(arquivo)
 
@@ -56,10 +57,11 @@ def test_oraculo_da_bronze_usa_so_a_biblioteca_padrao() -> None:
     assert raizes <= set(sys.stdlib_module_names), raizes - set(sys.stdlib_module_names)
 
 
-def test_testes_de_conservacao_usam_so_stdlib_duckdb_pytest_e_o_oraculo() -> None:
+def test_testes_de_conservacao_usam_so_stdlib_psycopg_pytest_e_o_oraculo() -> None:
     externos = {m for m in _imports(CONSERVACAO) if _raiz(m) not in sys.stdlib_module_names}
 
-    assert externos <= {"duckdb", "pytest", "tests.integration", "tests.integration.oraculo_bronze"}, externos
+    assert externos <= {"psycopg", "pytest", "tests.integration", "tests.integration.oraculo_bronze",
+                        "tests.integration.banco_real"}, externos
 
 
 @pytest.mark.parametrize("arquivo", [ORACULO, CONSERVACAO], ids=lambda p: p.name)

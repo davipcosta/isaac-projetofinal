@@ -37,7 +37,7 @@ Fatos já verificados sobre os dados (2026-12-01):
 
 ## Arquitetura e convenções
 
-- Python 3.12 (uv), dependências com versão fixa em `requirements.txt`; DuckDB em `data/warehouse.duckdb` com schemas `silver` e `gold`.
+- Python 3.12 (uv), dependências com versão fixa em `requirements.txt`; PostgreSQL (banco `saneamento_para`, conexão na seção `database` do `config.yaml`, sobreposta por `PGHOST`/`PGPORT`/`PGDATABASE`/`PGUSER`; senha só em `PGPASSWORD` via `.env` ou `~/.pgpass`, nunca no código) com schemas `silver` e `gold`; `make db` cria o banco.
 - `src/bronze`, `src/silver`, `src/gold`, `src/utils`, `tests/`, `notebooks/`, `data/` (dados gerados; só `data/bronze/` é versionado, exceto `*.part`), `lauda/` (documentação).
 - Comando único: `make run` (= `python -m src.pipeline`); `make notebooks` executa os notebooks de camada
   (`notebooks/01_bronze.ipynb`, `02_silver.ipynb`, `03_gold.ipynb`, que só chamam `src/` e exibem); `make all` = `run` +

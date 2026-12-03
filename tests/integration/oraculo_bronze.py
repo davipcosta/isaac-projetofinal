@@ -15,7 +15,6 @@ from pathlib import Path
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 BRONZE: Path = PROJECT_ROOT / "data" / "bronze"
-WAREHOUSE: Path = PROJECT_ROOT / "data" / "warehouse.duckdb"
 REFERENCIA: Path = PROJECT_ROOT / "lauda" / "reproducao.json"
 
 ANOS: tuple[int, ...] = (2021, 2022, 2023)

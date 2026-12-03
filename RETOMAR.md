@@ -31,7 +31,7 @@ Ressalvas ainda abertas, nenhuma obrigatória (ver `AUDITORIA_FINAL.md`, seção
 - Observação: validar no `load_config` se o componente de cada faixa de idade bate com `idade_min_dias`/`idade_max_dias`.
 
 Decisões já tomadas (não reabrir): tema 3, pergunta e hipóteses em `lauda/01_objetivo_e_recorte.md`; nada de DATASUS;
-DuckDB; **um notebook por camada** (`01_bronze`, `02_silver`, `03_gold`) chamando o código de `src/`; Bronze versionada;
+PostgreSQL (migrado do DuckDB na change `migracao-postgresql`); **um notebook por camada** (`01_bronze`, `02_silver`, `03_gold`) chamando o código de `src/`; Bronze versionada;
 símbolos `..`/`...`/`X` do SIDRA interrompem a camada (CLAUDE.md).
 
 ## Reproduzir em outra máquina

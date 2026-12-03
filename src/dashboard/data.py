@@ -1,8 +1,10 @@
 """Dados do dashboard: leitura da Gold e cálculos descritivos, em funções puras (sem Streamlit).
 
-A leitura (`load_gold`) abre o banco de `paths.warehouse` com `read_only=True`, lê as três tabelas do esquema `gold`
-para DataFrames e **fecha a conexão** em seguida, para não segurar o arquivo do DuckDB enquanto o dashboard está aberto
-(um `make run` simultâneo continua possível). O app guarda o resultado em cache (`st.cache_data`).
+A leitura (`load_gold`) abre o banco PostgreSQL da seção `database` numa sessão somente leitura
+(`default_transaction_read_only`), lê as três tabelas do esquema `gold` para DataFrames e **fecha a conexão** em
+seguida, para não segurar conexões nem bloqueios enquanto o dashboard está aberto (um `make run` simultâneo continua
+possível). O app guarda o resultado em cache (`st.cache_data`), com a chave `assinatura_gold` (os OIDs das tabelas da
+Gold, que mudam a cada reconstrução do esquema).
 
 Tudo o mais trabalha sobre os DataFrames lidos:
 
@@ -38,12 +40,12 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pandas as pd
 import plotly.express as px
 import yaml
 
-from src.config import REGRA_MAIS_DE_UM, REGRA_NATUREZA, REGRA_SEM_INFORMACAO, Config
+from src.config import REGRA_MAIS_DE_UM, REGRA_NATUREZA, REGRA_SEM_INFORMACAO, Config, DatabaseConfig
+from src.utils.db import DatabaseError, connect, fetch_all, fetch_frame, table_names
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +85,10 @@ _SQL_GRUPOS: str = "SELECT id_tipo_prestador, descricao FROM gold.dim_tipo_prest
 
 _SQL_GEOMETRIAS: str = "SELECT cod_municipio, geometria_geojson FROM gold.dim_municipio ORDER BY cod_municipio"
 
-_SQL_TABELAS: str = "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'gold'"
+_SQL_ASSINATURA: str = """
+    SELECT c.oid::BIGINT FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'gold' AND c.relname = ANY(%(tabelas)s) ORDER BY c.relname
+"""
 
 _ANALISE_SEGUINTE_RE = re.compile(r"\*\*Análise seguinte \((H\d)\):\*\*\s*(.+?)(?:\n[ \t]*\n|\Z)", re.DOTALL)
 
@@ -113,38 +118,55 @@ class GoldData:
 # --- Leitura ---------------------------------------------------------------------------------------------------
 
 
-def load_gold(warehouse: Path) -> GoldData:
-    """Lê as tabelas do esquema `gold` em modo somente leitura e fecha a conexão.
+def assinatura_gold(db: DatabaseConfig) -> tuple[int, ...]:
+    """Identifica a versão da Gold gravada: os OIDs das tabelas lidas (o esquema é recriado a cada `make run`).
 
     Args:
-        warehouse: Arquivo do DuckDB (`paths.warehouse`).
+        db: Seção `database` da configuração.
+
+    Returns:
+        Os OIDs, em ordem alfabética de tabela (vazio se o esquema `gold` não existir).
+
+    Raises:
+        GoldIndisponivel: Se não for possível conectar ao banco.
+    """
+    try:
+        with connect(db, read_only=True) as con:
+            return tuple(int(row[0]) for row in fetch_all(con, _SQL_ASSINATURA, {"tabelas": list(TABELAS_GOLD)}))
+    except DatabaseError as exc:
+        raise GoldIndisponivel(f"não foi possível conectar ao banco {db.label} ({exc})") from exc
+
+
+def load_gold(db: DatabaseConfig) -> GoldData:
+    """Lê as tabelas do esquema `gold` numa sessão somente leitura e fecha a conexão.
+
+    Args:
+        db: Seção `database` da configuração.
 
     Returns:
         Municípios, grupos de prestador e geometrias.
 
     Raises:
-        GoldIndisponivel: Se o arquivo não existir, não puder ser aberto (por exemplo, bloqueado por outra escrita) ou
-            não tiver as tabelas e colunas esperadas da Gold (a mensagem orienta a rodar `make run`).
+        GoldIndisponivel: Se o banco não aceitar a conexão (servidor parado, banco inexistente, credenciais erradas)
+            ou não tiver as tabelas e colunas esperadas da Gold (a mensagem orienta a rodar `make run`).
     """
-    if not warehouse.is_file():
-        raise GoldIndisponivel(f"o banco {warehouse} não existe")
     try:
-        con = duckdb.connect(str(warehouse), read_only=True)
-    except duckdb.Error as exc:
-        raise GoldIndisponivel(f"não foi possível abrir {warehouse} em modo somente leitura ({exc})") from exc
+        con = connect(db, read_only=True)
+    except DatabaseError as exc:
+        raise GoldIndisponivel(f"não foi possível conectar ao banco {db.label} ({exc})") from exc
     try:
-        existentes = {row[0] for row in con.execute(_SQL_TABELAS).fetchall()}
+        existentes = set(table_names(con, "gold"))
         faltam = [t for t in TABELAS_GOLD if t not in existentes]
         if faltam:
             raise GoldIndisponivel(f"o esquema gold não tem as tabelas {', '.join(faltam)}")
-        municipios = con.execute(_SQL_MUNICIPIOS).df()
-        grupos = con.execute(_SQL_GRUPOS).df()
-        geometrias = con.execute(_SQL_GEOMETRIAS).fetchall()
-    except duckdb.Error as exc:
-        raise GoldIndisponivel(f"a Gold de {warehouse} não tem o formato esperado ({exc})") from exc
+        municipios = fetch_frame(con, _SQL_MUNICIPIOS)
+        grupos = fetch_frame(con, _SQL_GRUPOS)
+        geometrias = fetch_all(con, _SQL_GEOMETRIAS)
+    except DatabaseError as exc:
+        raise GoldIndisponivel(f"a Gold de {db.label} não tem o formato esperado ({exc})") from exc
     finally:
         con.close()
-    logger.info("Dashboard: Gold lida de %s (%d municípios)", warehouse, len(municipios))
+    logger.info("Dashboard: Gold lida de %s (%d municípios)", db.label, len(municipios))
     return GoldData(municipios=_tipos(municipios), grupos=grupos, geometrias=_geometrias(geometrias))
 
 

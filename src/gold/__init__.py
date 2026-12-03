@@ -1,4 +1,4 @@
-"""Camada Gold: tabelas analíticas no grão município (esquema `gold` do DuckDB), só com o que H1–H3 usam.
+"""Camada Gold: tabelas analíticas no grão município (esquema `gold` do PostgreSQL), só com o que H1–H3 usam.
 
 Ponto de entrada da camada para o orquestrador (`src.pipeline`): `run(config, options)`
 
@@ -21,8 +21,6 @@ import logging
 import time
 from typing import Any
 
-import duckdb
-
 from src.bronze.manifest import utc_timestamp
 from src.config import Config
 from src.gold.load import GoldDataError, GoldInputError, apply_schema, check_inputs, check_silver, load_tables
@@ -35,6 +33,7 @@ from src.gold.quality import (
     table_counts,
     uf_summary,
 )
+from src.utils.db import Connection, DatabaseError, connect, database_exists
 from src.utils.files import display_path
 from src.utils.quality import CheckResult, blocking_failures, write_report
 from src.utils.run_options import RunOptions
@@ -59,10 +58,9 @@ def run(config: Config, options: RunOptions) -> None:
     """
     start = time.perf_counter()
     context = GoldContext(municipios_esperados=config.silver.municipios_esperados, gold=config.gold)
-    if not config.paths.warehouse.is_file():
-        banco = display_path(config.paths.warehouse, config.root)
-        raise GoldInputError(f"Banco {banco} não existe; execute a camada silver antes da gold")
-    con = duckdb.connect(str(config.paths.warehouse))
+    if not database_exists(config.database):
+        raise GoldInputError(f"Banco {config.database.label} não existe; execute a camada silver antes da gold")
+    con = connect(config.database)
     try:
         check_silver(con)
         results, counts, extras = _load_and_validate(con, config, context)
@@ -88,16 +86,18 @@ def run(config: Config, options: RunOptions) -> None:
                 len(counts), sum(counts.values()), elapsed, report_path)
     # Import tardio: `python -m src.gold.fingerprint` importa este pacote antes de executar o módulo; importá-lo no topo
     # faria o runpy avisar que o módulo já estava em `sys.modules`.
-    from src.gold.fingerprint import fingerprint_of_warehouse, write_fingerprint
+    from src.gold.fingerprint import fingerprint_of_database, write_fingerprint
 
-    write_fingerprint(config, fingerprint_of_warehouse(config.paths.warehouse))
+    write_fingerprint(config, fingerprint_of_database(config.database))
 
 
 def _load_and_validate(
-    con: duckdb.DuckDBPyConnection, config: Config, context: GoldContext
+    con: Connection, config: Config, context: GoldContext
 ) -> tuple[list[CheckResult], dict[str, int], dict[str, Any]]:
-    """Abre a transação, confere as entradas, recria o esquema, carrega as tabelas e valida (sem confirmar)."""
-    con.begin()
+    """Confere as entradas, recria o esquema, carrega as tabelas e valida (sem confirmar).
+
+    A primeira instrução abre a transação (a conexão não usa autocommit); o chamador confirma ou desfaz.
+    """
     check_inputs(con, config.gold)
     apply_schema(con)
     load_tables(con, config.gold)
@@ -109,11 +109,11 @@ def _load_and_validate(
     return results, table_counts(con), extras
 
 
-def _rollback_quietly(con: duckdb.DuckDBPyConnection) -> None:
+def _rollback_quietly(con: Connection) -> None:
     """Desfaz a transação aberta, se houver, sem mascarar o erro original."""
     try:
         con.rollback()
-    except duckdb.Error as exc:
+    except DatabaseError as exc:
         logger.debug("Rollback sem transação ativa: %s", exc)
 
 
@@ -131,7 +131,7 @@ def _report(
         "gerado_em_utc": utc_timestamp(),
         "status": "falhou" if failed else "ok",
         "bloqueantes_que_falharam": failed,
-        "banco": display_path(config.paths.warehouse, config.root).as_posix(),
+        "banco": config.database.label,
         "esquema_gravado": not failed,
         "duracao_s": {"total": round(elapsed, 3)},
         "parametros": {"multiplicador_taxa": config.gold.multiplicador_taxa, "n_quantis": config.gold.n_quantis},

@@ -1,7 +1,7 @@
 """Leitura e transformação das fontes da Bronze em memória, antes de qualquer escrita no banco.
 
 `build_input` lê os arquivos já conferidos por `verify_bronze`, aplica os leitores e as transformações e devolve
-tudo o que a carga precisa. Como nada aqui toca o DuckDB, qualquer erro nos dados interrompe a camada com o esquema
+tudo o que a carga precisa. Como nada aqui toca o banco, qualquer erro nos dados interrompe a camada com o esquema
 `silver` anterior intacto.
 """
 

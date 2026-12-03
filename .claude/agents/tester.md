@@ -14,7 +14,7 @@ Você é o **tester** do projeto descrito em `CLAUDE.md` (leia-o primeiro, sempr
 ## O que testar sempre que se aplicar
 - Casos de borda: nulos, duplicados, tipos errados, encoding (acentos/UTF-8, BOM), datas/anos inválidos, símbolos do SIDRA (`-`, `..`, `...`, `X`), textos "Não Calc." do SINISA, chaves órfãs (município inexistente), códigos com/sem zero à esquerda.
 - Contagens de linhas entre camadas (Bronze → Silver → Gold) e conservação de totais (ex.: soma de óbitos na Silver = soma na fonte).
-- Integridade referencial de verdade: tentar inserir FK órfã e PK duplicada no DuckDB **deve falhar**; nenhuma FK órfã nos dados.
+- Integridade referencial de verdade: tentar inserir FK órfã e PK duplicada no PostgreSQL **deve falhar**; nenhuma FK órfã nos dados.
 - Paralelismo: resultado paralelo idêntico ao sequencial (mesmos arquivos/hash, mesma ordem, sem duplicação); falha de uma tarefa não derruba as outras silenciosamente; retry com backoff funciona (use mocks — nada de rede nos testes unitários).
 - Idempotência: rodar a etapa duas vezes não muda contagens nem duplica dados.
 - Testes unitários usam fixtures pequenas e sintéticas em `tests/fixtures/` (offline). Testes que dependem do pipeline real rodado usam o marcador `@pytest.mark.integration` e são pulados (skip) com motivo claro se o banco/dados não existirem.

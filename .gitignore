@@ -1,4 +1,4 @@
-# Dados gerados (banco DuckDB, logs, benchmarks) — nunca versionados.
+# Dados gerados (relatórios, logs, benchmarks) — nunca versionados. O banco fica no servidor PostgreSQL.
 # A Bronze (arquivos brutos + manifesto) é versionada: o IBGE pode revisar as séries e mudar o sha256.
 data/*
 !data/bronze/
@@ -12,3 +12,6 @@ __pycache__/
 .coverage
 htmlcov/
 .ipynb_checkpoints/
+
+# Credenciais locais do PostgreSQL (modelo versionado: .env.example)
+.env

@@ -5,7 +5,7 @@ real e do clone estão em `tests/integration/`):
 
 - "Mesmo conteúdo, mesma impressão digital", "Ordem de inserção não importa", "Conteúdo diferente, impressão digital
   diferente", "NULL distinto de texto", "Tabela ou coluna a mais", "Tabela sem PK", "Tipo não suportado" — sobre Golds
-  sintéticas (DuckDB em `tmp_path`) e sobre a Gold real construída de uma Silver sintética (`tests/gold_support.py`);
+  sintéticas (banco temporário por teste) e sobre a Gold real construída de uma Silver sintética (`tests/gold_support.py`);
 - "Reprodução idêntica", "Reprodução divergente", "Bronze diferente da referência", "Falha da Gold durante a
   reprodução", "Bronze, benchmarks e logs preservados" — com `--config` em `tmp_path` e a Bronze sintética coerente de
   `tests/silver_support.py` (a Silver e a Gold rodam de verdade, num subprocesso, sem rede).
@@ -30,17 +30,18 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
 import yaml
 
 import src.gold
 from src import pipeline
-from src.config import Config, ConfigError, load_config
+from src.config import Config, ConfigError, DatabaseConfig, load_config
 from src.gold import fingerprint as fp
 from src.gold.fingerprint import FingerprintError, GoldFingerprint, ReproducaoError, compute_fingerprint
+from src.utils.db import database_exists, fetch_all
 from src.utils.run_options import RunOptions
 from tests.conftest import PROJECT_ROOT
+from tests.db_support import abrir, banco_do_teste, catalogo
 from tests.gold_support import AGUA_POCO, AGUA_REDE, Mun, build_silver, cod, gold_config
 
 # --- Gold sintética ------------------------------------------------------------------------------------------------
@@ -66,14 +67,14 @@ FATO: list[tuple[Any, ...]] = [
 ]
 
 
-def _cria(path: Path, dim: Iterable[tuple[Any, ...]] = DIM, fato: Iterable[tuple[Any, ...]] = FATO,
-          extra_sql: str = "") -> Path:
-    """Cria um banco com a Gold sintética (linhas inseridas na ordem dada) e devolve o caminho."""
-    con = duckdb.connect(str(path))
+def _cria(path: DatabaseConfig, dim: Iterable[tuple[Any, ...]] = DIM, fato: Iterable[tuple[Any, ...]] = FATO,
+          extra_sql: str = "") -> DatabaseConfig:
+    """Cria um banco com a Gold sintética (linhas inseridas na ordem dada) e devolve a sua configuração."""
+    con = abrir(path)
     try:
         con.execute(DDL)
-        con.executemany("INSERT INTO gold.dim VALUES (?, ?)", [list(r) for r in dim])
-        con.executemany("INSERT INTO gold.fato VALUES (?, ?, ?, ?, ?)", [list(r) for r in fato])
+        con.cursor().executemany("INSERT INTO gold.dim VALUES (%s, %s)", [list(r) for r in dim])
+        con.cursor().executemany("INSERT INTO gold.fato VALUES (%s, %s, %s, %s, %s)", [list(r) for r in fato])
         if extra_sql:
             con.execute(extra_sql)
     finally:
@@ -81,8 +82,8 @@ def _cria(path: Path, dim: Iterable[tuple[Any, ...]] = DIM, fato: Iterable[tuple
     return path
 
 
-def _fp(path: Path) -> GoldFingerprint:
-    return fp.fingerprint_of_warehouse(path)
+def _fp(path: DatabaseConfig) -> GoldFingerprint:
+    return fp.fingerprint_of_database(path)
 
 
 def _serializa(valor: Any) -> Any:
@@ -109,7 +110,7 @@ def _decimal_na_escala(valor: Decimal | None, casas: int) -> Decimal | None:
 
 
 def test_serializacao_canonica_igual_ao_oraculo_do_design(tmp_path: Path) -> None:
-    obtido = _fp(_cria(tmp_path / "g.duckdb"))
+    obtido = _fp(_cria(banco_do_teste("g")))
 
     dim = _hash_tabela_oraculo([("id", "SMALLINT"), ("nome", "VARCHAR")], sorted(DIM))
     fato = _hash_tabela_oraculo(
@@ -124,55 +125,55 @@ def test_serializacao_canonica_igual_ao_oraculo_do_design(tmp_path: Path) -> Non
 
 def test_decimal_serializado_na_escala_do_tipo(tmp_path: Path) -> None:
     # 12.3 gravado em DECIMAL(5,2) vira "12.30"; DECIMAL(7,3) vira "12.300" (e o cabeçalho também muda)
-    con = duckdb.connect(str(tmp_path / "g.duckdb"))
+    con = abrir(banco_do_teste("g"))
     con.execute("CREATE SCHEMA gold; CREATE TABLE gold.t (k INTEGER PRIMARY KEY, d DECIMAL(7,3));"
                 "INSERT INTO gold.t VALUES (1, 12.3), (2, 0), (3, -1.5)")
     con.close()
 
     esperado = _hash_tabela_oraculo([("k", "INTEGER"), ("d", "DECIMAL(7,3)")],
                                     [(1, Decimal("12.300")), (2, Decimal("0.000")), (3, Decimal("-1.500"))])
-    assert _fp(tmp_path / "g.duckdb").hashes() == {"t": esperado}
+    assert _fp(banco_do_teste("g")).hashes() == {"t": esperado}
     assert '"12.300"' in json.dumps([str(Decimal("12.300"))])
 
 
 def test_linhas_ordenadas_pela_pk_composta_na_ordem_declarada(tmp_path: Path) -> None:
     # PK (b, a): a ordem pela PK difere da ordem por (a, b), da ordem de inserção e de ORDER BY ALL
-    con = duckdb.connect(str(tmp_path / "g.duckdb"))
+    con = abrir(banco_do_teste("g"))
     con.execute("CREATE SCHEMA gold; CREATE TABLE gold.t (a INTEGER, b VARCHAR, c INTEGER, PRIMARY KEY (b, a));"
                 "INSERT INTO gold.t VALUES (1, 'z', 0), (2, 'a', 1), (3, 'm', 2), (0, 'm', 3)")
     con.close()
 
     pela_pk = sorted([(1, "z", 0), (2, "a", 1), (3, "m", 2), (0, "m", 3)], key=lambda r: (r[1], r[0]))
     cols = [("a", "INTEGER"), ("b", "VARCHAR"), ("c", "INTEGER")]
-    assert _fp(tmp_path / "g.duckdb").hashes()["t"] == _hash_tabela_oraculo(cols, pela_pk)
+    assert _fp(banco_do_teste("g")).hashes()["t"] == _hash_tabela_oraculo(cols, pela_pk)
     assert _hash_tabela_oraculo(cols, pela_pk) != _hash_tabela_oraculo(cols, sorted(pela_pk))
 
 
 def test_tabela_vazia_e_esquema_sem_tabelas(tmp_path: Path) -> None:
-    con = duckdb.connect(str(tmp_path / "g.duckdb"))
+    con = abrir(banco_do_teste("g"))
     con.execute("CREATE SCHEMA gold; CREATE TABLE gold.t (k INTEGER PRIMARY KEY)")
     con.close()
-    vazio = duckdb.connect(str(tmp_path / "v.duckdb"))
+    vazio = abrir(banco_do_teste("v"))
     vazio.close()
 
-    assert _fp(tmp_path / "g.duckdb").hashes() == {"t": _hash_tabela_oraculo([("k", "INTEGER")], [])}
-    sem_gold = _fp(tmp_path / "v.duckdb")
+    assert _fp(banco_do_teste("g")).hashes() == {"t": _hash_tabela_oraculo([("k", "INTEGER")], [])}
+    sem_gold = _fp(banco_do_teste("v"))
     assert sem_gold.tabelas == () and sem_gold.hash_global == _hash_global_oraculo([])
 
 
 def test_serializacao_inequivoca_com_separadores_no_texto(tmp_path: Path) -> None:
     # concatenar valores com separador colidiria: ('a", "b', 'c') × ('a', 'b", "c'); o JSON não colide
-    def banco(nome: str, linha: tuple[str, str]) -> Path:
-        con = duckdb.connect(str(tmp_path / nome))
+    def banco(nome: str, linha: tuple[str, str]) -> DatabaseConfig:
+        con = abrir(banco_do_teste(nome))
         con.execute("CREATE SCHEMA gold; CREATE TABLE gold.t (k INTEGER PRIMARY KEY, x VARCHAR, y VARCHAR)")
-        con.execute("INSERT INTO gold.t VALUES (1, ?, ?)", list(linha))
+        con.execute("INSERT INTO gold.t VALUES (1, %s, %s)", list(linha))
         con.close()
-        return tmp_path / nome
+        return banco_do_teste(nome)
 
-    a = _fp(banco("a.duckdb", ('a", "b', "c")))
-    b = _fp(banco("b.duckdb", ("a", 'b", "c')))
-    c = _fp(banco("c.duckdb", ("a\n[1]", "c")))
-    d = _fp(banco("d.duckdb", ("a", "\n[1]c")))
+    a = _fp(banco("a", ('a", "b', "c")))
+    b = _fp(banco("b", ("a", 'b", "c')))
+    c = _fp(banco("c", ("a\n[1]", "c")))
+    d = _fp(banco("d", ("a", "\n[1]c")))
     assert len({a.hash_global, b.hash_global, c.hash_global, d.hash_global}) == 4
 
 
@@ -180,8 +181,8 @@ def test_serializacao_inequivoca_com_separadores_no_texto(tmp_path: Path) -> Non
 
 
 def test_reprodutibilidade__mesmo_conteudo_mesma_impressao_digital__golds_sinteticas(tmp_path: Path) -> None:
-    a = _fp(_cria(tmp_path / "a.duckdb"))
-    b = _fp(_cria(tmp_path / "b.duckdb"))
+    a = _fp(_cria(banco_do_teste("a")))
+    b = _fp(_cria(banco_do_teste("b")))
 
     assert a == b
     assert a.hash_global == b.hash_global and a.hashes() == b.hashes()
@@ -193,7 +194,7 @@ def test_reprodutibilidade__mesmo_conteudo_mesma_impressao_digital__duas_execuco
     muns = [Mun(cod(i), f"Município {i}", agua={AGUA_REDE: 100 - 7 * i, AGUA_POCO: 7 * i}) for i in range(1, 9)]
     muns[3] = Mun(cod(4), "Sem prestador", prestadores=())
     config = gold_config(base_config, write_config, len(muns))
-    build_silver(config.paths.warehouse, muns)
+    build_silver(config.database, muns)
 
     src.gold.run(config, RunOptions())
     primeira = json.loads(config.fingerprint_file.read_text(encoding="utf-8"))
@@ -204,12 +205,12 @@ def test_reprodutibilidade__mesmo_conteudo_mesma_impressao_digital__duas_execuco
         assert primeira[chave] == segunda[chave], chave
     assert primeira["linhas_por_tabela"] == {"dim_municipio": 8, "dim_tipo_prestador_agua": 5,
                                              "fato_saneamento_mortalidade": 8}
-    assert segunda["hash_global"] == _fp(config.paths.warehouse).hash_global
+    assert segunda["hash_global"] == _fp(config.database).hash_global
 
 
 def test_reprodutibilidade__ordem_de_insercao_nao_importa(tmp_path: Path) -> None:
-    a = _fp(_cria(tmp_path / "a.duckdb"))
-    b = _fp(_cria(tmp_path / "b.duckdb", dim=list(reversed(DIM)), fato=[FATO[2], FATO[0], FATO[3], FATO[1]]))
+    a = _fp(_cria(banco_do_teste("a")))
+    b = _fp(_cria(banco_do_teste("b"), dim=list(reversed(DIM)), fato=[FATO[2], FATO[0], FATO[3], FATO[1]]))
 
     assert a == b
 
@@ -230,8 +231,8 @@ ALTERACOES: list[tuple[str, str, str]] = [
 @pytest.mark.parametrize(("caso", "tabela", "sql"), ALTERACOES, ids=[a[0] for a in ALTERACOES])
 def test_reprodutibilidade__conteudo_diferente_impressao_digital_diferente(tmp_path: Path, caso: str, tabela: str,
                                                                          sql: str) -> None:
-    base = _fp(_cria(tmp_path / "a.duckdb"))
-    alterada = _fp(_cria(tmp_path / "b.duckdb", extra_sql=sql))
+    base = _fp(_cria(banco_do_teste("a")))
+    alterada = _fp(_cria(banco_do_teste("b"), extra_sql=sql))
 
     assert alterada.hash_global != base.hash_global
     assert alterada.hashes()[tabela] != base.hashes()[tabela]
@@ -241,9 +242,9 @@ def test_reprodutibilidade__conteudo_diferente_impressao_digital_diferente(tmp_p
 
 @pytest.mark.parametrize("texto", ["\\N", "null", "None", "", "NULL"])
 def test_reprodutibilidade__null_distinto_de_texto(tmp_path: Path, texto: str) -> None:
-    com_null = _fp(_cria(tmp_path / "a.duckdb"))  # FATO[1] tem rotulo NULL
+    com_null = _fp(_cria(banco_do_teste("a")))  # FATO[1] tem rotulo NULL
     fato = [(*r[:4], texto) if r[0] == "1501782" else r for r in FATO]
-    com_texto = _fp(_cria(tmp_path / "b.duckdb", fato=fato))
+    com_texto = _fp(_cria(banco_do_teste("b"), fato=fato))
 
     assert com_null.hashes()["fato"] != com_texto.hashes()["fato"]
     assert com_null.hash_global != com_texto.hash_global
@@ -253,7 +254,7 @@ def test_null_e_textos_parecidos_dao_hashes_distintos_entre_si(tmp_path: Path) -
     hashes = set()
     for i, valor in enumerate([None, "\\N", "null", "None", "", "NULL"]):
         fato = [(*r[:4], valor) if r[0] == "1501782" else r for r in FATO]
-        hashes.add(_fp(_cria(tmp_path / f"{i}.duckdb", fato=fato)).hash_global)
+        hashes.add(_fp(_cria(banco_do_teste(str(i)), fato=fato)).hash_global)
     assert len(hashes) == 6
 
 
@@ -262,8 +263,8 @@ def test_null_e_textos_parecidos_dao_hashes_distintos_entre_si(tmp_path: Path) -
     "CREATE TABLE gold.extra (k INTEGER PRIMARY KEY); INSERT INTO gold.extra VALUES (1)",
 ], ids=["tabela_vazia", "tabela_com_linha"])
 def test_reprodutibilidade__tabela_a_mais(tmp_path: Path, sql: str) -> None:
-    base = _fp(_cria(tmp_path / "a.duckdb"))
-    com_extra = _fp(_cria(tmp_path / "b.duckdb", extra_sql=sql))
+    base = _fp(_cria(banco_do_teste("a")))
+    com_extra = _fp(_cria(banco_do_teste("b"), extra_sql=sql))
 
     assert com_extra.hash_global != base.hash_global
     assert set(com_extra.hashes()) == {"dim", "extra", "fato"}
@@ -276,8 +277,8 @@ def test_reprodutibilidade__tabela_a_mais(tmp_path: Path, sql: str) -> None:
     "ALTER TABLE gold.fato RENAME COLUMN rotulo TO rotulo2",
 ], ids=["coluna_nula", "coluna_com_valor", "coluna_renomeada"])
 def test_reprodutibilidade__coluna_a_mais(tmp_path: Path, sql: str) -> None:
-    base = _fp(_cria(tmp_path / "a.duckdb"))
-    alterada = _fp(_cria(tmp_path / "b.duckdb", extra_sql=sql))
+    base = _fp(_cria(banco_do_teste("a")))
+    alterada = _fp(_cria(banco_do_teste("b"), extra_sql=sql))
 
     assert alterada.hash_global != base.hash_global
     assert alterada.hashes()["fato"] != base.hashes()["fato"]
@@ -286,19 +287,19 @@ def test_reprodutibilidade__coluna_a_mais(tmp_path: Path, sql: str) -> None:
 
 def test_tipo_da_coluna_entra_no_hash_mesmo_com_valores_iguais(tmp_path: Path) -> None:
     def banco(nome: str, tipo: str) -> GoldFingerprint:
-        con = duckdb.connect(str(tmp_path / nome))
+        con = abrir(banco_do_teste(nome))
         con.execute(f"CREATE SCHEMA gold; CREATE TABLE gold.t (k {tipo} PRIMARY KEY); INSERT INTO gold.t VALUES (1)")
         con.close()
-        return _fp(tmp_path / nome)
+        return _fp(banco_do_teste(nome))
 
-    assert banco("a.duckdb", "INTEGER").hash_global != banco("b.duckdb", "SMALLINT").hash_global
+    assert banco("a", "INTEGER").hash_global != banco("b", "SMALLINT").hash_global
 
 
 def test_objetos_fora_do_esquema_gold_nao_entram(tmp_path: Path) -> None:
-    base = _fp(_cria(tmp_path / "a.duckdb"))
-    com_outros = _fp(_cria(tmp_path / "b.duckdb", extra_sql=(
-        "CREATE SCHEMA silver; CREATE TABLE silver.x (v DOUBLE); INSERT INTO silver.x VALUES (1.5);"
-        "CREATE TABLE main.y (k INTEGER); CREATE VIEW gold.v AS SELECT * FROM gold.dim")))
+    base = _fp(_cria(banco_do_teste("a")))
+    com_outros = _fp(_cria(banco_do_teste("b"), extra_sql=(
+        "CREATE SCHEMA silver; CREATE TABLE silver.x (v DOUBLE PRECISION); INSERT INTO silver.x VALUES (1.5);"
+        "CREATE TABLE public.y (k INTEGER); CREATE VIEW gold.v AS SELECT * FROM gold.dim")))
 
     assert com_outros == base
 
@@ -308,23 +309,23 @@ def test_objetos_fora_do_esquema_gold_nao_entram(tmp_path: Path) -> None:
     "CREATE TABLE gold.sem_pk (k INTEGER UNIQUE NOT NULL, v VARCHAR)",
 ], ids=["sem_restricao", "so_unique"])
 def test_reprodutibilidade__tabela_sem_pk(tmp_path: Path, ddl: str) -> None:
-    path = _cria(tmp_path / "g.duckdb", extra_sql=ddl)
+    path = _cria(banco_do_teste("g"), extra_sql=ddl)
 
     with pytest.raises(FingerprintError, match=r"gold\.sem_pk.*PRIMARY KEY"):
         _fp(path)
 
 
-@pytest.mark.parametrize("tipo", ["DOUBLE", "FLOAT", "BIGINT", "TINYINT", "HUGEINT", "BOOLEAN", "DATE", "TIMESTAMP",
-                                  "BLOB", "VARCHAR[]", "UINTEGER"])
+@pytest.mark.parametrize("tipo", ["DOUBLE PRECISION", "REAL", "BIGINT", "BOOLEAN", "DATE", "TIMESTAMP", "BYTEA",
+                                  "VARCHAR[]", "INTEGER[]", "NUMERIC", "CHAR(7)", "JSON", "UUID"])
 def test_reprodutibilidade__tipo_nao_suportado(tmp_path: Path, tipo: str) -> None:
-    path = _cria(tmp_path / "g.duckdb", extra_sql=f"ALTER TABLE gold.fato ADD COLUMN coluna_ruim {tipo}")
+    path = _cria(banco_do_teste("g"), extra_sql=f"ALTER TABLE gold.fato ADD COLUMN coluna_ruim {tipo}")
 
     with pytest.raises(FingerprintError, match=r"gold\.fato\.coluna_ruim.*DECIMAL, INTEGER, SMALLINT, VARCHAR"):
         _fp(path)
 
 
 def test_tipos_suportados_incluem_decimais_de_qualquer_precisao(tmp_path: Path) -> None:
-    con = duckdb.connect(str(tmp_path / "g.duckdb"))
+    con = abrir(banco_do_teste("g"))
     con.execute("CREATE SCHEMA gold; CREATE TABLE gold.t (k SMALLINT PRIMARY KEY, a DECIMAL(18,4), b DECIMAL(3,0), "
                 "c VARCHAR(7), d INTEGER); INSERT INTO gold.t VALUES (1, 1.5, 7, 'x', -2)")
     con.close()
@@ -332,7 +333,7 @@ def test_tipos_suportados_incluem_decimais_de_qualquer_precisao(tmp_path: Path) 
     esperado = _hash_tabela_oraculo(
         [("k", "SMALLINT"), ("a", "DECIMAL(18,4)"), ("b", "DECIMAL(3,0)"), ("c", "VARCHAR"), ("d", "INTEGER")],
         [(1, Decimal("1.5000"), Decimal("7"), "x", -2)])
-    assert _fp(tmp_path / "g.duckdb").hashes() == {"t": esperado}
+    assert _fp(banco_do_teste("g")).hashes() == {"t": esperado}
 
 
 def test_valor_de_tipo_python_inesperado_falha_nomeando_a_coluna() -> None:
@@ -350,36 +351,68 @@ def test_valor_de_tipo_python_inesperado_falha_nomeando_a_coluna() -> None:
 
 
 def test_nomes_com_aspas_e_palavras_reservadas(tmp_path: Path) -> None:
-    con = duckdb.connect(str(tmp_path / "g.duckdb"))
+    con = abrir(banco_do_teste("g"))
     con.execute('CREATE SCHEMA gold; CREATE TABLE gold."order" ("select" INTEGER PRIMARY KEY, "col ""x""" VARCHAR);'
                 "INSERT INTO gold.\"order\" VALUES (2, 'b'), (1, 'a')")
     con.close()
 
     esperado = _hash_tabela_oraculo([("select", "INTEGER"), ('col "x"', "VARCHAR")], [(1, "a"), (2, "b")])
-    assert _fp(tmp_path / "g.duckdb").hashes() == {"order": esperado}
+    assert _fp(banco_do_teste("g")).hashes() == {"order": esperado}
 
 
 # --- Abertura do banco e arquivo da impressão digital --------------------------------------------------------------
 
 
-def test_banco_inexistente_falha_sem_criar_arquivo(tmp_path: Path) -> None:
+def test_banco_inexistente_falha_sem_criar_o_banco(tmp_path: Path) -> None:
     with pytest.raises(ReproducaoError, match="não existe"):
-        _fp(tmp_path / "nada.duckdb")
-    assert not (tmp_path / "nada.duckdb").exists()
+        _fp(banco_do_teste("nada"))
+    assert not database_exists(banco_do_teste("nada"))
+
+
+def _estado_do_banco(db: DatabaseConfig) -> tuple[Any, ...]:
+    """Contadores de escrita do servidor para as tabelas da Gold e o conteúdo delas."""
+    con = abrir(db, read_only=True)
+    try:
+        return (fetch_all(con, "SELECT relname, n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_user_tables "
+                               "WHERE schemaname = 'gold' ORDER BY relname"),
+                fetch_all(con, "SELECT * FROM gold.fato AS f ORDER BY f"),
+                fetch_all(con, "SELECT * FROM gold.dim AS d ORDER BY d"))
+    finally:
+        con.close()
 
 
 def test_calculo_nao_altera_o_banco(tmp_path: Path) -> None:
-    path = _cria(tmp_path / "g.duckdb")
-    antes = hashlib.sha256(path.read_bytes()).hexdigest()
+    path = _cria(banco_do_teste("g"))
+    antes = _estado_do_banco(path)
     _fp(path)
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == antes
+    assert _estado_do_banco(path) == antes
+
+
+def test_calculo_usa_sessao_somente_leitura(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # a impressão digital abre o banco numa sessão somente leitura (default_transaction_read_only): nenhuma escrita
+    # é possível por ela, e ela convive com outras conexões abertas (ex.: o notebook da Gold e o dashboard)
+    path = _cria(banco_do_teste("g"))
+    chamadas: list[dict[str, Any]] = []
+    real = fp.connect
+
+    def espiao(db: DatabaseConfig, **kwargs: Any) -> Any:
+        chamadas.append(kwargs)
+        return real(db, **kwargs)
+
+    monkeypatch.setattr(fp, "connect", espiao)
+    leitor = abrir(path, read_only=True)
+    try:
+        assert set(_fp(path).hashes()) == {"dim", "fato"}
+    finally:
+        leitor.close()
+    assert chamadas and all(c.get("read_only") is True for c in chamadas)
 
 
 def test_calculo_com_o_banco_aberto_em_leitura_por_outro_leitor(tmp_path: Path) -> None:
-    # o banco é aberto em modo somente leitura: convive com outra conexão de leitura aberta (ex.: o notebook da Gold,
-    # que usa read_only=True); uma abertura para escrita seria recusada pelo DuckDB com configuração diferente
-    path = _cria(tmp_path / "g.duckdb")
-    leitor = duckdb.connect(str(path), read_only=True)
+    # o banco é aberto em sessão somente leitura e convive com outra conexão de leitura aberta (ex.: o notebook da
+    # Gold, que também abre uma sessão somente leitura)
+    path = _cria(banco_do_teste("g"))
+    leitor = abrir(path, read_only=True)
     try:
         assert set(_fp(path).hashes()) == {"dim", "fato"}
     finally:
@@ -387,9 +420,9 @@ def test_calculo_com_o_banco_aberto_em_leitura_por_outro_leitor(tmp_path: Path) 
 
 
 def test_compute_fingerprint_aceita_conexao_em_memoria() -> None:
-    con = duckdb.connect()
+    con = abrir()
     con.execute(DDL)
-    con.executemany("INSERT INTO gold.dim VALUES (?, ?)", [list(r) for r in DIM])
+    con.cursor().executemany("INSERT INTO gold.dim VALUES (%s, %s)", [list(r) for r in DIM])
     try:
         assert set(compute_fingerprint(con).hashes()) == {"dim", "fato"}
     finally:
@@ -400,20 +433,20 @@ def test_impressao_digital_gravada_pela_camada_gold(base_config: dict[str, Any],
                                                    write_config: Callable[[dict[str, Any]], Path]) -> None:
     muns = [Mun(cod(i), f"M{i}") for i in range(1, 5)]
     config = gold_config(base_config, write_config, len(muns))
-    build_silver(config.paths.warehouse, muns)
+    build_silver(config.database, muns)
 
     src.gold.run(config, RunOptions())
 
     assert config.fingerprint_file == config.paths.reports / "gold_fingerprint.json"
     doc = json.loads(config.fingerprint_file.read_text(encoding="utf-8"))
-    calculada = _fp(config.paths.warehouse)
+    calculada = _fp(config.database)
     assert list(doc) == ["hash_global", "hashes_por_tabela", "linhas_por_tabela", "fora_do_hash"]
     assert doc["hash_global"] == calculada.hash_global
     assert doc["hashes_por_tabela"] == calculada.hashes()
     assert doc["linhas_por_tabela"] == {"dim_municipio": 4, "dim_tipo_prestador_agua": 5,
                                         "fato_saneamento_mortalidade": 4}
-    assert set(doc["fora_do_hash"]) == {"duckdb_versao", "gerado_em_utc", "manifesto_bronze_sha256"}
-    assert doc["fora_do_hash"]["duckdb_versao"] == duckdb.__version__
+    assert set(doc["fora_do_hash"]) == {"postgresql_versao", "gerado_em_utc", "manifesto_bronze_sha256"}
+    assert re.match(r"^\d+(\.\d+)?\b", doc["fora_do_hash"]["postgresql_versao"])
     assert doc["fora_do_hash"]["manifesto_bronze_sha256"] is None  # Silver sintética: não há manifesto
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", doc["fora_do_hash"]["gerado_em_utc"])
 
@@ -427,7 +460,7 @@ def test_impressao_digital_registra_sha256_do_manifesto_fora_do_hash(silver_conf
     assert doc["fora_do_hash"]["manifesto_bronze_sha256"] == hashlib.sha256(manifesto.read_bytes()).hexdigest()
     # mudar o manifesto (fora do hash) não muda o hash global de uma nova gravação
     manifesto.write_bytes(manifesto.read_bytes() + b"\n")
-    fp.write_fingerprint(config, _fp(config.paths.warehouse))
+    fp.write_fingerprint(config, _fp(config.database))
     novo = json.loads(config.fingerprint_file.read_text(encoding="utf-8"))
     assert novo["hash_global"] == doc["hash_global"]
     assert novo["fora_do_hash"]["manifesto_bronze_sha256"] != doc["fora_do_hash"]["manifesto_bronze_sha256"]
@@ -437,7 +470,7 @@ def test_falha_da_gold_nao_grava_impressao_digital(base_config: dict[str, Any],
                                                    write_config: Callable[[dict[str, Any]], Path]) -> None:
     # 3 municípios na Silver, 4 esperados: validação bloqueante falha → nada de impressão digital nova
     config = gold_config(base_config, write_config, 4)
-    build_silver(config.paths.warehouse, [Mun(cod(i), f"M{i}") for i in range(1, 4)])
+    build_silver(config.database, [Mun(cod(i), f"M{i}") for i in range(1, 4)])
 
     with pytest.raises(Exception, match="municipio"):
         src.gold.run(config, RunOptions())
@@ -545,13 +578,13 @@ def test_gravar_referencia_registra_hashes_e_bronze(repro: tuple[Path, Config]) 
     entradas = manifesto if isinstance(manifesto, list) else manifesto.get("files", manifesto.get("entries"))
 
     assert config.reproducao.referencia == config.root / "lauda" / "reproducao.json"
-    assert ref["hash_global"] == impressao["hash_global"] == _fp(config.paths.warehouse).hash_global
+    assert ref["hash_global"] == impressao["hash_global"] == _fp(config.database).hash_global
     assert ref["hashes_por_tabela"] == impressao["hashes_por_tabela"]
     assert ref["bronze_sha256"] == {e["path"]: e["sha256"] for e in entradas}
     assert len(ref["bronze_sha256"]) == 11
     for relativo, sha in ref["bronze_sha256"].items():
         assert hashlib.sha256((config.paths.bronze / relativo).read_bytes()).hexdigest() == sha
-    assert set(ref["fora_do_hash"]) == {"duckdb_versao", "gerado_em_utc"}
+    assert set(ref["fora_do_hash"]) == {"postgresql_versao", "gerado_em_utc"}
 
 
 def test_gravar_referencia_sem_banco_falha(silver_config_file: Path) -> None:
@@ -575,28 +608,29 @@ def test_gravar_referencia_com_bronze_que_nao_confere_com_o_manifesto_falha(repr
 
 def test_reprodutibilidade__reproducao_identica(repro: tuple[Path, Config], monkeypatch: pytest.MonkeyPatch) -> None:
     path, config = repro
-    con = duckdb.connect(str(config.paths.warehouse))
-    con.execute("CREATE TABLE main.marcador_antigo (x INTEGER)")  # prova de que o banco foi apagado e refeito
+    con = abrir(config.database)
+    con.execute("CREATE TABLE gold.marcador_antigo (x INTEGER)")  # prova de que os esquemas foram apagados e refeitos
     con.close()
     existentes_na_reconstrucao: list[str] = []
     real = fp.run_silver_gold
 
     def espia(config_path: Path) -> int:
+        existentes_na_reconstrucao.extend(_esquemas_do_projeto(config.database))
         existentes_na_reconstrucao.extend(
-            p.name for p in (config.paths.warehouse, config.silver_report_file, config.gold_report_file,
-                             config.fingerprint_file) if p.exists())
+            p.name for p in (config.silver_report_file, config.gold_report_file, config.fingerprint_file)
+            if p.exists())
         return real(config_path)
 
     monkeypatch.setattr(fp, "run_silver_gold", espia)
 
     assert fp.main(["--reproduzir", "--config", str(path)]) == 0
-    assert existentes_na_reconstrucao == []  # banco, relatórios e impressão anterior apagados antes de reconstruir
+    assert existentes_na_reconstrucao == []  # esquemas, relatórios e impressão anterior apagados antes de reconstruir
     log = _log(config)
     assert f"Reprodução idêntica: hash global {_referencia(config)['hash_global']} igual ao de referência" in log
     assert "Bronze confere com a referência (11 arquivos)" in log
-    tabelas = duckdb.connect(str(config.paths.warehouse), read_only=True)
+    tabelas = abrir(config.database, read_only=True)
     try:
-        assert tabelas.execute("SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = 'marcador_antigo'"
+        assert tabelas.execute(catalogo("SELECT COUNT(*) FROM {tabelas} WHERE table_name = 'marcador_antigo'")
                                ).fetchone() == (0,)
     finally:
         tabelas.close()
@@ -686,8 +720,18 @@ def _proibe_reconstrucao(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _estado(config: Config) -> dict[str, Any]:
-    arquivos = (config.paths.warehouse, config.silver_report_file, config.gold_report_file, config.fingerprint_file)
-    return {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in arquivos}
+    """Arquivos gerados (sha256 e mtime) e a identidade das tabelas da Gold e da Silver (OIDs mudam se recriadas)."""
+    arquivos = (config.silver_report_file, config.gold_report_file, config.fingerprint_file)
+    estado: dict[str, Any] = {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+                              for p in arquivos}
+    con = abrir(config.database, read_only=True)
+    try:
+        estado["tabelas"] = fetch_all(con, "SELECT n.nspname, c.relname, c.oid::BIGINT FROM pg_class c "
+                                           "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                                           "WHERE n.nspname IN ('silver', 'gold') AND c.relkind = 'r' ORDER BY 1, 2")
+    finally:
+        con.close()
+    return estado
 
 
 @pytest.mark.parametrize("modo", ["byte_alterado", "arquivo_ausente", "sha_da_referencia_alterado"])
@@ -805,7 +849,7 @@ def test_falha_ao_calcular_a_impressao_digital_apos_reconstruir(repro: tuple[Pat
     def falha(_: Path) -> GoldFingerprint:
         raise FingerprintError("Tabela gold.x não tem PRIMARY KEY")
 
-    monkeypatch.setattr(fp, "fingerprint_of_warehouse", falha)
+    monkeypatch.setattr(fp, "fingerprint_of_database", falha)
 
     assert fp.main(["--reproduzir", "--config", str(path)]) == 1
     assert "FingerprintError: Tabela gold.x não tem PRIMARY KEY" in _log(config)
@@ -820,7 +864,7 @@ def test_reconstrucao_com_codigo_diferente_de_zero_nao_compara(repro: tuple[Path
     def nao_chamar(_: Path) -> GoldFingerprint:
         raise AssertionError("não devia comparar")
 
-    monkeypatch.setattr(fp, "fingerprint_of_warehouse", nao_chamar)
+    monkeypatch.setattr(fp, "fingerprint_of_database", nao_chamar)
 
     assert fp.main(["--reproduzir", "--config", str(path)]) == 1
     assert "(código 3)" in _log(config)
@@ -858,18 +902,35 @@ def test_cli_config_invalida_sai_com_1(tmp_path: Path, caplog: pytest.LogCapture
     assert "Configuração inválida" in caplog.text
 
 
-def test_reset_outputs_remove_so_os_arquivos_da_reproducao(repro: tuple[Path, Config]) -> None:
+def _esquemas_do_projeto(db: DatabaseConfig) -> list[str]:
+    """Esquemas `silver`/`gold` existentes no banco (vazio se o banco não existir)."""
+    if not database_exists(db):
+        return []
+    con = abrir(db, read_only=True)
+    try:
+        return [r[0] for r in fetch_all(con, "SELECT nspname FROM pg_namespace WHERE nspname IN ('silver', 'gold') "
+                                             "ORDER BY 1")]
+    finally:
+        con.close()
+
+
+def test_reset_outputs_remove_so_os_arquivos_e_esquemas_da_reproducao(repro: tuple[Path, Config]) -> None:
     _, config = repro
-    wal = config.paths.warehouse.with_name(config.paths.warehouse.name + ".wal")
-    wal.write_bytes(b"wal")
     (config.paths.reports / "outro.json").write_text("{}", encoding="utf-8")
+    con = abrir(config.database)
+    con.execute("CREATE TABLE public.outra_tabela (x INTEGER)")  # fora dos esquemas do projeto: preservada
+    con.close()
+    assert _esquemas_do_projeto(config.database) == ["gold", "silver"]
 
     removidos = fp.reset_outputs(config)
 
     assert sorted(p.name for p in removidos) == sorted(
-        ["warehouse.duckdb", "warehouse.duckdb.wal", "silver_qualidade.json", "gold_qualidade.json",
-         "gold_fingerprint.json"])
+        ["silver_qualidade.json", "gold_qualidade.json", "gold_fingerprint.json"])
     assert not any(p.exists() for p in removidos)
+    assert _esquemas_do_projeto(config.database) == []
+    con = abrir(config.database, read_only=True)
+    assert fetch_all(con, "SELECT to_regclass('public.outra_tabela') IS NOT NULL") == [(True,)]
+    con.close()
     assert (config.paths.reports / "outro.json").exists() and (config.paths.bronze / "manifest.json").exists()
     assert fp.reset_outputs(config) == []  # idempotente
 

@@ -19,7 +19,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
 
 import src.silver
@@ -28,10 +27,11 @@ from src.silver.load import SILVER_TABLES, apply_schema
 from src.silver.quality import SilverQualityError
 from src.silver.readers import malha
 from src.silver.readers.malha import MalhaFormatError, canonical_json, read_malha
-from src.utils.db import fetch_all
+from src.utils.db import Connection, database_exists, fetch_all
 from src.utils.run_options import RunOptions
 from tests.conftest import PROJECT_ROOT
 from tests.silver_support import MINI_MUNICIPIOS, malha_bytes, mini_geometry, populate_silver_bronze
+from tests.db_support import ConstraintError, abrir, catalogo
 
 NOMES: dict[str, str] = dict(MINI_MUNICIPIOS)
 MARABA: str = "1504208"
@@ -377,7 +377,7 @@ def _run(config: Config) -> None:
 
 
 def _q(config: Config, sql: str) -> list[tuple[Any, ...]]:
-    con = duckdb.connect(str(config.paths.warehouse), read_only=True)
+    con = abrir(config.database, read_only=True)
     try:
         return fetch_all(con, sql)
     finally:
@@ -385,7 +385,7 @@ def _q(config: Config, sql: str) -> list[tuple[Any, ...]]:
 
 
 def _dump(config: Config) -> dict[str, list[tuple[Any, ...]]]:
-    return {t: _q(config, f"SELECT * FROM silver.{t} ORDER BY ALL") for t in SILVER_TABLES}
+    return {t: _q(config, f"SELECT * FROM silver.{t} AS t ORDER BY t") for t in SILVER_TABLES}
 
 
 def _report(config: Config) -> dict[str, Any]:
@@ -463,7 +463,7 @@ def test_municipio_sem_geometria_na_primeira_execucao_nao_deixa_esquema(config: 
     with pytest.raises(SilverQualityError, match="1500107"):
         _run(config)
 
-    assert _q(config, "SELECT COUNT(*) FROM duckdb_tables() WHERE schema_name = 'silver'") == [(0,)]
+    assert _q(config, catalogo("SELECT COUNT(*) FROM {tabelas} WHERE schema_name = 'silver'")) == [(0,)]
     v = next(v for v in _report(config)["validacoes"] if v["nome"] == "geometria_uma_por_municipio")
     assert v["detalhe"]["sem_geometria"] == ["1500107"] and v["detalhe"]["geometrias_gravadas"] == 2
 
@@ -518,7 +518,7 @@ def test_modelo_silver__malha_acima_do_teto__ponta_a_ponta(write_config: Callabl
 
     assert REL_MALHA in str(info.value) and "max_bytes" in str(info.value)
     assert decodificacoes == []
-    assert not cfg.paths.warehouse.exists()
+    assert not database_exists(cfg.database)
 
 
 def test_modelo_silver__serializacao_canonica__duas_execucoes(config: Config) -> None:
@@ -553,45 +553,45 @@ def test_serializacao_canonica_com_bronze_reformatada(config: Config) -> None:
 
 
 @pytest.fixture
-def con() -> duckdb.DuckDBPyConnection:
-    c = duckdb.connect()
+def con() -> Connection:
+    c = abrir()
     apply_schema(c)
     c.execute("INSERT INTO silver.municipio VALUES ('1500107', 'Abaetetuba')")
     yield c
     c.close()
 
 
-def test_geometria_fk_orfa_rejeitada(con: duckdb.DuckDBPyConnection) -> None:
-    with pytest.raises(duckdb.ConstraintException, match="1599999"):
+def test_geometria_fk_orfa_rejeitada(con: Connection) -> None:
+    with pytest.raises(ConstraintError, match="1599999"):
         con.execute("INSERT INTO silver.municipio_geometria VALUES ('1599999', '{}')")
     con.execute("INSERT INTO silver.municipio_geometria VALUES ('1500107', '{}')")  # controle: FK válida entra
 
 
-def test_geometria_pk_duplicada_rejeitada(con: duckdb.DuckDBPyConnection) -> None:
+def test_geometria_pk_duplicada_rejeitada(con: Connection) -> None:
     con.execute("INSERT INTO silver.municipio_geometria VALUES ('1500107', '{}')")
-    with pytest.raises(duckdb.ConstraintException):
+    with pytest.raises(ConstraintError):
         con.execute("INSERT INTO silver.municipio_geometria VALUES ('1500107', '{\"type\":\"Polygon\"}')")
 
 
 @pytest.mark.parametrize("valores", [("1500107", None), (None, "{}")], ids=["geometria_null", "codigo_null"])
-def test_geometria_not_null(con: duckdb.DuckDBPyConnection, valores: tuple[Any, Any]) -> None:
-    with pytest.raises(duckdb.ConstraintException):
-        con.execute("INSERT INTO silver.municipio_geometria VALUES (?, ?)", list(valores))
+def test_geometria_not_null(con: Connection, valores: tuple[Any, Any]) -> None:
+    with pytest.raises(ConstraintError):
+        con.execute("INSERT INTO silver.municipio_geometria VALUES (%s, %s)", list(valores))
 
 
-def test_catalogo_municipio_geometria_pk_fk_indice_e_tipos(con: duckdb.DuckDBPyConnection) -> None:
-    restricoes = fetch_all(con, """
+def test_catalogo_municipio_geometria_pk_fk_indice_e_tipos(con: Connection) -> None:
+    restricoes = fetch_all(con, catalogo("""
         SELECT constraint_type, constraint_column_names, referenced_table, referenced_column_names
-        FROM duckdb_constraints() WHERE schema_name = 'silver' AND table_name = 'municipio_geometria'
+        FROM {restricoes} WHERE schema_name = 'silver' AND table_name = 'municipio_geometria'
           AND constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY') ORDER BY 1
-    """)
+    """))
     assert restricoes == [("FOREIGN KEY", ["cod_municipio"], "municipio", ["cod_municipio"]),
                           ("PRIMARY KEY", ["cod_municipio"], None, [])]
-    indices = fetch_all(con, "SELECT expressions FROM duckdb_indexes() WHERE schema_name = 'silver' "
-                             "AND table_name = 'municipio_geometria'")
+    indices = fetch_all(con, catalogo("SELECT expressions FROM {indices} WHERE schema_name = 'silver' "
+                             "AND table_name = 'municipio_geometria'"))
     assert indices == [("[cod_municipio]",)]
-    tipos = fetch_all(con, "SELECT column_name, data_type, is_nullable FROM duckdb_columns() WHERE schema_name = "
-                           "'silver' AND table_name = 'municipio_geometria' ORDER BY column_index")
+    tipos = fetch_all(con, catalogo("SELECT column_name, data_type, is_nullable FROM {colunas} WHERE schema_name = "
+                           "'silver' AND table_name = 'municipio_geometria' ORDER BY column_index"))
     assert tipos == [("cod_municipio", "VARCHAR", False), ("geometria_geojson", "VARCHAR", False)]
     assert len(SILVER_TABLES) == 13 and "municipio_geometria" in SILVER_TABLES
     assert SILVER_TABLES.index("municipio") < SILVER_TABLES.index("municipio_geometria")

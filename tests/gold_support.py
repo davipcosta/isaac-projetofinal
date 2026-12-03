@@ -1,4 +1,4 @@
-"""Apoio aos testes da Gold: uma Silver sintética gravada **direto** no DuckDB (sem passar pela Bronze).
+"""Apoio aos testes da Gold: uma Silver sintética gravada **direto** no PostgreSQL (sem passar pela Bronze).
 
 A Gold só lê o esquema `silver`; para testar as regras dela com controle total (NV = 0, natureza não mapeada,
 sociedade de economia mista que não é a COSANPA, empates exatos na fronteira dos quartis, 144 municípios...), os
@@ -14,11 +14,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import duckdb
-
-from src.config import Config, load_config
+from src.config import Config, DatabaseConfig, load_config
 from src.silver.load import apply_schema as apply_silver_schema
-from src.utils.db import execute, fetch_all
+from src.utils.db import Connection, execute, fetch_all
+from tests.db_support import abrir
 
 COSANPA: tuple[str, str | None, str] = ("Companhia de Saneamento do Pará", "COSANPA", "Sociedade de economia mista")
 """(nome, sigla, natureza) da COSANPA."""
@@ -66,45 +65,44 @@ def cod(i: int) -> str:
     return f"15{10000 + i:05d}"
 
 
-def build_silver(path: Path, muns: Sequence[Mun]) -> None:
-    """Cria (ou recria) o esquema `silver` em `path` com os municípios dados, aplicando o DDL real da Silver."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(path))
+def build_silver(db: DatabaseConfig, muns: Sequence[Mun]) -> None:
+    """Cria (ou recria) o esquema `silver` no banco `db` (criado se faltar) com os municípios dados (DDL real)."""
+    con = abrir(db)
     try:
         apply_silver_schema(con)
         _dimensions(con)
         naturezas = sorted({nat for m in muns for _, _, nat in m.prestadores})
         for i, natureza in enumerate(naturezas, start=1):
-            con.execute("INSERT INTO silver.natureza_juridica VALUES (?, ?)", [i, natureza])
+            con.execute("INSERT INTO silver.natureza_juridica VALUES (%s, %s)", [i, natureza])
         id_natureza = {n: i for i, n in enumerate(naturezas, start=1)}
         prestadores: dict[tuple[str, str | None], int] = {}
         for m in muns:
-            con.execute("INSERT INTO silver.municipio VALUES (?, ?)", [m.cod, m.nome])
-            con.execute("INSERT INTO silver.municipio_geometria VALUES (?, ?)", [m.cod, GEOMETRIA_PADRAO])
+            con.execute("INSERT INTO silver.municipio VALUES (%s, %s)", [m.cod, m.nome])
+            con.execute("INSERT INTO silver.municipio_geometria VALUES (%s, %s)", [m.cod, GEOMETRIA_PADRAO])
             for forma, n in m.agua.items():
-                con.execute("INSERT INTO silver.censo_domicilio_agua VALUES (?, ?, ?)", [m.cod, forma, n])
+                con.execute("INSERT INTO silver.censo_domicilio_agua VALUES (%s, %s, %s)", [m.cod, forma, n])
             for tipo, n in m.esgoto.items():
-                con.execute("INSERT INTO silver.censo_domicilio_esgoto VALUES (?, ?, ?)", [m.cod, tipo, n])
+                con.execute("INSERT INTO silver.censo_domicilio_esgoto VALUES (%s, %s, %s)", [m.cod, tipo, n])
             if m.nv is not None:
                 for ano, n in zip(ANOS, m.nv, strict=True):
-                    con.execute("INSERT INTO silver.nascido_vivo VALUES (?, ?, ?)", [m.cod, ano, n])
+                    con.execute("INSERT INTO silver.nascido_vivo VALUES (%s, %s, %s)", [m.cod, ano, n])
             for faixa, valores in ((FAIXA_PRECOCE, m.precoce), (FAIXA_TARDIO, m.tardio), (FAIXA_POS, m.pos)):
                 if valores is not None:
                     for ano, n in zip(ANOS, valores, strict=True):
-                        con.execute("INSERT INTO silver.obito_infantil VALUES (?, ?, ?, ?)", [m.cod, ano, faixa, n])
+                        con.execute("INSERT INTO silver.obito_infantil VALUES (%s, %s, %s, %s)", [m.cod, ano, faixa, n])
             for nome, sigla, natureza in m.prestadores:
                 sede = m.cod if natureza in NATUREZAS_LOCAIS else None
                 key = (nome, sede)
                 if key not in prestadores:
                     prestadores[key] = len(prestadores) + 1
-                    con.execute("INSERT INTO silver.prestador_agua VALUES (?, ?, ?, ?, ?)",
+                    con.execute("INSERT INTO silver.prestador_agua VALUES (%s, %s, %s, %s, %s)",
                                 [prestadores[key], nome, sigla, id_natureza[natureza], sede])
-                con.execute("INSERT INTO silver.municipio_prestador_agua VALUES (?, ?, 2023)", [m.cod, prestadores[key]])
+                con.execute("INSERT INTO silver.municipio_prestador_agua VALUES (%s, %s, 2023)", [m.cod, prestadores[key]])
     finally:
         con.close()
 
 
-def _dimensions(con: duckdb.DuckDBPyConnection) -> None:
+def _dimensions(con: Connection) -> None:
     execute(con, f"""
         INSERT INTO silver.forma_abastecimento_agua VALUES
             ({AGUA_REDE}, 'Rede geral como forma principal', true),
@@ -137,29 +135,29 @@ def gold_config(base_config: dict[str, Any], write_config: Callable[[dict[str, A
 GOLD_TABLES: tuple[str, ...] = ("dim_municipio", "dim_tipo_prestador_agua", "fato_saneamento_mortalidade")
 
 
-def dump_gold(path: Path) -> dict[str, list[tuple[Any, ...]]]:
+def dump_gold(db: DatabaseConfig) -> dict[str, list[tuple[Any, ...]]]:
     """Conteúdo ordenado das 3 tabelas da Gold (para comparar execuções)."""
-    con = duckdb.connect(str(path), read_only=True)
+    con = abrir(db, read_only=True)
     try:
-        return {t: fetch_all(con, f"SELECT * FROM gold.{t} ORDER BY ALL") for t in GOLD_TABLES}
+        return {t: fetch_all(con, f"SELECT * FROM gold.{t} AS t ORDER BY t") for t in GOLD_TABLES}
     finally:
         con.close()
 
 
-def fato(path: Path) -> dict[str, dict[str, Any]]:
+def fato(db: DatabaseConfig) -> dict[str, dict[str, Any]]:
     """Linhas do fato por código de município."""
-    con = duckdb.connect(str(path), read_only=True)
+    con = abrir(db, read_only=True)
     try:
         cursor = con.execute("SELECT * FROM gold.fato_saneamento_mortalidade ORDER BY cod_municipio")
-        names = [c[0] for c in cursor.description]
+        names = [c.name for c in cursor.description or ()]
         return {row[0]: dict(zip(names, row, strict=True)) for row in cursor.fetchall()}
     finally:
         con.close()
 
 
-def query(path: Path, sql: str) -> list[tuple[Any, ...]]:
+def query(db: DatabaseConfig, sql: str) -> list[tuple[Any, ...]]:
     """Consulta somente leitura."""
-    con = duckdb.connect(str(path), read_only=True)
+    con = abrir(db, read_only=True)
     try:
         return fetch_all(con, sql)
     finally:

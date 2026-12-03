@@ -1,4 +1,4 @@
-"""DDL da Gold (`src/gold/schema.sql`) aplicado num DuckDB em memória: catálogo, tipos, restrições em ação e
+"""DDL da Gold (`src/gold/schema.sql`) aplicado num banco PostgreSQL temporário: catálogo, tipos, restrições em ação e
 dicionário (`COMMENT ON COLUMN` × `lauda/04_modelagem_dados.md`).
 
 Cenários da spec `openspec/changes/agregacao-gold/specs/camada-gold/spec.md`: "Tabelas da Gold" e "Dicionário com
@@ -11,12 +11,12 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
-import duckdb
 import pytest
 
 from src.gold.load import SCHEMA_FILE, apply_schema
-from src.utils.db import execute, fetch_all, fetch_dicts
+from src.utils.db import Connection, DatabaseError, execute, fetch_all, fetch_dicts
 from tests.conftest import PROJECT_ROOT
+from tests.db_support import ConstraintError, abrir, catalogo
 
 TABELAS = {"dim_municipio", "dim_tipo_prestador_agua", "fato_saneamento_mortalidade"}
 
@@ -48,8 +48,8 @@ FATO_OK: dict[str, Any] = {
 
 
 @pytest.fixture
-def con() -> Iterator[duckdb.DuckDBPyConnection]:
-    connection = duckdb.connect()
+def con() -> Iterator[Connection]:
+    connection = abrir()
     apply_schema(connection)
     execute(connection, """
         INSERT INTO gold.dim_municipio VALUES ('1500107', 'Abaetetuba', '{}'), ('1501782', 'Breu Branco', '{}');
@@ -59,10 +59,10 @@ def con() -> Iterator[duckdb.DuckDBPyConnection]:
     connection.close()
 
 
-def _insert_fato(con: duckdb.DuckDBPyConnection, **changes: Any) -> None:
+def _insert_fato(con: Connection, **changes: Any) -> None:
     row = {**FATO_OK, **changes}
     cols = ", ".join(row)
-    marks = ", ".join("?" for _ in row)
+    marks = ", ".join("%s" for _ in row)
     con.execute(f"INSERT INTO gold.fato_saneamento_mortalidade ({cols}) VALUES ({marks})", list(row.values()))
 
 
@@ -70,14 +70,14 @@ def _insert_fato(con: duckdb.DuckDBPyConnection, **changes: Any) -> None:
 
 
 def test_agregacao_gold__tabelas_da_gold__exatamente_tres_tabelas_e_colunas_do_design(
-    con: duckdb.DuckDBPyConnection,
+    con: Connection,
 ) -> None:
-    tabelas = {r[0] for r in fetch_all(con, "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'gold'")}
-    colunas = fetch_dicts(con, """
-        SELECT table_name, column_name, data_type, is_nullable FROM duckdb_columns()
+    tabelas = {r[0] for r in fetch_all(con, catalogo("SELECT table_name FROM {tabelas} WHERE schema_name = 'gold'"))}
+    colunas = fetch_dicts(con, catalogo("""
+        SELECT table_name, column_name, data_type, is_nullable FROM {colunas}
         WHERE schema_name = 'gold' ORDER BY table_name, column_index
-    """)
-    views = fetch_all(con, "SELECT view_name FROM duckdb_views() WHERE schema_name = 'gold'")
+    """))
+    views = fetch_all(con, "SELECT table_name FROM information_schema.views WHERE table_schema = 'gold'")
 
     assert tabelas == TABELAS
     assert views == []
@@ -90,11 +90,11 @@ def test_agregacao_gold__tabelas_da_gold__exatamente_tres_tabelas_e_colunas_do_d
     assert ordem == list(COLUNAS["fato_saneamento_mortalidade"])
 
 
-def test_agregacao_gold__tabelas_da_gold__pk_em_cada_tabela_e_duas_fks(con: duckdb.DuckDBPyConnection) -> None:
-    restricoes = fetch_dicts(con, """
+def test_agregacao_gold__tabelas_da_gold__pk_em_cada_tabela_e_duas_fks(con: Connection) -> None:
+    restricoes = fetch_dicts(con, catalogo("""
         SELECT table_name, constraint_type, constraint_column_names AS cols, referenced_table, referenced_column_names AS ref
-        FROM duckdb_constraints() WHERE schema_name = 'gold'
-    """)
+        FROM {restricoes} WHERE schema_name = 'gold'
+    """))
     pks = {r["table_name"]: list(r["cols"]) for r in restricoes if r["constraint_type"] == "PRIMARY KEY"}
     fks = sorted((r["table_name"], tuple(r["cols"]), r["referenced_table"], tuple(r["ref"]))
                  for r in restricoes if r["constraint_type"] == "FOREIGN KEY")
@@ -109,9 +109,9 @@ def test_agregacao_gold__tabelas_da_gold__pk_em_cada_tabela_e_duas_fks(con: duck
     assert ("dim_tipo_prestador_agua", ("descricao",)) in uniques
 
 
-def test_agregacao_gold__tabelas_da_gold__indice_explicito_em_cada_fk_do_fato(con: duckdb.DuckDBPyConnection) -> None:
-    indices = fetch_dicts(con, "SELECT index_name, table_name, expressions, is_unique FROM duckdb_indexes() "
-                               "WHERE schema_name = 'gold' ORDER BY index_name")
+def test_agregacao_gold__tabelas_da_gold__indice_explicito_em_cada_fk_do_fato(con: Connection) -> None:
+    indices = fetch_dicts(con, catalogo("SELECT index_name, table_name, expressions, is_unique FROM {indices} "
+                               "WHERE schema_name = 'gold' ORDER BY index_name"))
     por_coluna = {(i["table_name"], re.sub(r"[\[\]'\"\s]", "", str(i["expressions"]))): i for i in indices}
 
     assert ("fato_saneamento_mortalidade", "cod_municipio") in por_coluna
@@ -133,7 +133,7 @@ def test_schema_sql_declara_varchar_7_e_decimais_do_design() -> None:
     assert "silver." not in sql  # o DDL da Gold não toca a Silver
 
 
-def test_reaplicar_o_ddl_recria_o_esquema_vazio(con: duckdb.DuckDBPyConnection) -> None:
+def test_reaplicar_o_ddl_recria_o_esquema_vazio(con: Connection) -> None:
     _insert_fato(con)
     apply_schema(con)
 
@@ -144,7 +144,7 @@ def test_reaplicar_o_ddl_recria_o_esquema_vazio(con: duckdb.DuckDBPyConnection) 
 # --- Integridade referencial e CHECKs em ação -------------------------------------------------------------------
 
 
-def test_linha_valida_e_aceita(con: duckdb.DuckDBPyConnection) -> None:
+def test_linha_valida_e_aceita(con: Connection) -> None:
     _insert_fato(con)
     _insert_fato(con, cod_municipio="1501782", id_tipo_prestador=5, tx_mort_neonatal_precoce=None,
                  pct_dom_sem_rede_agua=100, pct_dom_esgoto_precario=0)
@@ -152,8 +152,8 @@ def test_linha_valida_e_aceita(con: duckdb.DuckDBPyConnection) -> None:
     assert fetch_all(con, "SELECT COUNT(*) FROM gold.fato_saneamento_mortalidade") == [(2,)]
 
 
-def test_fk_orfa_de_municipio_rejeitada_e_aceita_depois_de_existir(con: duckdb.DuckDBPyConnection) -> None:
-    with pytest.raises(duckdb.ConstraintException, match="foreign key"):
+def test_fk_orfa_de_municipio_rejeitada_e_aceita_depois_de_existir(con: Connection) -> None:
+    with pytest.raises(ConstraintError, match="foreign key"):
         _insert_fato(con, cod_municipio="1599999")
     con.execute("INSERT INTO gold.dim_municipio VALUES ('1599999', 'Inexistente', '{}')")
     _insert_fato(con, cod_municipio="1599999")  # a recusa foi a FK, não outra regra
@@ -161,36 +161,36 @@ def test_fk_orfa_de_municipio_rejeitada_e_aceita_depois_de_existir(con: duckdb.D
     assert fetch_all(con, "SELECT COUNT(*) FROM gold.fato_saneamento_mortalidade") == [(1,)]
 
 
-def test_fk_orfa_de_tipo_prestador_rejeitada(con: duckdb.DuckDBPyConnection) -> None:
-    with pytest.raises(duckdb.ConstraintException, match="foreign key"):
+def test_fk_orfa_de_tipo_prestador_rejeitada(con: Connection) -> None:
+    with pytest.raises(ConstraintError, match="foreign key"):
         _insert_fato(con, id_tipo_prestador=3)  # 3 está no CHECK mas não existe na dimensão
 
 
-def test_pk_duplicada_rejeitada(con: duckdb.DuckDBPyConnection) -> None:
+def test_pk_duplicada_rejeitada(con: Connection) -> None:
     _insert_fato(con)
-    with pytest.raises(duckdb.ConstraintException):
+    with pytest.raises(ConstraintError):
         _insert_fato(con, id_tipo_prestador=5)
-    with pytest.raises(duckdb.ConstraintException):
+    with pytest.raises(ConstraintError):
         con.execute("INSERT INTO gold.dim_municipio VALUES ('1500107', 'Outro nome', '{}')")
-    with pytest.raises(duckdb.ConstraintException):
+    with pytest.raises(ConstraintError):
         con.execute("INSERT INTO gold.dim_tipo_prestador_agua VALUES (1, 'Outro rótulo')")
 
 
-def test_descricao_do_grupo_unica(con: duckdb.DuckDBPyConnection) -> None:
-    with pytest.raises(duckdb.ConstraintException):
+def test_descricao_do_grupo_unica(con: Connection) -> None:
+    with pytest.raises(ConstraintError):
         con.execute("INSERT INTO gold.dim_tipo_prestador_agua VALUES (2, 'Grupo 1')")
 
 
 @pytest.mark.parametrize("codigo", ["1600000", "150010", "15001070", "15OO107", " 1500107", "1500107 ", "2500107"])
-def test_check_do_codigo_do_municipio(con: duckdb.DuckDBPyConnection, codigo: str) -> None:
-    with pytest.raises(duckdb.Error):
-        con.execute("INSERT INTO gold.dim_municipio VALUES (?, 'X', '{}')", [codigo])
+def test_check_do_codigo_do_municipio(con: Connection, codigo: str) -> None:
+    with pytest.raises(DatabaseError):
+        con.execute("INSERT INTO gold.dim_municipio VALUES (%s, 'X', '{}')", [codigo])
 
 
 @pytest.mark.parametrize("id_grupo", [0, 6, -1])
-def test_check_do_id_do_grupo(con: duckdb.DuckDBPyConnection, id_grupo: int) -> None:
-    with pytest.raises(duckdb.ConstraintException):
-        con.execute("INSERT INTO gold.dim_tipo_prestador_agua VALUES (?, 'Novo')", [id_grupo])
+def test_check_do_id_do_grupo(con: Connection, id_grupo: int) -> None:
+    with pytest.raises(ConstraintError):
+        con.execute("INSERT INTO gold.dim_tipo_prestador_agua VALUES (%s, 'Novo')", [id_grupo])
 
 
 @pytest.mark.parametrize(("coluna", "valor"), [
@@ -201,23 +201,23 @@ def test_check_do_id_do_grupo(con: duckdb.DuckDBPyConnection, id_grupo: int) -> 
     ("nascidos_vivos", -1), ("obitos_neonatal_precoce", -1), ("obitos_pos_neonatal", -1),
     ("tx_mort_neonatal_precoce", -0.01), ("tx_mort_pos_neonatal", -0.01),
 ])
-def test_check_das_colunas_do_fato(con: duckdb.DuckDBPyConnection, coluna: str, valor: float) -> None:
-    with pytest.raises(duckdb.ConstraintException, match="CHECK"):
+def test_check_das_colunas_do_fato(con: Connection, coluna: str, valor: float) -> None:
+    with pytest.raises(ConstraintError, match="check constraint"):
         _insert_fato(con, **{coluna: valor})
 
 
 @pytest.mark.parametrize("coluna", [c for c, (_, nulo) in COLUNAS["fato_saneamento_mortalidade"].items() if not nulo])
-def test_not_null_do_fato(con: duckdb.DuckDBPyConnection, coluna: str) -> None:
-    with pytest.raises(duckdb.ConstraintException, match="NOT NULL"):
+def test_not_null_do_fato(con: Connection, coluna: str) -> None:
+    with pytest.raises(ConstraintError, match="not-null constraint"):
         _insert_fato(con, **{coluna: None})
 
 
-def test_decimal_guarda_duas_casas_exatas(con: duckdb.DuckDBPyConnection) -> None:
+def test_decimal_guarda_duas_casas_exatas(con: Connection) -> None:
     _insert_fato(con, pct_dom_sem_rede_agua=99.99, tx_mort_pos_neonatal=99999.99)
 
     assert fetch_all(con, "SELECT CAST(pct_dom_sem_rede_agua AS VARCHAR), CAST(tx_mort_pos_neonatal AS VARCHAR) "
                           "FROM gold.fato_saneamento_mortalidade") == [("99.99", "99999.99")]
-    with pytest.raises(duckdb.Error):
+    with pytest.raises(DatabaseError):
         _insert_fato(con, cod_municipio="1501782", tx_mort_pos_neonatal=100000)  # estoura DECIMAL(7,2)
 
 
@@ -236,10 +236,10 @@ def _dicionario_lauda() -> dict[tuple[str, str], dict[str, str]]:
     return linhas
 
 
-def test_agregacao_gold__dicionario_com_fonte_unica(con: duckdb.DuckDBPyConnection) -> None:
-    comentarios = {(r[0], r[1]): r[2] for r in fetch_all(con, """
-        SELECT table_name, column_name, comment FROM duckdb_columns() WHERE schema_name = 'gold'
-    """)}
+def test_agregacao_gold__dicionario_com_fonte_unica(con: Connection) -> None:
+    comentarios = {(r[0], r[1]): r[2] for r in fetch_all(con, catalogo("""
+        SELECT table_name, column_name, comment FROM {colunas} WHERE schema_name = 'gold'
+    """))}
     lauda = _dicionario_lauda()
 
     assert len(comentarios) == 16
@@ -259,8 +259,8 @@ def test_dicionario_da_lauda_tem_os_tipos_do_ddl() -> None:
         assert lauda[chave]["tipo"] == esperado, chave
 
 
-def test_tabelas_tem_comentario(con: duckdb.DuckDBPyConnection) -> None:
-    comentarios = dict(fetch_all(con, "SELECT table_name, comment FROM duckdb_tables() WHERE schema_name = 'gold'"))
+def test_tabelas_tem_comentario(con: Connection) -> None:
+    comentarios = dict(fetch_all(con, catalogo("SELECT table_name, comment FROM {tabelas} WHERE schema_name = 'gold'")))
 
     assert set(comentarios) == TABELAS
     assert all(c and c.strip() for c in comentarios.values())
@@ -307,15 +307,15 @@ def test_silver_e_gold_importam_de_src_utils_db() -> None:
 
 
 def test_utils_db_consome_o_resultado() -> None:
-    con = duckdb.connect()
+    con = abrir()
     try:
         execute(con, "CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1), (2)")
-        assert fetch_dicts(con, "SELECT x FROM t WHERE x > $m ORDER BY x", {"m": 0}) == [{"x": 1}, {"x": 2}]
+        assert fetch_dicts(con, "SELECT x FROM t WHERE x > %(m)s ORDER BY x", {"m": 0}) == [{"x": 1}, {"x": 2}]
         from src.utils.db import fetch_frame, scalar
         assert scalar(con, "SELECT COUNT(*) FROM t") == 2
         assert scalar(con, "SELECT x FROM t WHERE x > 5") is None
         assert fetch_frame(con, "SELECT x FROM t ORDER BY x")["x"].tolist() == [1, 2]
-        execute(con, "INSERT INTO t VALUES (?)", [3])  # a conexão não ficou ocupada pelos resultados anteriores
+        execute(con, "INSERT INTO t VALUES (%s)", [3])  # a conexão não ficou ocupada pelos resultados anteriores
         assert fetch_all(con, "SELECT SUM(x) FROM t") == [(6,)]
     finally:
         con.close()

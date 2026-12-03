@@ -4,14 +4,14 @@
 -- natureza_juridica, prestador_agua. Fatos: censo_domicilio_agua, censo_domicilio_esgoto, obito_infantil,
 -- nascido_vivo, municipio_prestador_agua, sinisa_atendimento_agua. Atributo 1:1 com fonte própria (change
 -- dashboard-streamlit): municipio_geometria.
--- Toda coluna de FK tem um CREATE INDEX explícito (duckdb_indexes() só lista índices criados assim).
+-- Toda coluna de FK tem um CREATE INDEX explícito (o PostgreSQL não indexa FKs sozinho; pg_indexes lista os índices).
 
 DROP SCHEMA IF EXISTS silver CASCADE;
 CREATE SCHEMA silver;
 
 -- Municípios do Pará (API de Localidades do IBGE). Única fonte dos nomes.
 CREATE TABLE silver.municipio (
-    cod_municipio  VARCHAR(7) NOT NULL CHECK (regexp_full_match(cod_municipio, '15[0-9]{5}')),
+    cod_municipio  VARCHAR(7) NOT NULL CHECK (cod_municipio ~ '^15[0-9]{5}$'),
     nome_municipio VARCHAR    NOT NULL,
     PRIMARY KEY (cod_municipio)
 );

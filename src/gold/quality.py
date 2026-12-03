@@ -15,11 +15,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import duckdb
 
 from src.config import REGRA_NATUREZA, GoldConfig
 from src.gold.load import COMPONENTE_NEONATAL_PRECOCE, COMPONENTE_POS_NEONATAL, FATO, GOLD_TABLES
-from src.utils.db import fetch_all, fetch_dicts, scalar
+from src.utils.db import Connection, fetch_all, fetch_dicts, scalar
 from src.utils.quality import BLOQUEANTE, STATUS_FALHOU, STATUS_OK, CheckResult, failure_summary
 
 logger = logging.getLogger(__name__)
@@ -63,7 +62,7 @@ class GoldContext:
     gold: GoldConfig
 
 
-CheckFunction = Callable[[duckdb.DuckDBPyConnection, GoldContext], tuple[bool, dict[str, Any]]]
+CheckFunction = Callable[[Connection, GoldContext], tuple[bool, dict[str, Any]]]
 
 
 @dataclass(frozen=True)
@@ -75,7 +74,7 @@ class GoldCheck:
     funcao: CheckFunction
 
 
-def run_checks(con: duckdb.DuckDBPyConnection, context: GoldContext) -> list[CheckResult]:
+def run_checks(con: Connection, context: GoldContext) -> list[CheckResult]:
     """Executa todas as validações de `CHECKS`, na ordem declarada.
 
     Args:
@@ -94,29 +93,31 @@ def run_checks(con: duckdb.DuckDBPyConnection, context: GoldContext) -> list[Che
     return results
 
 
-def table_counts(con: duckdb.DuckDBPyConnection) -> dict[str, int]:
+def table_counts(con: Connection) -> dict[str, int]:
     """Número de linhas de cada tabela da Gold, na ordem de `GOLD_TABLES`."""
     return {table: int(scalar(con, f"SELECT COUNT(*) FROM gold.{table}")) for table in GOLD_TABLES}
 
 
-def municipios_por_grupo(con: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
+def municipios_por_grupo(con: Connection) -> list[dict[str, Any]]:
     """Municípios por grupo de prestador (todos os grupos da dimensão, inclusive os vazios), na ordem do id."""
     return fetch_dicts(con, f"""
         SELECT d.id_tipo_prestador, d.descricao, COUNT(f.cod_municipio) AS municipios
         FROM gold.dim_tipo_prestador_agua AS d LEFT JOIN gold.{FATO} AS f USING (id_tipo_prestador)
-        GROUP BY ALL ORDER BY d.id_tipo_prestador
+        GROUP BY d.id_tipo_prestador, d.descricao ORDER BY d.id_tipo_prestador
     """)
 
 
-def uf_summary(con: duckdb.DuckDBPyConnection, multiplicador: int) -> dict[str, Any]:
+def uf_summary(con: Connection, multiplicador: int) -> dict[str, Any]:
     """Totais do Pará no triênio e taxas agregadas (Σ óbitos ÷ Σ nascidos vivos × multiplicador), para o relatório."""
     row = fetch_dicts(con, f"""
         SELECT SUM(nascidos_vivos) AS nascidos_vivos, SUM(obitos_neonatal_precoce) AS obitos_neonatal_precoce,
                SUM(obitos_pos_neonatal) AS obitos_pos_neonatal,
-               ROUND(SUM(obitos_neonatal_precoce) * $m / SUM(nascidos_vivos), 2) AS tx_neonatal_precoce_agregada,
-               ROUND(SUM(obitos_pos_neonatal) * $m / SUM(nascidos_vivos), 2) AS tx_pos_neonatal_agregada
+               CAST(ROUND(CAST(SUM(obitos_neonatal_precoce) AS NUMERIC) * %(m)s / SUM(nascidos_vivos), 2)
+                    AS DOUBLE PRECISION) AS tx_neonatal_precoce_agregada,
+               CAST(ROUND(CAST(SUM(obitos_pos_neonatal) AS NUMERIC) * %(m)s / SUM(nascidos_vivos), 2)
+                    AS DOUBLE PRECISION) AS tx_pos_neonatal_agregada
         FROM gold.{FATO}
-    """, {"m": float(multiplicador)})[0]
+    """, {"m": int(multiplicador)})[0]
     return {key: (int(value) if key.startswith(("nascidos", "obitos")) and value is not None else value)
             for key, value in row.items()}
 
@@ -124,23 +125,24 @@ def uf_summary(con: duckdb.DuckDBPyConnection, multiplicador: int) -> dict[str, 
 def _mediana(coluna: str) -> str:
     """Expressão SQL da mediana de uma coluna do fato, pelo método único da Gold (decisão 48).
 
-    `MEDIAN` sobre o DECIMAL do DuckDB trunca a média dos dois valores centrais na escala da coluna (2,595 → 2,59);
-    sobre DOUBLE ela é a média exata dos dois centrais (a mesma do `median()` do pandas no notebook). O valor vai ao
-    relatório com `CASAS_MEDIANA` casas; o notebook e a `lauda/` apresentam 2 casas, meio para cima (2,595 → 2,60).
+    `percentile_cont(0.5)` sobre DOUBLE PRECISION é a média exata dos dois valores centrais (a mesma do `median()` do
+    pandas no notebook). O valor vai ao relatório com `CASAS_MEDIANA` casas (arredondadas em NUMERIC, meio para cima);
+    o notebook e a `lauda/` apresentam 2 casas, meio para cima (2,595 → 2,60).
 
     Args:
         coluna: Nome da coluna (DECIMAL) do fato.
 
     Returns:
-        A expressão `ROUND(MEDIAN(CAST(coluna AS DOUBLE)), CASAS_MEDIANA)`.
+        A expressão da mediana com `CASAS_MEDIANA` casas, em DOUBLE PRECISION.
     """
-    return f"ROUND(MEDIAN(CAST({coluna} AS DOUBLE)), {CASAS_MEDIANA})"
+    return (f"CAST(ROUND(CAST(percentile_cont(0.5) WITHIN GROUP (ORDER BY CAST({coluna} AS DOUBLE PRECISION)) "
+            f"AS NUMERIC), {CASAS_MEDIANA}) AS DOUBLE PRECISION)")
 
 
 # --- Funções de validação -----------------------------------------------------------------------------------
 
 
-def _rows_per_municipio(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
+def _rows_per_municipio(con: Connection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
     stats = fetch_all(con, f"""
         SELECT (SELECT COUNT(*) FROM gold.{FATO}), (SELECT COUNT(DISTINCT cod_municipio) FROM gold.{FATO}),
                (SELECT COUNT(*) FROM gold.dim_municipio), (SELECT COUNT(*) FROM silver.municipio)
@@ -157,12 +159,12 @@ def _rows_per_municipio(con: duckdb.DuckDBPyConnection, context: GoldContext) ->
     return fato == distintos == dim == silver == expected and not absent, detail
 
 
-def _conservation(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
+def _conservation(con: Connection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
     silver = fetch_dicts(con, """
         WITH o AS (
             SELECT o.cod_municipio,
-                   SUM(o.obitos) FILTER (WHERE f.componente = $precoce) AS precoce,
-                   SUM(o.obitos) FILTER (WHERE f.componente = $pos) AS pos
+                   SUM(o.obitos) FILTER (WHERE f.componente = %(precoce)s) AS precoce,
+                   SUM(o.obitos) FILTER (WHERE f.componente = %(pos)s) AS pos
             FROM silver.obito_infantil AS o JOIN silver.faixa_idade_obito AS f USING (cod_faixa) GROUP BY 1
         ), n AS (SELECT cod_municipio, SUM(nascidos_vivos) AS nv FROM silver.nascido_vivo GROUP BY 1)
         SELECT m.cod_municipio, COALESCE(n.nv, 0) AS nv, COALESCE(o.precoce, 0) AS precoce, COALESCE(o.pos, 0) AS pos
@@ -186,14 +188,14 @@ def _conservation(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple
     return ok, detail
 
 
-def _percent_domain(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
+def _percent_domain(con: Connection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
     detail: dict[str, Any] = {}
     ok = True
     for coluna, _ in EXPOSICOES:
         row = fetch_dicts(con, f"""
             SELECT COUNT(*) FILTER (WHERE {coluna} IS NULL OR {coluna} NOT BETWEEN 0 AND 100) AS fora_de_0_100,
-                   CAST(MIN({coluna}) AS DOUBLE) AS minimo, {_mediana(coluna)} AS mediana,
-                   CAST(MAX({coluna}) AS DOUBLE) AS maximo
+                   CAST(MIN({coluna}) AS DOUBLE PRECISION) AS minimo, {_mediana(coluna)} AS mediana,
+                   CAST(MAX({coluna}) AS DOUBLE PRECISION) AS maximo
             FROM gold.{FATO}
         """)[0]
         detail[coluna] = row
@@ -201,7 +203,7 @@ def _percent_domain(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tup
     return ok, detail
 
 
-def _quantiles(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
+def _quantiles(con: Connection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
     k = context.gold.n_quantis
     n = int(scalar(con, f"SELECT COUNT(*) FROM gold.{FATO}"))
     allowed = {n // k, -(-n // k)}
@@ -210,11 +212,11 @@ def _quantiles(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bo
     for pct, quartil in EXPOSICOES:
         rows = fetch_dicts(con, f"""
             SELECT q.q AS quantil, COUNT(f.cod_municipio) AS municipios,
-                   CAST(MIN(f.{pct}) AS DOUBLE) AS minimo, CAST(MAX(f.{pct}) AS DOUBLE) AS maximo
-            FROM range(1, $k + 1) AS q(q) LEFT JOIN gold.{FATO} AS f ON f.{quartil} = q.q
+                   CAST(MIN(f.{pct}) AS DOUBLE PRECISION) AS minimo, CAST(MAX(f.{pct}) AS DOUBLE PRECISION) AS maximo
+            FROM generate_series(1, %(k)s) AS q(q) LEFT JOIN gold.{FATO} AS f ON f.{quartil} = q.q
             GROUP BY q.q ORDER BY q.q
         """, {"k": k})
-        outside = int(scalar(con, f"SELECT COUNT(*) FROM gold.{FATO} WHERE {quartil} NOT BETWEEN 1 AND $k", {"k": k}))
+        outside = int(scalar(con, f"SELECT COUNT(*) FROM gold.{FATO} WHERE {quartil} NOT BETWEEN 1 AND %(k)s", {"k": k}))
         filled = [r for r in rows if r["municipios"] > 0]
         unordered = [
             {"quantil": a["quantil"], "maximo": a["maximo"],
@@ -228,7 +230,7 @@ def _quantiles(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bo
     return ok, detail
 
 
-def _rates(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
+def _rates(con: Connection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
     detail: dict[str, Any] = {"multiplicador": context.gold.multiplicador_taxa}
     ok = True
     for obitos, taxa in TAXAS:
@@ -237,10 +239,10 @@ def _rates(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, 
                    COUNT(*) FILTER (WHERE {taxa} IS NULL) AS nulas,
                    COUNT(*) FILTER (WHERE ({taxa} IS NULL) <> (nascidos_vivos = 0)) AS nulas_incoerentes,
                    COUNT(*) FILTER (WHERE nascidos_vivos > 0 AND {taxa} <> CAST(
-                       ROUND(CAST({obitos} AS DOUBLE) * $m / NULLIF(nascidos_vivos, 0), 2) AS DECIMAL(7,2)
+                       ROUND(CAST({obitos} AS NUMERIC) * %(m)s / NULLIF(nascidos_vivos, 0), 2) AS DECIMAL(7,2)
                    )) AS divergentes,
-                   CAST(MIN({taxa}) AS DOUBLE) AS minimo, {_mediana(taxa)} AS mediana,
-                   CAST(MAX({taxa}) AS DOUBLE) AS maximo
+                   CAST(MIN({taxa}) AS DOUBLE PRECISION) AS minimo, {_mediana(taxa)} AS mediana,
+                   CAST(MAX({taxa}) AS DOUBLE PRECISION) AS maximo
             FROM gold.{FATO}
         """, {"m": context.gold.multiplicador_taxa})[0]
         detail[taxa] = row
@@ -248,7 +250,7 @@ def _rates(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, 
     return ok, detail
 
 
-def _orphans(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
+def _orphans(con: Connection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
     row = fetch_dicts(con, f"""
         SELECT COUNT(*) FILTER (WHERE cod_municipio NOT IN (SELECT cod_municipio FROM gold.dim_municipio))
                    AS orfaos_dim_municipio,
@@ -259,7 +261,7 @@ def _orphans(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool
     return row["orfaos_dim_municipio"] == 0 and row["orfaos_dim_tipo_prestador_agua"] == 0, row
 
 
-def _required_acronym(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
+def _required_acronym(con: Connection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
     groups: list[dict[str, Any]] = []
     violations: list[dict[str, Any]] = []
     for grupo in context.gold.grupos_prestador:
@@ -268,7 +270,7 @@ def _required_acronym(con: duckdb.DuckDBPyConnection, context: GoldContext) -> t
         rows = fetch_dicts(con, """
             SELECT p.id_prestador, p.nome, p.sigla, n.descricao AS natureza
             FROM silver.prestador_agua AS p JOIN silver.natureza_juridica AS n USING (id_natureza)
-            WHERE list_contains($naturezas, n.descricao) ORDER BY p.id_prestador
+            WHERE n.descricao = ANY(%(naturezas)s) ORDER BY p.id_prestador
         """, {"naturezas": list(grupo.naturezas)})
         wrong = [r for r in rows if r["sigla"] != grupo.sigla_exigida]
         groups.append({"grupo": grupo.descricao, "naturezas": list(grupo.naturezas),
@@ -285,7 +287,7 @@ def _required_acronym(con: duckdb.DuckDBPyConnection, context: GoldContext) -> t
     return not violations, detail
 
 
-def _group_sum(con: duckdb.DuckDBPyConnection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
+def _group_sum(con: Connection, context: GoldContext) -> tuple[bool, dict[str, Any]]:
     groups = municipios_por_grupo(con)
     total = sum(int(g["municipios"]) for g in groups)
     return total == context.municipios_esperados, {"esperado": context.municipios_esperados, "soma": total,

@@ -11,9 +11,19 @@ paths:
   data: data
   bronze: data/bronze
   logs: data/logs
-  warehouse: data/warehouse.duckdb
   benchmarks: data/benchmarks   # o Makefile (BENCH_DIR) usa o mesmo caminho
   reports: data/reports         # relatórios gerados (qualidade da Silver, Gold); o Makefile (REPORTS_DIR) usa o mesmo
+
+# Banco PostgreSQL com os esquemas `silver` e `gold`. As variáveis PGHOST, PGPORT, PGDATABASE e PGUSER (as mesmas da
+# libpq), quando definidas, substituem estes valores; o Makefile as lê do arquivo `.env` (modelo em `.env.example`).
+# A senha NUNCA fica aqui: use PGPASSWORD (no `.env`, que não é versionado) ou o arquivo ~/.pgpass.
+database:
+  host: localhost
+  port: 5432
+  dbname: saneamento_para       # criado pela camada silver (CREATE DATABASE) se ainda não existir
+  user: postgres
+  connect_timeout: 10           # segundos; também a espera máxima por bloqueio nas sessões somente leitura
+  maintenance_dbname: postgres  # banco existente usado só para criar o banco do projeto
 
 logging:
   level: INFO
@@ -121,7 +131,7 @@ sources:
     page: https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa
 
 # Camada Silver (python -m src.pipeline --camadas silver). Lê só a Bronze local (sha256 conferido com o manifesto) e
-# reconstrói o schema `silver` do DuckDB do zero. Toda regra de limpeza está aqui; o código não tem códigos de categoria,
+# reconstrói o schema `silver` do PostgreSQL do zero. Toda regra de limpeza está aqui; o código não tem códigos de categoria,
 # rótulos nem nomes de coluna fixos. Hipóteses e verificação de cada regra: lauda/09_registro_decisoes.md.
 silver:
   relatorio_qualidade: silver_qualidade.json   # gravado em paths.reports
@@ -281,7 +291,7 @@ reproducao:
   referencia: lauda/reproducao.json          # versionado (data/reports não é); relativo à raiz do projeto
 
 # Dashboard Streamlit (changes dashboard-streamlit e dashboard-apresentacao; `make dashboard` =
-# .venv/bin/streamlit run src/dashboard/app.py). Lê só o esquema `gold` de paths.warehouse, em modo somente leitura;
+# .venv/bin/streamlit run src/dashboard/app.py). Lê só o esquema `gold` do banco PostgreSQL (seção database), em sessão somente leitura;
 # nada aqui muda a Gold. Textos fixos curtos da tela (título, pergunta, aviso, enunciado das hipóteses, rótulos das
 # métricas e das seções) ficam aqui; os textos longos das seções ficam em `conteudo`; os números vêm todos da Gold. A
 # "Análise seguinte" de cada hipótese é lida, em tempo de execução, de `resultados_gold` (parágrafos

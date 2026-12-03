@@ -15,7 +15,8 @@ introdução", "Arquivos da Bronze listados" (11 arquivos, 7 fontes, 23.219.849 
 "Textos sem números da Gold digitados" (marcadores 3,02/3,04, SINISA 116, sem informação 28), "Figuras renderizadas sem
 linhas" e "Somente leitura do manifesto" sobre o manifesto e os arquivos reais da Bronze (sha256 e mtime).
 
-Pulam com motivo claro se `data/warehouse.duckdb` ou os relatórios não existirem (rode `make run`).
+Pulam com motivo claro se o banco do projeto (seção `database`) não tiver a Gold ou se os relatórios não existirem
+(rode `make run`).
 """
 
 from __future__ import annotations
@@ -27,7 +28,6 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import nbformat
 import numpy as np
 import pytest
@@ -35,25 +35,36 @@ from streamlit.testing.v1 import AppTest
 
 from src.config import load_config
 from src.dashboard import data
-from src.gold.fingerprint import fingerprint_of_warehouse
+from src.gold.fingerprint import fingerprint_of_database
 from src.silver.readers.malha import canonical_json
 from src.utils import notebooks
+from src.utils.db import DatabaseError, connect, table_names
 from tests.conftest import PROJECT_ROOT
 
 pytestmark = pytest.mark.integration
 
 CONFIG = load_config(PROJECT_ROOT / "config.yaml")
-BANCO = CONFIG.paths.warehouse
+BANCO = CONFIG.database
 LAUDA_08 = PROJECT_ROOT / "lauda" / "08_resultados_gold.md"
 MULT = CONFIG.gold.multiplicador_taxa
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _exige_banco() -> None:
-    if not BANCO.is_file():
-        pytest.skip(f"{BANCO} não existe (rode `make run`)")
+    try:
+        with connect(BANCO, read_only=True) as con:
+            if "fato_saneamento_mortalidade" not in table_names(con, "gold"):
+                pytest.skip(f"{BANCO.label} sem o esquema gold (rode `make run`)")
+    except DatabaseError as exc:
+        pytest.skip(f"{BANCO.label} indisponível ({exc}); rode `make run`")
     if not CONFIG.gold_report_file.is_file():
         pytest.skip(f"{CONFIG.gold_report_file} não existe (rode `make run`)")
+
+
+@pytest.fixture(autouse=True)
+def _usa_o_banco_do_projeto(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Desfaz, nestes testes, o banco temporário do conftest: o app e os notebooks leem a Gold real."""
+    monkeypatch.setenv("PGDATABASE", BANCO.dbname)
 
 
 @pytest.fixture(scope="module")
@@ -158,7 +169,7 @@ def _area(anel: list[list[float]]) -> float:
 
 
 def test_orientacao_d3_na_malha_real_nao_altera_a_gold(gold: data.GoldData) -> None:
-    con = duckdb.connect(str(BANCO), read_only=True)
+    con = connect(BANCO, read_only=True)
     try:
         textos = dict(con.execute("SELECT cod_municipio, geometria_geojson FROM gold.dim_municipio").fetchall())
     finally:
@@ -183,7 +194,7 @@ def test_orientacao_d3_na_malha_real_nao_altera_a_gold(gold: data.GoldData) -> N
 
 
 def test_modelo_silver__uma_geometria_por_municipio__bronze_real() -> None:
-    con = duckdb.connect(str(BANCO), read_only=True)
+    con = connect(BANCO, read_only=True)
     try:
         silver = dict(con.execute("SELECT cod_municipio, geometria_geojson FROM silver.municipio_geometria").fetchall())
         municipios = {r[0] for r in con.execute("SELECT cod_municipio FROM silver.municipio").fetchall()}
@@ -205,7 +216,7 @@ def test_modelo_silver__serializacao_canonica__malha_real_igual_a_bronze() -> No
     documento = json.loads(bronze.read_bytes())
     esperado = {f["properties"]["codarea"]: json.dumps(f["geometry"], sort_keys=True, separators=(",", ":"))
                 for f in documento["features"]}
-    con = duckdb.connect(str(BANCO), read_only=True)
+    con = connect(BANCO, read_only=True)
     try:
         silver = dict(con.execute("SELECT cod_municipio, geometria_geojson FROM silver.municipio_geometria").fetchall())
     finally:
@@ -238,7 +249,7 @@ def _sha(path: Path) -> str:
 
 def test_dashboard__renderizacao_sem_erro__gold_real() -> None:
     referencia = json.loads(CONFIG.reproducao.referencia.read_text(encoding="utf-8"))["hash_global"]
-    sha_antes, fp_antes = _sha(BANCO), fingerprint_of_warehouse(BANCO).hash_global
+    sha_antes, fp_antes = data.assinatura_gold(BANCO), fingerprint_of_database(BANCO).hash_global
 
     at = AppTest.from_function(_app, args=(str(PROJECT_ROOT / "config.yaml"),), default_timeout=120)
     at.run()
@@ -276,8 +287,8 @@ def test_dashboard__renderizacao_sem_erro__gold_real() -> None:
     assert (("Municípios selecionados", f"{len(sel)} de 144") in [(m.label, m.value) for m in at.metric])
     assert at.get("download_button")[0].proto.label == f"Baixar CSV ({len(sel)} municípios)"
     assert [(m.label, m.value) for m in at.tabs[0].metric][3] == ("Taxa pós-neonatal", "2,93")  # Pará, sem filtro
-    assert _sha(BANCO) == sha_antes
-    assert fingerprint_of_warehouse(BANCO).hash_global == fp_antes == referencia
+    assert data.assinatura_gold(BANCO) == sha_antes
+    assert fingerprint_of_database(BANCO).hash_global == fp_antes == referencia
 
 
 # --- Mapa no notebook (execução) ---------------------------------------------------------------------------------
@@ -299,7 +310,7 @@ def test_camada_gold__mapa_no_notebook__144_contornos(tmp_path: Path) -> None:
         "assert all(len(c.get_array()) == 144 for c in _colecoes)\n"
         "print('MAPA_OK', len(contornos))\n"))
     nbformat.write(nb, copia)
-    sha_antes = _sha(BANCO)
+    sha_antes = data.assinatura_gold(BANCO)
 
     notebooks.execute_notebook(copia, timeout=600, cwd=PROJECT_ROOT)
 
@@ -309,7 +320,7 @@ def test_camada_gold__mapa_no_notebook__144_contornos(tmp_path: Path) -> None:
     assert any("MAPA_OK 144" in (o.get("text") or "") for o in saidas)
     mapa = next(c for c in executado.cells if c.cell_type == "code" and "geometria_geojson" in c.source)
     assert any("image/png" in o.get("data", {}) for o in mapa.get("outputs", []))
-    assert _sha(BANCO) == sha_antes
+    assert data.assinatura_gold(BANCO) == sha_antes
 
 
 # --- Change dashboard-apresentacao: seções da apresentação sobre a Gold e a Bronze reais --------------------------

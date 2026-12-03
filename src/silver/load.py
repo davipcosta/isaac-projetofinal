@@ -2,9 +2,10 @@
 
 Tudo roda na transação aberta pelo chamador (`src.silver.run`): o DDL começa com
 `DROP SCHEMA IF EXISTS silver CASCADE`, então cada execução reconstrói o esquema do zero e, se algo falhar, o
-`ROLLBACK` devolve o esquema anterior intacto. As linhas são inseridas a partir de DataFrames registrados como
-visões temporárias, ordenadas pela chave primária; os ids substitutos (`id_natureza`, `id_prestador`) saem de
-`ROW_NUMBER()` sobre a chave natural ordenada, logo são os mesmos em toda execução.
+`ROLLBACK` devolve o esquema anterior intacto (o DDL do PostgreSQL é transacional). As linhas são inseridas a partir de
+DataFrames expostos como tabelas temporárias (`src.utils.db.register_frame`), ordenadas pela chave primária; os ids
+substitutos (`id_natureza`, `id_prestador`) saem de `ROW_NUMBER()` sobre a chave natural ordenada com collation `C`
+(byte a byte, independente do idioma do servidor), logo são os mesmos em toda execução.
 """
 
 from __future__ import annotations
@@ -12,11 +13,10 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import duckdb
 import pandas as pd
 
 from src.silver.build import SilverInput
-from src.utils.db import execute, scalar
+from src.utils.db import Connection, execute, register_frame, scalar, unregister_frame
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ class SilverLoadError(RuntimeError):
     """Uma inserção gravou um número de linhas diferente do esperado (junção por chave natural perdeu linhas)."""
 
 
-def apply_schema(con: duckdb.DuckDBPyConnection) -> None:
+def apply_schema(con: Connection) -> None:
     """Executa o DDL do esquema `silver` (apaga e recria o esquema).
 
     Args:
@@ -54,7 +54,7 @@ def apply_schema(con: duckdb.DuckDBPyConnection) -> None:
     execute(con, SCHEMA_FILE.read_text(encoding="utf-8"))
 
 
-def load_tables(con: duckdb.DuckDBPyConnection, data: SilverInput, *, ano_referencia: int) -> dict[str, int]:
+def load_tables(con: Connection, data: SilverInput, *, ano_referencia: int) -> dict[str, int]:
     """Insere as linhas de todas as tabelas, em ordem de dependência.
 
     Args:
@@ -67,7 +67,7 @@ def load_tables(con: duckdb.DuckDBPyConnection, data: SilverInput, *, ano_refere
 
     Raises:
         SilverLoadError: Se alguma inserção gravar menos ou mais linhas do que as preparadas.
-        duckdb.Error: Se uma restrição (PK, FK, CHECK, NOT NULL) for violada.
+        DatabaseError: Se uma restrição (PK, FK, CHECK, NOT NULL) for violada.
     """
     sinisa = data.sinisa
     atendimento = data.sinisa.atendimento.assign(
@@ -93,12 +93,12 @@ def load_tables(con: duckdb.DuckDBPyConnection, data: SilverInput, *, ano_refere
         ("nascido_vivo", data.nascidos,
          "SELECT cod_municipio, ano, nascidos_vivos FROM src ORDER BY cod_municipio, ano"),
         ("natureza_juridica", sinisa.naturezas,
-         "SELECT ROW_NUMBER() OVER (ORDER BY descricao), descricao FROM src ORDER BY descricao"),
+         'SELECT ROW_NUMBER() OVER (ORDER BY descricao COLLATE "C"), descricao FROM src ORDER BY descricao COLLATE "C"'),
         ("prestador_agua", sinisa.prestadores,
-         "SELECT ROW_NUMBER() OVER (ORDER BY p.nome, COALESCE(p.cod_municipio_sede, '')), p.nome, p.sigla, "
+         'SELECT ROW_NUMBER() OVER (ORDER BY p.nome COLLATE "C", COALESCE(p.cod_municipio_sede, \'\')), p.nome, p.sigla, '
          "n.id_natureza, p.cod_municipio_sede FROM src AS p "
          "JOIN silver.natureza_juridica AS n ON n.descricao = p.natureza "
-         "ORDER BY p.nome, COALESCE(p.cod_municipio_sede, '')"),
+         "ORDER BY p.nome COLLATE \"C\", COALESCE(p.cod_municipio_sede, '')"),
         ("municipio_prestador_agua", sinisa.vinculos,
          f"SELECT v.cod_municipio, p.id_prestador, {int(ano_referencia)} FROM src AS v "
          "JOIN silver.prestador_agua AS p ON p.nome = v.nome "
@@ -114,13 +114,13 @@ def load_tables(con: duckdb.DuckDBPyConnection, data: SilverInput, *, ano_refere
     return counts
 
 
-def _insert(con: duckdb.DuckDBPyConnection, table: str, frame: pd.DataFrame, select: str) -> int:
-    """Insere `select` (sobre a visão `src` = `frame`) em `silver.<table>` e confere o número de linhas."""
-    con.register("src", frame)
-    # Sem `finally`: se o INSERT violar uma restrição, a transação fica abortada e um `unregister` levantaria
-    # TransactionException, escondendo a causa. A visão some com a conexão, que o chamador fecha.
+def _insert(con: Connection, table: str, frame: pd.DataFrame, select: str) -> int:
+    """Insere `select` (sobre a tabela temporária `src` = `frame`) em `silver.<table>` e confere o número de linhas."""
+    register_frame(con, "src", frame)
+    # Sem `finally`: se o INSERT violar uma restrição, a transação fica abortada e o DROP levantaria
+    # InFailedSqlTransaction, escondendo a causa. A tabela temporária some com a conexão, que o chamador fecha.
     execute(con, f"INSERT INTO silver.{table} {select}")
-    con.unregister("src")
+    unregister_frame(con, "src")
     inserted = scalar(con, f"SELECT COUNT(*) FROM silver.{table}")
     if inserted != len(frame):
         raise SilverLoadError(f"silver.{table}: {inserted} linhas gravadas, {len(frame)} preparadas")

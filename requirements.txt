@@ -30,8 +30,6 @@ cycler==0.12.1
     # via matplotlib
 debugpy==1.8.22
     # via ipykernel
-duckdb==2.0.1
-    # via saneamento-mortalidade-para (pyproject.toml)
 et-xmlfile==2.0.0
     # via openpyxl
 executing==2.3.0
@@ -144,6 +142,10 @@ protobuf==7.36.2
     # via streamlit
 psutil==7.2.2
     # via ipython
+psycopg==3.3.9
+    # via saneamento-mortalidade-para (pyproject.toml)
+psycopg-binary==3.3.9
+    # via psycopg
 ptyprocess==0.7.0
     # via pexpect
 pure-eval==0.2.4
@@ -214,6 +216,7 @@ typing-extensions==4.16.0
     #   altair
     #   anyio
     #   jupyter-client
+    #   psycopg
     #   referencing
     #   starlette
     #   streamlit

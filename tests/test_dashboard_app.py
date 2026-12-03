@@ -1,6 +1,6 @@
 """Tela do dashboard (`src/dashboard/app.py`) com `streamlit.testing.v1.AppTest` e inspeção estática, offline.
 
-Changes `dashboard-streamlit` e `dashboard-apresentacao`. Tudo sobre um warehouse **sintético**
+Changes `dashboard-streamlit` e `dashboard-apresentacao`. Tudo sobre um banco **sintético**
 (`tests/dashboard_support.py`; a Gold real está em `tests/integration/test_dashboard_real.py`), com o `conteudo.yaml`
 do projeto e um manifesto da Bronze sintético (caminhos absolutos na config gravada em `tmp_path`).
 
@@ -48,16 +48,16 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import numpy as np
 import pytest
 import yaml
 from streamlit.runtime.memory_media_file_storage import MemoryMediaFileStorage
 from streamlit.testing.v1 import AppTest
 
-from src.config import load_config
+from src.config import DatabaseConfig, load_config
 from src.dashboard import CONFIG_ENV_VAR, data, estilo
-from src.gold.fingerprint import fingerprint_of_warehouse
+from src.gold.fingerprint import fingerprint_of_database
+from src.utils.db import database_exists
 from tests.conftest import PROJECT_ROOT
 from tests.dashboard_support import (
     CONTEUDO,
@@ -69,6 +69,7 @@ from tests.dashboard_support import (
     muns_sinteticos,
     somas,
 )
+from tests.db_support import abrir, banco_do_teste, copia_do_banco, estado_do_banco
 
 DASHBOARD_DIR = PROJECT_ROOT / "src" / "dashboard"
 FONTES_PY = sorted(DASHBOARD_DIR.glob("*.py"))
@@ -85,9 +86,21 @@ PALAVRAS_PROIBIDAS = ("confirmad", "refutad", "significativ")
 
 
 def _app(config_path: str) -> None:
-    """Script do AppTest (precisa ser autocontido: o Streamlit executa só o corpo desta função)."""
+    """Script do AppTest (precisa ser autocontido: o Streamlit executa só o corpo desta função).
+
+    O `conftest` põe em `PGDATABASE` um banco por teste, e a variável tem precedência sobre o `config.yaml`; aqui o
+    banco nomeado na config gravada pelo teste volta a valer (a fixture restaura `PGDATABASE` ao fim do teste).
+    """
+    import os
+
+    import yaml
+
     from src.dashboard.app import main
 
+    with open(config_path, encoding="utf-8") as arquivo:
+        dados = yaml.safe_load(arquivo)
+    if isinstance(dados, dict) and isinstance(dados.get("database"), dict):
+        os.environ["PGDATABASE"] = dados["database"]["dbname"]
     main(config_path)
 
 
@@ -214,15 +227,16 @@ def env(tmp_path_factory: pytest.TempPathFactory) -> DashboardEnv:
 
 @pytest.fixture(scope="module")
 def gold(env: DashboardEnv) -> data.GoldData:
-    return data.load_gold(env.config.paths.warehouse)
+    return data.load_gold(env.config.database)
 
 
 @pytest.fixture(scope="module")
 def fato_gold(env: DashboardEnv) -> dict[str, dict[str, Any]]:
-    con = duckdb.connect(str(env.config.paths.warehouse), read_only=True)
+    con = abrir(env.config.database, read_only=True)
     try:
-        linhas = con.execute("SELECT * FROM gold.fato_saneamento_mortalidade").fetchall()
-        colunas = [d[0] for d in con.description]
+        cursor = con.execute("SELECT * FROM gold.fato_saneamento_mortalidade")
+        linhas = cursor.fetchall()
+        colunas = [d.name for d in cursor.description]
     finally:
         con.close()
     return {li[0]: dict(zip(colunas, li)) for li in linhas}
@@ -356,8 +370,8 @@ def test_versao_do_plotly_js_do_streamlit_aceita_topojsonurl() -> None:
 
 
 def test_dashboard__filtro_nao_altera_a_gold__na_tela(at: AppTest, env: DashboardEnv, gold: data.GoldData) -> None:
-    banco = env.config.paths.warehouse
-    sha, fp = _sha(banco), fingerprint_of_warehouse(banco).hash_global
+    banco = env.config.database
+    sha, fp = estado_do_banco(banco), fingerprint_of_database(banco).hash_global
     kpis_antes = _kpis_intro(at)
 
     at.multiselect(key="filtro_grupos").set_value([1, 3]).run()
@@ -380,7 +394,7 @@ def test_dashboard__filtro_nao_altera_a_gold__na_tela(at: AppTest, env: Dashboar
     for q in (1, 2, 3, 4):
         n = contagens.get(q, 0)
         assert (f"n = {n}" in texto) if n else (f"<b>Q{q}</b><br>sem municípios" in texto)
-    assert _sha(banco) == sha and fingerprint_of_warehouse(banco).hash_global == fp
+    assert estado_do_banco(banco) == sha and fingerprint_of_database(banco).hash_global == fp
 
 
 def test_filtro_que_esvazia_a_selecao_nao_quebra(at: AppTest) -> None:
@@ -435,7 +449,7 @@ def test_dashboard__filtros_fora_da_barra_lateral__valem_para_todas_as_secoes(at
 
 def test_dashboard__contraste_neonatal_precoce_em_h1_e_h2(at_padrao: AppTest, env: DashboardEnv) -> None:
     at = at_padrao
-    con = duckdb.connect(str(env.config.paths.warehouse), read_only=True)
+    con = abrir(env.config.database, read_only=True)
     try:
         linhas = con.execute("SELECT quartil_sem_rede_agua, quartil_esgoto_precario, nascidos_vivos, "
                              "obitos_pos_neonatal, obitos_neonatal_precoce FROM gold.fato_saneamento_mortalidade").fetchall()
@@ -573,7 +587,7 @@ def test_analise_seguinte_ausente_vira_aviso_e_nao_erro(env: DashboardEnv, tmp_p
         str(env.config.dashboard.resultados_gold), str(md))
     assert str(md) in texto
     cfg = tmp_path / "config.yaml"
-    cfg.write_text(texto.replace("data/warehouse.duckdb", str(env.config.paths.warehouse)), encoding="utf-8")
+    cfg.write_text(texto, encoding="utf-8")
 
     at = _rodar(cfg)
 
@@ -584,18 +598,18 @@ def test_analise_seguinte_ausente_vira_aviso_e_nao_erro(env: DashboardEnv, tmp_p
 
 
 def test_rodape_mostra_o_hash_atual(at_padrao: AppTest, env: DashboardEnv) -> None:
-    hash_atual = fingerprint_of_warehouse(env.config.paths.warehouse).hash_global
+    hash_atual = fingerprint_of_database(env.config.database).hash_global
     assert any(hash_atual in c.value for c in at_padrao.caption)
 
 
 # --- Banco ausente ----------------------------------------------------------------------------------------------
 
 
-def _config_com_banco(env: DashboardEnv, destino: Path, banco: Path) -> Path:
-    texto = env.config_path.read_text(encoding="utf-8").replace("data/warehouse.duckdb", str(banco))
-    assert str(banco) in texto
+def _config_com_banco(env: DashboardEnv, destino: Path, banco: DatabaseConfig) -> Path:
+    dados = yaml.safe_load(env.config_path.read_text(encoding="utf-8"))
+    dados["database"].update(dbname=banco.dbname, connect_timeout=1)  # 1 s: também a espera máxima por bloqueio
     cfg = destino / "config.yaml"
-    cfg.write_text(texto, encoding="utf-8")
+    cfg.write_text(yaml.safe_dump(dados, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return cfg
 
 
@@ -609,43 +623,51 @@ def _assert_orienta_make_run(at: AppTest) -> None:
 
 
 def test_dashboard__banco_ausente(env: DashboardEnv, tmp_path: Path) -> None:
-    banco = tmp_path / "nao_existe" / "warehouse.duckdb"
+    banco = banco_do_teste("nao_existe")
     at = _rodar(_config_com_banco(env, tmp_path, banco))
 
     _assert_orienta_make_run(at)
-    assert not banco.exists() and not banco.parent.exists()
+    assert not database_exists(banco)  # o dashboard não cria o banco
 
 
-@pytest.mark.parametrize("conteudo", ["sem_gold", "gold_vazio", "lixo"])
+@pytest.mark.parametrize("conteudo", ["sem_gold", "gold_vazio", "gold_incompleto"])
 def test_dashboard__banco_ausente__sem_esquema_gold(env: DashboardEnv, tmp_path: Path, conteudo: str) -> None:
-    banco = tmp_path / "w.duckdb"
-    if conteudo == "lixo":
-        banco.write_bytes(b"nao sou um banco" * 64)
+    if conteudo == "gold_incompleto":
+        banco = copia_do_banco(env.config.database, "w")
+        con = abrir(banco)
+        con.execute("DROP TABLE gold.fato_saneamento_mortalidade")
     else:
-        con = duckdb.connect(str(banco))
+        banco = banco_do_teste("w")
+        con = abrir(banco)
         con.execute("CREATE SCHEMA silver; CREATE TABLE silver.municipio (cod_municipio VARCHAR)")
         if conteudo == "gold_vazio":
             con.execute("CREATE SCHEMA gold")
-        con.close()
-    antes = _sha(banco)
+    con.close()
+    antes = estado_do_banco(banco)
 
     at = _rodar(_config_com_banco(env, tmp_path, banco))
 
     _assert_orienta_make_run(at)
-    assert _sha(banco) == antes
+    assert estado_do_banco(banco) == antes
 
 
 def test_banco_bloqueado_por_escrita_em_outro_processo_vira_mensagem(env: DashboardEnv, tmp_path: Path) -> None:
-    """Um `make run` em andamento (outro processo com o banco aberto para escrita) não vira stack trace."""
+    """Um `make run` em andamento (outro processo com a Gold bloqueada para escrita) não vira stack trace.
+
+    O escritor recria a Gold numa transação (`DROP SCHEMA ... CASCADE`), que segura bloqueio exclusivo nas tabelas;
+    a leitura do dashboard espera no máximo `connect_timeout` segundos (`lock_timeout`) e vira a mensagem de `make run`.
+    """
     import subprocess
     import time
 
-    banco = tmp_path / "w.duckdb"
-    banco.write_bytes(env.config.paths.warehouse.read_bytes())
+    banco = copia_do_banco(env.config.database, "w")
     pronto = tmp_path / "pronto"
     escritor = subprocess.Popen([sys.executable, "-c", (
-        "import duckdb, pathlib, time, sys\n"
-        f"con = duckdb.connect({str(banco)!r})\n"
+        "import os, pathlib, time, psycopg\n"
+        "con = psycopg.connect(host=os.environ.get('PGHOST', 'localhost'), port=os.environ.get('PGPORT', '5432'), "
+        f"user=os.environ.get('PGUSER', 'postgres'), dbname={banco.dbname!r})\n"
+        "con.execute('LOCK TABLE gold.fato_saneamento_mortalidade, gold.dim_municipio, "
+        "gold.dim_tipo_prestador_agua IN ACCESS EXCLUSIVE MODE')\n"
         f"pathlib.Path({str(pronto)!r}).write_text('ok')\n"
         "time.sleep(60)\n")])
     try:
@@ -671,6 +693,7 @@ def test_config_invalida_vira_mensagem(tmp_path: Path) -> None:
 def test_variavel_de_ambiente_troca_o_config(env: DashboardEnv, monkeypatch: pytest.MonkeyPatch) -> None:
     """`streamlit run src/dashboard/app.py` (o `__main__`) lê o caminho de `CONFIG_ENV_VAR`."""
     monkeypatch.setenv(CONFIG_ENV_VAR, str(env.config_path))
+    monkeypatch.setenv("PGDATABASE", env.config.database.dbname)  # o `__main__` não passa por `_app`
     at = AppTest.from_file(str(DASHBOARD_DIR / "app.py"), default_timeout=TIMEOUT)
     at.run()
     assert not at.exception and '<span class="navbar-brand">Painel sintético de teste</span>' in _html_de(at)
@@ -694,8 +717,8 @@ def test_dashboard__somente_gold__sql_so_referencia_gold() -> None:
     assert len(consultas) >= 4
     tabelas = [t for s in consultas for t in re.findall(r"\b(?:FROM|JOIN)\s+([\w.()]+)", s)]
     assert set(tabelas) == {"gold.fato_saneamento_mortalidade", "gold.dim_municipio", "gold.dim_tipo_prestador_agua",
-                            "duckdb_tables()"}
-    assert all("schema_name = 'gold'" in s for s in consultas if "duckdb_tables()" in s)
+                            "pg_class", "pg_namespace"}
+    assert all("nspname = 'gold'" in s for s in consultas if "pg_class" in s)  # catálogo: só o esquema gold
     assert "silver." not in re.sub(r"#.*", "", "\n".join(_strings_sql(_codigo())))  # nenhuma consulta à Silver
 
 
@@ -703,14 +726,15 @@ def test_dashboard__somente_gold__conexao_read_only_e_fechada() -> None:
     chamadas = []
     for p in FONTES_PY:
         for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "connect":
+            if isinstance(n, ast.Call) and "connect" in {getattr(n.func, "attr", None), getattr(n.func, "id", None)}:
                 chamadas.append((p.name, n))
-    assert [nome for nome, _ in chamadas] == ["data.py"]
+    assert [nome for nome, _ in chamadas] == ["data.py", "data.py"]  # assinatura da Gold e leitura da Gold
     for _, chamada in chamadas:
         kw = {k.arg: k.value for k in chamada.keywords}
         assert isinstance(kw.get("read_only"), ast.Constant) and kw["read_only"].value is True
     fonte = (DASHBOARD_DIR / "data.py").read_text(encoding="utf-8")
     assert re.search(r"finally:\s*\n\s*con\.close\(\)", fonte)
+    assert re.search(r"with connect\(db, read_only=True\) as con:", fonte)  # o bloco `with` fecha a conexão
 
 
 _REDE = ("requests", "urllib", "http.client", "httpx", "aiohttp", "socket", "websocket", "urllib3", "ftplib", "smtplib")
@@ -833,7 +857,7 @@ def test_dashboard__lista_fechada_de_arquivos(env: DashboardEnv, espiao_de_arqui
             str(config.paths.bronze / "manifest.json"), str(config.dashboard.resultados_gold)} <= abertos
     assert {m for _, m, _ in espiao_de_arquivos} == {"r"}  # todos em modo leitura
     assert {Path(o).name for _, _, o in espiao_de_arquivos} <= {"data.py", "config.py"}
-    # o warehouse é aberto pelo DuckDB (sem `open` do Python) e só em leitura: nada no diretório muda
+    # o banco é lido pelo servidor PostgreSQL (sem `open` do Python) e só em leitura: nada no diretório muda
     assert _arvore(env.config_path.parent) == ambiente_antes
     assert {p: _sha_mtime(p) for p in projeto_antes} == projeto_antes
 
@@ -1508,7 +1532,7 @@ def test_dashboard__escala_rosa_do_mapa__na_tela(at: AppTest, env: DashboardEnv)
     ranking = _figura(at, "ranking")["data"][0]["marker"]
     assert ranking["colorscale"] == esperado
     assert ranking["line"] == {"width": 1, "color": painel.cores.desfecho}  # contorno na cor do desfecho
-    tx = [v for v in data.load_gold(env.config.paths.warehouse).municipios["tx_mort_pos_neonatal"] if v == v]
+    tx = [v for v in data.load_gold(env.config.database).municipios["tx_mort_pos_neonatal"] if v == v]
     assert (ranking["cmin"], ranking["cmax"]) == (min(tx), max(tx))  # faixa = a do mapa (data.faixa_metrica)
     for hipotese in ("H1", "H2"):  # o mapa da taxa nas seções de hipótese usa a mesma escala rosa
         mapa = _figura(at, f"mapa_{hipotese}_tx_mort_pos_neonatal")
