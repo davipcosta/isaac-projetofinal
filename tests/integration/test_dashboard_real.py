@@ -1,0 +1,306 @@
+"""Dashboard, malha e Gold com geometria sobre o banco real (`make run`), marcados `integration`.
+
+Cenários das specs de `openspec/changes/dashboard-streamlit/specs/`:
+- `dashboard`: "Renderização sem erro" (AppTest sobre a Gold real), "KPIs do Pará" (371.017 / 1.087 / 2,93 / 3,97 =
+  `resumo_uf` de `gold_qualidade.json`), "Taxas por quartil e por grupo" (todas as linhas das tabelas de H1, H2 e H3
+  de `lauda/08_resultados_gold.md`), "Filtro não altera a Gold" (banco e impressão digital iguais antes e depois de
+  filtrar na tela, e iguais a `lauda/reproducao.json`), "Mapa com os 144 municípios", "Aviso e análise seguinte";
+- `modelo-silver`: "Uma geometria por município" (144 linhas, os mesmos códigos de `silver.municipio`) e
+  "Serialização canônica" (texto canônico e tipo Polygon/MultiPolygon na Silver real);
+- `camada-gold`: "Mapa no notebook" (cópia do `03_gold` executada: 144 contornos desenhados em cada painel).
+
+Pulam com motivo claro se `data/warehouse.duckdb` ou os relatórios não existirem (rode `make run`).
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import nbformat
+import numpy as np
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from src.config import load_config
+from src.dashboard import data
+from src.gold.fingerprint import fingerprint_of_warehouse
+from src.silver.readers.malha import canonical_json
+from src.utils import notebooks
+from tests.conftest import PROJECT_ROOT
+
+pytestmark = pytest.mark.integration
+
+CONFIG = load_config(PROJECT_ROOT / "config.yaml")
+BANCO = CONFIG.paths.warehouse
+LAUDA_08 = PROJECT_ROOT / "lauda" / "08_resultados_gold.md"
+MULT = CONFIG.gold.multiplicador_taxa
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _exige_banco() -> None:
+    if not BANCO.is_file():
+        pytest.skip(f"{BANCO} não existe (rode `make run`)")
+    if not CONFIG.gold_report_file.is_file():
+        pytest.skip(f"{CONFIG.gold_report_file} não existe (rode `make run`)")
+
+
+@pytest.fixture(scope="module")
+def gold() -> data.GoldData:
+    return data.load_gold(BANCO)
+
+
+def _ptbr(texto: str) -> float:
+    return float(texto.replace(".", "").replace(",", "."))
+
+
+def _tabela_lauda(cabecalho_inicio: str) -> list[list[str]]:
+    linhas = LAUDA_08.read_text(encoding="utf-8").splitlines()
+    i = next(k for k, li in enumerate(linhas) if li.startswith(cabecalho_inicio))
+    corpo = []
+    for li in linhas[i + 2:]:
+        if not li.startswith("|"):
+            break
+        corpo.append([c.strip() for c in li.strip().strip("|").split("|")])
+    return corpo
+
+
+# --- KPIs do Pará -----------------------------------------------------------------------------------------------
+
+
+def test_dashboard__kpis_do_para__gold_real(gold: data.GoldData) -> None:
+    resumo = json.loads(CONFIG.gold_report_file.read_text(encoding="utf-8"))["resumo_uf"]
+
+    k = data.kpis(gold.municipios, MULT)
+
+    assert (k["municipios"], k["nascidos_vivos"], k["obitos_pos_neonatal"], k["tx_pos_neonatal"],
+            k["tx_neonatal_precoce"]) == (144, 371017, 1087, 2.93, 3.97)
+    assert (k["nascidos_vivos"], k["obitos_pos_neonatal"], k["obitos_neonatal_precoce"], k["tx_pos_neonatal"],
+            k["tx_neonatal_precoce"]) == (resumo["nascidos_vivos"], resumo["obitos_pos_neonatal"],
+                                          resumo["obitos_neonatal_precoce"], resumo["tx_pos_neonatal_agregada"],
+                                          resumo["tx_neonatal_precoce_agregada"])
+    assert (data.fmt_int(k["nascidos_vivos"]), data.fmt_int(k["obitos_pos_neonatal"]),
+            data.fmt_num(k["tx_pos_neonatal"]), data.fmt_num(k["tx_neonatal_precoce"])) == (
+        "371.017", "1.087", "2,93", "3,97")
+
+
+# --- Taxas por quartil e por grupo -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cabecalho, quartil, exposicao, q1, q4, dif_pos, dif_pre",
+    [("| Quartil de `pct_dom_sem_rede_agua`", "quartil_sem_rede_agua", "pct_dom_sem_rede_agua", 3.03, 2.56, -0.48, 0.68),
+     ("| Quartil de `pct_dom_esgoto_precario`", "quartil_esgoto_precario", "pct_dom_esgoto_precario", 3.34, 2.24,
+      -1.10, -0.80)],
+    ids=["H1_agua", "H2_esgoto"],
+)
+def test_dashboard__taxas_por_quartil_e_por_grupo__quartis_iguais_a_lauda_08(
+    gold: data.GoldData, cabecalho: str, quartil: str, exposicao: str, q1: float, q4: float, dif_pos: float,
+    dif_pre: float,
+) -> None:
+    tabela = data.taxas_por_quartil(gold.municipios, quartil, exposicao, MULT, CONFIG.gold.n_quantis)
+    lauda = _tabela_lauda(cabecalho)
+
+    assert len(lauda) == 4 and list(tabela["municipios"]) == [36, 36, 36, 36]
+    for linha, (rotulo, faixa, nv, pos, pre) in zip(tabela.itertuples(index=False), lauda):
+        assert rotulo.startswith(str(linha.quartil))
+        assert linha.nascidos_vivos == int(nv.replace(".", ""))
+        assert linha.tx_pos_neonatal == _ptbr(pos) and linha.tx_neonatal_precoce == _ptbr(pre)
+        assert faixa == f"{data.fmt_num(linha.exposicao_min)}–{data.fmt_num(linha.exposicao_max)}"
+    assert (tabela.iloc[0]["tx_pos_neonatal"], tabela.iloc[3]["tx_pos_neonatal"]) == (q1, q4)
+    assert data.diferenca_extremos(tabela, "obitos_pos_neonatal", MULT) == dif_pos
+    assert data.diferenca_extremos(tabela, "obitos_neonatal_precoce", MULT) == dif_pre
+
+
+def test_dashboard__taxas_por_quartil_e_por_grupo__grupos_iguais_a_lauda_08(gold: data.GoldData) -> None:
+    tabela = data.taxas_por_grupo(gold.municipios, gold.grupos, MULT)
+    lauda = _tabela_lauda("| Grupo (`dim_tipo_prestador_agua`)")
+
+    assert len(lauda) == len(tabela) == 5
+    for linha, (grupo, n, mediana, nv, obitos, tx) in zip(tabela.itertuples(index=False), lauda):
+        assert linha.descricao == grupo
+        assert (linha.municipios, linha.nascidos_vivos, linha.obitos_pos_neonatal) == (
+            int(n), int(nv.replace(".", "")), int(obitos.replace(".", "")))
+        assert linha.tx_pos_neonatal == _ptbr(tx) and linha.mediana_pct_sem_rede_agua == _ptbr(mediana)
+    cosanpa = tabela[tabela["descricao"] == "Companhia estadual (COSANPA)"].iloc[0]
+    assert (cosanpa["municipios"], cosanpa["tx_pos_neonatal"]) == (51, 2.91)
+    assert tabela["municipios"].sum() == 144
+
+
+# --- Mapa com os 144 municípios e orientação --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("coluna", [m.coluna for m in CONFIG.dashboard.metricas])
+def test_dashboard__mapa_com_os_144_municipios__gold_real(gold: data.GoldData, coluna: str) -> None:
+    colecao = data.feature_collection(gold.municipios, gold.geometrias, coluna)
+
+    assert len(colecao["features"]) == 144
+    assert [f["id"] for f in colecao["features"]] == sorted(gold.geometrias)
+    valores = dict(zip(gold.municipios["cod_municipio"], gold.municipios[coluna]))
+    for feature in colecao["features"]:
+        assert feature["properties"][coluna] == valores[feature["id"]] and feature["properties"][coluna] is not None
+    json.dumps(colecao, allow_nan=False)
+
+
+def _area(anel: list[list[float]]) -> float:
+    return sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(anel, anel[1:])) / 2
+
+
+def test_orientacao_d3_na_malha_real_nao_altera_a_gold(gold: data.GoldData) -> None:
+    con = duckdb.connect(str(BANCO), read_only=True)
+    try:
+        textos = dict(con.execute("SELECT cod_municipio, geometria_geojson FROM gold.dim_municipio").fetchall())
+    finally:
+        con.close()
+    colecao = data.feature_collection(gold.municipios, gold.geometrias, "tx_mort_pos_neonatal")
+
+    saida = data.orientacao_d3(colecao)
+
+    for f_out in saida["features"]:
+        geometria = f_out["geometry"]
+        poligonos = [geometria["coordinates"]] if geometria["type"] == "Polygon" else geometria["coordinates"]
+        for poligono in poligonos:
+            assert _area(poligono[0]) < 0 and all(_area(b) > 0 for b in poligono[1:])
+    for codigo, texto in textos.items():  # as geometrias lidas da Gold continuam idênticas ao texto gravado
+        assert canonical_json(gold.geometrias[codigo]) == texto
+        original = gold.geometrias[codigo]
+        poligonos = [original["coordinates"]] if original["type"] == "Polygon" else original["coordinates"]
+        assert all(_area(p[0]) > 0 for p in poligonos)  # malha do IBGE: externo anti-horário (RFC 7946)
+
+
+# --- Silver e Gold com a malha real ------------------------------------------------------------------------------
+
+
+def test_modelo_silver__uma_geometria_por_municipio__bronze_real() -> None:
+    con = duckdb.connect(str(BANCO), read_only=True)
+    try:
+        silver = dict(con.execute("SELECT cod_municipio, geometria_geojson FROM silver.municipio_geometria").fetchall())
+        municipios = {r[0] for r in con.execute("SELECT cod_municipio FROM silver.municipio").fetchall()}
+        gold_geo = dict(con.execute("SELECT cod_municipio, geometria_geojson FROM gold.dim_municipio").fetchall())
+    finally:
+        con.close()
+    assert len(silver) == 144 and set(silver) == municipios
+    assert gold_geo == silver  # a Gold copia a Silver byte a byte
+    tipos = {}
+    for texto in silver.values():
+        objeto = json.loads(texto)
+        assert texto == canonical_json(objeto)
+        tipos[objeto["type"]] = tipos.get(objeto["type"], 0) + 1
+    assert tipos == {"Polygon": 137, "MultiPolygon": 7}  # design: 137 Polygon e 7 MultiPolygon
+
+
+def test_modelo_silver__serializacao_canonica__malha_real_igual_a_bronze() -> None:
+    bronze = PROJECT_ROOT / "data" / "bronze" / "ibge_malha_municipal" / "ibge_malha_municipal.geojson"
+    documento = json.loads(bronze.read_bytes())
+    esperado = {f["properties"]["codarea"]: json.dumps(f["geometry"], sort_keys=True, separators=(",", ":"))
+                for f in documento["features"]}
+    con = duckdb.connect(str(BANCO), read_only=True)
+    try:
+        silver = dict(con.execute("SELECT cod_municipio, geometria_geojson FROM silver.municipio_geometria").fetchall())
+    finally:
+        con.close()
+    assert silver == esperado
+
+
+# --- Tela sobre a Gold real -------------------------------------------------------------------------------------
+
+
+def _app(config_path: str) -> None:
+    from src.dashboard.app import main
+
+    main(config_path)
+
+
+def _decodifica(valor: Any) -> Any:
+    if isinstance(valor, dict):
+        if "bdata" in valor and "dtype" in valor:
+            return np.frombuffer(base64.b64decode(valor["bdata"]), dtype=np.dtype(valor["dtype"])).tolist()
+        return {k: _decodifica(v) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [_decodifica(v) for v in valor]
+    return valor
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_dashboard__renderizacao_sem_erro__gold_real() -> None:
+    referencia = json.loads(CONFIG.reproducao.referencia.read_text(encoding="utf-8"))["hash_global"]
+    sha_antes, fp_antes = _sha(BANCO), fingerprint_of_warehouse(BANCO).hash_global
+
+    at = AppTest.from_function(_app, args=(str(PROJECT_ROOT / "config.yaml"),), default_timeout=120)
+    at.run()
+
+    assert not at.exception and not at.error
+    assert [(m.label, m.value) for m in at.metric][:5] == [
+        ("Municípios", "144"), ("Nascidos vivos", "371.017"), ("Óbitos pós-neonatais", "1.087"),
+        ("Taxa pós-neonatal", "2,93"), ("Taxa neonatal precoce", "3,97")]
+    assert [t.label.split(" ·")[0] for t in at.tabs][:3] == ["H1", "H2", "H3"]
+    figuras = [_decodifica(json.loads(el.proto.spec)) for el in at.get("plotly_chart")]
+    mapa = next(f for f in figuras if any(t["type"] == "choropleth" for t in f["data"]))
+    assert len([t for t in mapa["data"] if t["type"] == "choropleth"][-1]["geojson"]["features"]) == 144
+    configs = [json.loads(el.proto.config) for el in at.get("plotly_chart")]
+    assert all(c.get("topojsonURL") == "app/static/" for c, f in zip(configs, figuras)
+               if any(t["type"] == "choropleth" for t in f["data"]))
+    barras = [f for f in figuras if [t.get("name") for t in f["data"] if t["type"] == "bar"]
+              == ["Pós-neonatal (28–364 dias)", "Neonatal precoce (0–6 dias, contraste)"]]
+    assert [round(y, 2) for y in barras[0]["data"][0]["y"]] == [3.03, 3.50, 2.52, 2.56]
+    assert [round(y, 2) for y in barras[1]["data"][0]["y"]] == [3.34, 2.50, 2.66, 2.24]
+    assert ("Q4 − Q1, taxa pós-neonatal", "−0,48") in [(m.label, m.value) for m in at.metric]
+    assert ("Q4 − Q1, taxa pós-neonatal", "−1,10") in [(m.label, m.value) for m in at.metric]
+    infos = [i.value for i in at.info]
+    for h in ("H1", "H2", "H3"):
+        assert any(f"Análise seguinte ({h})" in i and len(i) > 120 for i in infos), h
+    assert any("sub-registro" in w.value for w in at.warning)
+    assert any(referencia in c.value and "idêntica à referência" in c.value for c in at.caption)
+
+    # Filtro não altera a Gold: grupo COSANPA e mínimo de 1.000 nascidos vivos
+    at.multiselect(key="filtro_grupos").set_value([1]).run()
+    at.slider(key="filtro_nv").set_value(1000).run()
+
+    assert not at.exception
+    sel = data.filtrar(data.load_gold(BANCO).municipios, [1], 1000)
+    assert (("Municípios selecionados", f"{len(sel)} de 144") in [(m.label, m.value) for m in at.metric])
+    assert at.get("download_button")[0].proto.label == f"Baixar CSV ({len(sel)} municípios)"
+    assert [(m.label, m.value) for m in at.metric][:5][3] == ("Taxa pós-neonatal", "2,93")
+    assert _sha(BANCO) == sha_antes
+    assert fingerprint_of_warehouse(BANCO).hash_global == fp_antes == referencia
+
+
+# --- Mapa no notebook (execução) ---------------------------------------------------------------------------------
+
+
+def test_camada_gold__mapa_no_notebook__144_contornos(tmp_path: Path) -> None:
+    """Executa uma cópia do `03_gold` (diretório de trabalho na raiz, banco real em somente leitura) com uma célula a
+    mais no fim que confere os contornos desenhados na Figura 6."""
+    original = PROJECT_ROOT / "notebooks" / "03_gold.ipynb"
+    copia = tmp_path / original.name
+    shutil.copy(original, copia)
+    nb = nbformat.read(copia, as_version=4)
+    nb.cells.append(nbformat.v4.new_code_cell(
+        "from matplotlib.collections import PatchCollection as _PC\n"
+        "_colecoes = [c for e in eixos for c in e.collections if isinstance(c, _PC)]\n"
+        "assert len(_colecoes) == len(MAPAS) == 3, len(_colecoes)\n"
+        "assert all(len(c.get_paths()) == 144 for c in _colecoes)\n"
+        "assert len(contornos) == 144 and set(contornos) == set(fato['cod_municipio'])\n"
+        "assert all(len(c.get_array()) == 144 for c in _colecoes)\n"
+        "print('MAPA_OK', len(contornos))\n"))
+    nbformat.write(nb, copia)
+    sha_antes = _sha(BANCO)
+
+    notebooks.execute_notebook(copia, timeout=600, cwd=PROJECT_ROOT)
+
+    executado = nbformat.read(copia, as_version=4)
+    saidas = [o for c in executado.cells if c.cell_type == "code" for o in c.get("outputs", [])]
+    assert not any(o.get("output_type") == "error" for o in saidas)
+    assert any("MAPA_OK 144" in (o.get("text") or "") for o in saidas)
+    texto = json.dumps(saidas, ensure_ascii=False)
+    assert re.search(r"Figura 6 \(H1, H2\) — 144 municípios", texto) or "image/png" in texto
+    assert _sha(BANCO) == sha_antes

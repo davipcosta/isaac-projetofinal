@@ -203,3 +203,14 @@ def test_geojson_invalido_nao_substitui_a_versao_anterior_no_refresh(config: Con
 
     assert report.count(Outcome.FAILED) == 1
     assert destino.read_bytes() == anterior
+
+
+@pytest.mark.parametrize("formato", ["geojson", "sidra_json", "json"])
+def test_json_com_aninhamento_profundo_vira_structure_error(formato: str) -> None:
+    """Resposta hostil com aninhamento muito profundo (RecursionError no `json`) é rejeitada como erro de estrutura,
+    com fonte e arquivo (logo entra no retry), em vez de derrubar a tarefa com uma exceção crua."""
+    task = DownloadTask("fonte_x", "arquivo_x.json", "https://fontes.invalid/x", formato)
+    profundo = b"[" * 200_000 + b"]" * 200_000
+
+    with pytest.raises(StructureError, match=r"fonte 'fonte_x', arquivo 'arquivo_x\.json'"):
+        validate(task, profundo)

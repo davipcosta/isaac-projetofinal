@@ -217,32 +217,46 @@ def test_multipolygon_malformado_e_rejeitado(tmp_path: Path, multi: Any) -> None
 
 
 @pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
-def test_modelo_silver__geometria_invalida__nan_infinity_rejeitados(tmp_path: Path, literal: str) -> None:
+@pytest.mark.parametrize("indice", [0, 2], ids=["primeiro_poligono", "ultimo_poligono"])
+def test_modelo_silver__geometria_invalida__nan_infinity_nomeia_o_municipio(tmp_path: Path, literal: str,
+                                                                              indice: int) -> None:
+    """NaN/Infinity (literais aceitos pelo `json` do Python, fora do JSON padrão) numa coordenada: a camada falha
+    nomeando a feature e o município (spec "Geometria inválida"; ressalva B2 do reviewer)."""
+    codigo, nome = MINI_MUNICIPIOS[indice]
     texto = json.dumps({"type": "FeatureCollection", "features": _features()})
-    texto = texto.replace("-2.5", literal, 1)  # primeiro município (Abaetetuba)
+    alvo = json.dumps(mini_geometry(indice)["coordinates"])
+    assert alvo in texto
+    texto = texto.replace(alvo, alvo.replace("-2.5", literal, 1))
     assert literal in texto
 
     with pytest.raises(MalhaFormatError) as info:
         _read(_write(tmp_path, texto))
 
-    assert REL_MALHA in str(info.value) and literal in str(info.value)
+    mensagem = str(info.value)
+    assert REL_MALHA in mensagem and f"feature {indice}" in mensagem
+    assert f"município {codigo} ({nome})" in mensagem and "não finita" in mensagem
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Defeito D-NaN (relatório do tester, dashboard-streamlit): a spec manda a camada falhar NOMEANDO O MUNICÍPIO "
-    "quando há NaN/Infinity; o leitor rejeita no json.loads (parse_constant) antes de saber a feature e a mensagem só "
-    "cita o arquivo."))
-@pytest.mark.parametrize("literal", ["NaN", "Infinity"])
-def test_modelo_silver__geometria_invalida__nan_infinity_nomeia_o_municipio(tmp_path: Path, literal: str) -> None:
+def test_modelo_silver__geometria_invalida__nan_em_multipolygon_nomeia_o_municipio(tmp_path: Path) -> None:
+    multi = {"type": "MultiPolygon", "coordinates": [[_quadrado(-50.0, -3.0)], [_quadrado(-48.0, -3.0)]]}
     features = _features()
-    texto = json.dumps({"type": "FeatureCollection", "features": features})
-    alvo = json.dumps(mini_geometry(2)["coordinates"])  # Marabá
-    texto = texto.replace(alvo, alvo.replace("-2.5", literal, 1))
+    features[1] = _feature("1501782", multi)
+    texto = json.dumps({"type": "FeatureCollection", "features": features}).replace("-47.5", "NaN", 1)
+    assert "NaN" in texto
 
-    with pytest.raises(MalhaFormatError) as info:
+    with pytest.raises(MalhaFormatError, match=r"feature 1, município 1501782 \(Breu Branco\).*não finita"):
         _read(_write(tmp_path, texto))
 
-    assert MARABA in str(info.value)
+
+def test_malha_com_aninhamento_profundo_vira_erro_de_formato(tmp_path: Path) -> None:
+    """JSON hostil com aninhamento muito profundo (RecursionError no `json`) vira MalhaFormatError nomeando o
+    arquivo, não uma exceção crua (ressalva do reviewer)."""
+    profundo = b'{"type": "FeatureCollection", "features": ' + b"[" * 200_000 + b"]" * 200_000 + b"}"
+
+    with pytest.raises(MalhaFormatError) as info:
+        _read(_write(tmp_path, profundo))
+
+    assert REL_MALHA in str(info.value)
 
 
 @pytest.mark.parametrize(
