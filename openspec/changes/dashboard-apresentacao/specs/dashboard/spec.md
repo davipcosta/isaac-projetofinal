@@ -1,0 +1,151 @@
+# Spec Delta — dashboard
+
+## MODIFIED Requirements
+
+### Requirement: Dashboard reexecutável sobre a Gold
+O comando `make dashboard` SHALL iniciar a aplicação Streamlit `src/dashboard/app.py`, que SHALL ler o banco de `paths.warehouse` do `config.yaml` em modo somente leitura e consultar apenas tabelas do esquema `gold`, sem requisições de rede e sem escrita. O caminho do `config.yaml` SHALL poder ser trocado (`app.main(config_path)`).
+
+#### Scenario: Renderização sem erro
+- **WHEN** o app é executado com `streamlit.testing.v1.AppTest.from_function` sobre uma Gold sintética (e, marcado `integration`, sobre a Gold real)
+- **THEN** ele renderiza sem exceção e mostra as seções Introdução, Dados e ligações, H1, H2, H3 e Municípios, com os KPIs, o mapa panorama, as três seções de hipótese e a tabela de municípios
+
+#### Scenario: Somente Gold
+- **WHEN** o código de `src/dashboard/` é inspecionado
+- **THEN** toda consulta SQL referencia apenas tabelas `gold.*`, a conexão é aberta com `read_only=True` e fechada depois da leitura, não há bibliotecas de rede nem comandos de escrita, o mapa não usa `choropleth_map`/`mapbox`, e `.streamlit/config.toml` desliga a telemetria e escuta só em `localhost`
+
+#### Scenario: Banco ausente
+- **WHEN** o app é executado com `paths.warehouse` apontando para um arquivo inexistente ou sem esquema `gold`
+- **THEN** ele mostra uma mensagem que orienta rodar `make run` e não exibe stack trace
+
+### Requirement: Conteúdo por hipótese e por município
+O dashboard SHALL apresentar KPIs do Pará, filtros de grupo de prestador e de mínimo de nascidos vivos numa barra no topo da página (sem barra lateral), mapa coroplético com métrica selecionável (taxa pós-neonatal, taxa neonatal precoce, % sem rede de água, % esgoto precário), uma seção por hipótese com taxas agregadas por quartil ou grupo e dispersão exposição × taxa, ranking, ficha do município e tabela com download CSV.
+
+#### Scenario: Mapa com os 144 municípios
+- **WHEN** o mapa é montado sem filtros
+- **THEN** a FeatureCollection tem 144 features, uma por `cod_municipio` da Gold, cada uma com a métrica selecionada
+
+#### Scenario: Contraste neonatal precoce em H1 e H2
+- **WHEN** as seções H1 e H2 são exibidas
+- **THEN** as barras por quartil mostram a taxa pós-neonatal e a neonatal precoce lado a lado
+
+#### Scenario: Ficha do município
+- **WHEN** o usuário seleciona um município na seção Municípios
+- **THEN** a ficha mostra o nome, as duas exposições e seus quartis, o grupo de prestador, nascidos vivos, óbitos e as duas taxas, iguais às da Gold
+
+#### Scenario: Download da tabela
+- **WHEN** o usuário baixa a tabela filtrada
+- **THEN** o CSV tem uma linha por município selecionado e as colunas da tabela exibida, sem a coluna de geometria
+
+#### Scenario: Filtros fora da barra lateral
+- **WHEN** o app é renderizado
+- **THEN** a barra lateral não tem nenhum elemento, e os filtros de grupo de prestador e de mínimo de nascidos vivos aparecem uma única vez, antes das seções, e valem para todas elas
+
+### Requirement: Leitura descritiva
+O dashboard SHALL NOT executar testes estatísticos, ajustar modelos, calcular correlações, recalcular quartis ou grupos nem desenhar linhas de tendência, e SHALL exibir o aviso de que as taxas são registradas (sub-registro do Registro Civil) e, em cada seção de hipótese, a análise que viria em seguida, conforme `lauda/08_resultados_gold.md`.
+
+#### Scenario: Sem inferência
+- **WHEN** o código de `src/dashboard/` é inspecionado
+- **THEN** não há chamadas a bibliotecas de testes estatísticos ou modelos (ex.: `scipy.stats`, `statsmodels`, `sklearn`), nem `.corr(`, `np.corrcoef`, `numpy.polyfit`, `qcut`/`NTILE`, nem a opção `trendline` do Plotly
+
+#### Scenario: Aviso e análise seguinte
+- **WHEN** o app é renderizado
+- **THEN** aparece o aviso sobre taxas registradas e sub-registro, e cada seção H1, H2 e H3 mostra o texto "Análise seguinte" extraído de `lauda/08_resultados_gold.md`, não vazio
+
+## ADDED Requirements
+
+### Requirement: Seções da apresentação
+O dashboard SHALL organizar o conteúdo em seções navegáveis, nesta ordem: Introdução, Dados e ligações, H1 — Água, H2 — Esgoto, H3 — Prestador de água e Municípios. Os rótulos das seções e o apresentador de cada uma SHALL vir do `config.yaml`; seção com apresentador configurado SHALL mostrar o nome dele no cabeçalho.
+
+#### Scenario: Ordem e rótulos das seções
+- **WHEN** o app é renderizado com o `config.yaml` do projeto
+- **THEN** a navegação mostra exatamente as seis seções na ordem Introdução, Dados e ligações, H1, H2, H3, Municípios, com os rótulos do `config.yaml`
+
+#### Scenario: Apresentador no cabeçalho
+- **WHEN** o app é renderizado com o `config.yaml` do projeto
+- **THEN** o cabeçalho de Dados e ligações mostra "Rafael da Cruz Diniz", o de H1 "Ramon Silva de Souza", o de H2 "Thiago Gomes Beltrão Pamplona" e o de H3 "Davi Pimentel Costa"
+
+#### Scenario: Configuração inválida das seções
+- **WHEN** o `config.yaml` omite uma das seis seções, repete uma, ou dá a uma seção um apresentador vazio
+- **THEN** `load_config` levanta `ConfigError` nomeando a chave
+
+### Requirement: Introdução
+A seção Introdução SHALL mostrar o contexto do tema (por que o componente pós-neonatal), a pergunta central, as três hipóteses em cartões (enunciado e apresentador), os KPIs do Pará, o mapa panorama com métrica selecionável e o ranking pela mesma métrica, e o aviso de taxas registradas.
+
+#### Scenario: Conteúdo da introdução
+- **WHEN** a Introdução é renderizada sobre a Gold da Bronze versionada
+- **THEN** ela mostra a pergunta do `config.yaml`, os enunciados de H1, H2 e H3, os KPIs 371.017 nascidos vivos, 1.087 óbitos pós-neonatais, 2,93 e 3,97, o mapa com 144 municípios e o aviso de sub-registro
+
+### Requirement: Seção de dados e ligações
+A seção Dados e ligações SHALL mostrar, para cada fonte do `config.yaml`, os arquivos brutos da Bronze com nome, formato, tamanho, data/hora de coleta (UTC), sha256 abreviado e URL, lidos de `data/bronze/manifest.json` sem escrita, o campo que traz o código IBGE e o uso no projeto; e SHALL mostrar como as fontes se ligam (diagrama Bronze → Silver → Gold e regras de ligação).
+
+#### Scenario: Arquivos da Bronze listados
+- **WHEN** a seção é renderizada com o manifesto versionado
+- **THEN** ela lista os 11 arquivos do manifesto, agrupados nas 7 fontes, e o tamanho total exibido é a soma de `size_bytes` do manifesto (23.219.849 bytes)
+
+#### Scenario: Ligação pelas chaves
+- **WHEN** a seção é renderizada
+- **THEN** ela mostra a chave comum `cod_municipio` (código IBGE de 7 dígitos), o campo de origem do código em cada fonte (`id`, `properties.codarea`, `D1C`, `Codigo do IBGE`) e um diagrama que liga cada fonte às tabelas da Silver e estas às tabelas da Gold
+
+#### Scenario: Manifesto ausente ou inválido
+- **WHEN** `data/bronze/manifest.json` não existe ou não é um JSON válido
+- **THEN** a seção mostra um aviso dizendo que o manifesto não pôde ser lido, as demais seções renderizam normalmente e nada é gravado
+
+#### Scenario: Somente leitura do manifesto
+- **WHEN** o app é renderizado
+- **THEN** o sha256 e o horário de modificação de `data/bronze/manifest.json` e dos arquivos da Bronze não mudam
+
+### Requirement: Seção de hipótese aprofundada
+Cada seção H1, H2 e H3 SHALL apresentar, em blocos nesta ordem: a hipótese e o mecanismo esperado; como foi medida (fonte, categorias usadas, quartis ou grupos, taxa agregada); onde (mapa da exposição ao lado do mapa da taxa pós-neonatal; em H3, mapa dos grupos de prestador); o que os dados mostram (diferença ou comparação, gráfico de barras, dispersão e tabela); e a leitura com a análise seguinte.
+
+#### Scenario: Blocos de cada hipótese
+- **WHEN** as seções H1, H2 e H3 são renderizadas
+- **THEN** cada uma mostra os cinco blocos na ordem, com textos não vazios, dois mapas em H1 e H2 (exposição e taxa pós-neonatal) e o mapa dos grupos de prestador em H3
+
+#### Scenario: Como medimos com as categorias da fonte
+- **WHEN** as seções H1 e H2 são renderizadas
+- **THEN** H1 cita a tabela SIDRA 6803 e a categoria 72144, e H2 cita a tabela SIDRA 6805 e as categorias precárias 72113, 92858, 72114, 72115 e 92861, como no `config.yaml`
+
+#### Scenario: Critério descritivo avaliado sobre os números exibidos
+- **WHEN** H1 e H2 são renderizadas sem filtros sobre a Gold da Bronze versionada
+- **THEN** cada uma mostra o critério de `lauda/01_objetivo_e_recorte.md` (Q4 − Q1 da taxa pós-neonatal positivo e maior que o da neonatal precoce) como "não atendido", com Q4 − Q1 pós-neonatal de −0,48 em H1 e −1,10 em H2
+
+#### Scenario: Critério de H3
+- **WHEN** H3 é renderizada sem filtros sobre a Gold da Bronze versionada
+- **THEN** ela mostra o critério de H3 (mediana do % sem rede e taxa agregada pós-neonatal da COSANPA acima das do serviço municipal e da empresa privada) como "não atendido", com COSANPA 59,01 e 2,91, serviço municipal 38,02 e 2,99, empresa privada 59,62 e 3,13
+
+#### Scenario: Critério com filtros
+- **WHEN** o usuário filtra a seleção
+- **THEN** o critério exibido é reavaliado sobre os números da seleção e o texto indica que vale para a seleção atual; se um quartil ou grupo necessário ficar vazio, o critério aparece como "indisponível na seleção" sem erro
+
+### Requirement: Sem gráficos de linha e afins
+Nenhuma figura do dashboard SHALL ter traço com linhas (gráfico de linha, área ou linhas ligando pontos), linha de referência ou de tendência, nem gráfico de pizza, rosca, velocímetro/indicador ou eixo vertical duplo. Os tipos permitidos são mapa coroplético, barras, dispersão de pontos e tabelas.
+
+#### Scenario: Figuras renderizadas sem linhas
+- **WHEN** todas as figuras Plotly do app renderizado são inspecionadas
+- **THEN** nenhum traço é do tipo `pie`, `indicator`, `funnelarea`, `sunburst` ou `treemap`, nenhum traço `scatter` tem `lines` no `mode` nem `fill`, o layout não tem `shapes` nem `yaxis2`, e cada traço é `choropleth`, `bar` ou `scatter` só com marcadores
+
+#### Scenario: Código sem linhas
+- **WHEN** o código de `src/dashboard/` é inspecionado
+- **THEN** não há `px.line`, `px.area`, `px.pie`, `go.Pie`, `go.Indicator`, `add_hline`, `add_vline`, `add_shape` nem `st.line_chart`/`st.area_chart`
+
+### Requirement: Layout inspirado no Bootstrap
+O dashboard SHALL usar um layout inspirado no Bootstrap 5 — barra de navegação no topo, navegação por pílulas, conteúdo em cartões com cabeçalho, badges e alertas — com a paleta e a tipografia do Bootstrap, em CSS do próprio projeto, sem carregar folhas de estilo, fontes ou scripts de fora.
+
+#### Scenario: Estilo local
+- **WHEN** o código de `src/dashboard/` e o HTML injetado pelo app são inspecionados
+- **THEN** não há `<link>`, `@import`, `<script>` nem URL `http(s)://` em CSS, e o tema de `.streamlit/config.toml` usa as cores do Bootstrap (primária `#0d6efd`, fundo secundário `#f8f9fa`, texto `#212529`)
+
+#### Scenario: Barra de navegação
+- **WHEN** o app é renderizado
+- **THEN** o topo mostra a barra com o título do `config.yaml` e o subtítulo das fontes, antes da barra de filtros e das seções
+
+### Requirement: Cor do desfecho em rosa-claro
+O mapa da taxa pós-neonatal SHALL usar uma escala sequencial de rosa que começa em rosa-claro, sem tons de vermelho ou laranja, e a taxa pós-neonatal SHALL ter a mesma cor rosa nos gráficos de barras e de dispersão e no destaque da ficha.
+
+#### Scenario: Escala rosa do mapa
+- **WHEN** o mapa da taxa pós-neonatal é montado
+- **THEN** todas as cores da escala têm matiz HSL entre 300° e 350° (rosa/magenta) e a primeira tem luminosidade HSL de pelo menos 80%
+
+#### Scenario: Mesma cor nas barras
+- **WHEN** as barras por quartil de H1 e H2 e as barras por grupo de H3 são montadas
+- **THEN** as barras da taxa pós-neonatal usam a cor rosa configurada, distinta do cinza dos municípios fora do filtro e da cor do contraste neonatal precoce
