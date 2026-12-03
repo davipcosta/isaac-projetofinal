@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,11 @@ from src.utils import logging_setup
 from tests.bronze_support import populate_bronze
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
+
+_MPLBACKEND_ORIGINAL: str | None = os.environ.get("MPLBACKEND")
+"""`MPLBACKEND` do ambiente antes da coleta. `import streamlit` (testes do dashboard) faz
+`os.environ["MPLBACKEND"] = "Agg"` no processo inteiro; os kernels dos notebooks executados depois pelos testes herdariam
+a variável e o `plt.show()` deixaria de gravar as figuras (saídas `image/png`)."""
 
 SINISA_MEMBER: str = (
     "SINISA_Resultados_Ref2023/Água - Base Municipal/SINISA_AGUA_Indicadores_Base Municipal_2023.xlsx"
@@ -239,3 +245,12 @@ def _reset_pipeline_logging() -> Iterator[None]:
     """Remove e fecha os handlers instalados por `setup_logging` ao fim de cada teste."""
     yield
     logging_setup._remove_pipeline_handlers(logging.getLogger())
+
+
+@pytest.fixture(autouse=True)
+def _restaura_mplbackend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Desfaz, em cada teste, o `MPLBACKEND=Agg` que o `import streamlit` deixa no ambiente do processo."""
+    if _MPLBACKEND_ORIGINAL is None:
+        monkeypatch.delenv("MPLBACKEND", raising=False)
+    else:
+        monkeypatch.setenv("MPLBACKEND", _MPLBACKEND_ORIGINAL)

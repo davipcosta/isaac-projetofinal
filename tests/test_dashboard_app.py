@@ -602,3 +602,49 @@ def test_app_nao_calcula_taxas_por_conta_propria() -> None:
     fonte = (DASHBOARD_DIR / "app.py").read_text(encoding="utf-8")
     assert not re.search(r"\.sum\(\)\s*[*/]|/\s*\w+\[\"nascidos_vivos\"\]", fonte)
     assert "multiplicador_taxa" not in fonte.replace("config.gold.multiplicador_taxa", "")
+
+
+# --- Ressalvas R3/R4 do reviewer: rótulos do filtro, escala recortada e delta da ficha ----------------------------
+
+
+def test_filtro_de_grupos_mostra_o_n_de_cada_grupo(at: AppTest) -> None:
+    filtro = at.multiselect(key="filtro_grupos")
+    assert filtro.value == [1, 2, 3, 4, 5]
+    assert list(filtro.options) == ["Companhia estadual (COSANPA) (4)", "Serviço municipal (4)", "Empresa privada (2)",
+                                    "Mais de um prestador (1)", "Sem informação no SINISA 2023 (1)"]
+
+
+def test_escala_do_mapa_e_do_ranking_comeca_em_escala_inicio(at: AppTest, env: DashboardEnv) -> None:
+    import plotly.express as px
+
+    inicio = env.config.dashboard.escala_inicio
+    assert inicio == 0.3
+    metrica = env.config.dashboard.metrica("tx_mort_pos_neonatal")
+    primeira, ultima = px.colors.sample_colorscale(metrica.escala, [inicio, 1.0])
+    figuras = _figuras(at)
+    principal = [t for t in _mapas(at)[0]["data"] if t["type"] == "choropleth"][-1]
+    escala = principal["colorscale"]
+    assert escala[0] == [0, primeira] or escala[0] == [0.0, primeira]
+    assert escala[-1][1] == ultima and escala[-1][0] == 1
+    ranking = next(f for f in figuras if f["data"][0]["type"] == "bar" and f["data"][0].get("orientation") == "h")
+    marcador = ranking["data"][0]["marker"]
+    assert marcador["colorscale"] == escala  # mesma escala do mapa
+    tx = [v for v in data.load_gold(env.config.paths.warehouse).municipios["tx_mort_pos_neonatal"] if v == v]
+    assert (marcador["cmin"], marcador["cmax"]) == (min(tx), max(tx))  # faixa = a do mapa (data.faixa_metrica)
+
+
+def test_escalas_das_metricas_sem_cinza(env: DashboardEnv) -> None:
+    """O cinza é reservado aos municípios fora do filtro: nenhuma métrica usa `Greys`/`gray`."""
+    escalas = [m.escala for m in env.config.dashboard.metricas]
+    assert not any(re.search(r"gr[ae]y", e, re.IGNORECASE) for e in escalas)
+    assert env.config.dashboard.metrica("tx_mort_neonatal_precoce").escala == "Teal"
+
+
+def test_delta_da_ficha_compara_com_o_para(at: AppTest, gold: data.GoldData) -> None:
+    at.selectbox(key="ficha_municipio").set_value("1510001").run()
+    para = data.kpis(gold.municipios, 1000)
+    f = data.ficha(gold.municipios, "1510001")
+    deltas = {m.label: m.proto.delta for m in at.metric if m.proto.delta}
+    esperado = data.diferenca_para(f["tx_mort_pos_neonatal"], para["tx_pos_neonatal"])
+    assert esperado and esperado > 0
+    assert deltas["Taxa pós-neonatal"] == f"+{_ptbr(esperado)} vs Pará"

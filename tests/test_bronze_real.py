@@ -59,9 +59,11 @@ def _municipios(real: Config) -> set[str]:
 # --- arquivos e manifesto ----------------------------------------------------------------------------------
 
 
-def test_bronze_real__exatamente_os_10_arquivos_do_plano(real: Config) -> None:
+def test_bronze_real__exatamente_os_11_arquivos_do_plano(real: Config) -> None:
     bronze = real.paths.bronze
     on_disk = sorted(p.relative_to(bronze).as_posix() for p in bronze.rglob("*") if p.is_file())
+
+    assert len(plan_downloads(real)) == 11 and len(on_disk) == 12  # 11 arquivos + manifest.json
 
     assert on_disk == sorted([t.relative_path for t in plan_downloads(real)] + [MANIFEST_FILENAME])
     assert not [p for p in on_disk if p.endswith(".part")]

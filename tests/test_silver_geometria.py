@@ -595,3 +595,52 @@ def test_catalogo_municipio_geometria_pk_fk_indice_e_tipos(con: duckdb.DuckDBPyC
     assert tipos == [("cod_municipio", "VARCHAR", False), ("geometria_geojson", "VARCHAR", False)]
     assert len(SILVER_TABLES) == 13 and "municipio_geometria" in SILVER_TABLES
     assert SILVER_TABLES.index("municipio") < SILVER_TABLES.index("municipio_geometria")
+
+
+# --- Não finito fora das coordenadas (correção B2 do coder) ----------------------------------------------------
+
+
+def test_nao_finito_fora_das_coordenadas_da_geometria_nomeia_o_municipio(tmp_path: Path) -> None:
+    """NaN num membro da geometria que não é coordenada (ex.: `bbox`) não pode chegar à Silver: a serialização
+    canônica (`allow_nan=False`) o recusa nomeando feature e município."""
+    features = _features()
+    features[2]["geometry"] = {**mini_geometry(2), "bbox": [-50.0, -3.0, -49.5, 0.0]}
+    texto = json.dumps({"type": "FeatureCollection", "features": features}).replace("0.0]", "NaN]", 1)
+    assert "NaN" in texto
+
+    with pytest.raises(MalhaFormatError) as info:
+        _read(_write(tmp_path, texto))
+
+    assert f"feature 2, município {MARABA} (Marabá)" in str(info.value) and "canônica" in str(info.value)
+
+
+def test_nao_finito_nas_propriedades_nao_vai_para_a_silver(tmp_path: Path) -> None:
+    """Propriedades da feature (fora `codarea`) não são gravadas: um NaN ali não contamina a geometria."""
+    features = _features()
+    features[0]["properties"]["area_km2"] = 1.5
+    texto = json.dumps({"type": "FeatureCollection", "features": features}).replace("1.5", "NaN", 1)
+
+    frame = _read(_write(tmp_path, texto))
+
+    assert "NaN" not in "".join(frame["geometria_geojson"]) and "nan" not in "".join(frame["geometria_geojson"])
+    assert frame["geometria_geojson"].iloc[0] == canonical_json(mini_geometry(0))
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity"])
+def test_codigo_nao_finito_e_rejeitado(tmp_path: Path, literal: str) -> None:
+    features = _features()
+    features[1]["properties"]["codarea"] = 0.5
+    texto = json.dumps({"type": "FeatureCollection", "features": features}).replace("0.5", literal, 1)
+    with pytest.raises(MalhaFormatError, match=r"feature 1: propriedade 'codarea' inválida"):
+        _read(_write(tmp_path, texto))
+
+
+def test_nan_na_malha_interrompe_a_camada_nomeando_o_municipio(config: Config) -> None:
+    _run(config)
+    antes = _dump(config)
+    texto = malha_bytes().decode().replace("-2.5", "NaN", 1)
+    populate_silver_bronze(config, {REL_MALHA: texto.encode()})
+
+    with pytest.raises(MalhaFormatError, match=r"município 1500107 \(Abaetetuba\): coordenada não finita"):
+        _run(config)
+    assert _dump(config) == antes

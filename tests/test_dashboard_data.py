@@ -115,6 +115,45 @@ def test_load_gold_nao_altera_o_banco_e_fecha_a_conexao(env: DashboardEnv) -> No
     assert _sha(banco) == antes
 
 
+class _ConexaoEspiao:
+    """Embrulha a conexão real do DuckDB e registra o `close()` (o coletor de lixo também fecharia a conexão ao sair
+    da função, então só o registro explícito prova o fechamento pedido pelo design)."""
+
+    abertas: list[_ConexaoEspiao] = []
+
+    def __init__(self, real: duckdb.DuckDBPyConnection, kwargs: dict[str, Any]) -> None:
+        self._real, self.kwargs, self.fechada = real, kwargs, False
+        _ConexaoEspiao.abertas.append(self)
+
+    def close(self) -> None:
+        self.fechada = True
+        self._real.close()
+
+    def __getattr__(self, nome: str) -> Any:
+        return getattr(self._real, nome)
+
+
+@pytest.mark.parametrize("cenario", ["gold_ok", "sem_gold"])
+def test_load_gold_fecha_a_conexao_explicitamente(env: DashboardEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                  cenario: str) -> None:
+    banco = env.config.paths.warehouse
+    if cenario == "sem_gold":
+        banco = tmp_path / "w.duckdb"
+        duckdb.connect(str(banco)).close()
+    real_connect = duckdb.connect
+    _ConexaoEspiao.abertas.clear()
+    monkeypatch.setattr(data.duckdb, "connect", lambda *a, **k: _ConexaoEspiao(real_connect(*a, **k), k))
+
+    if cenario == "gold_ok":
+        data.load_gold(banco)
+    else:
+        with pytest.raises(data.GoldIndisponivel):
+            data.load_gold(banco)
+
+    assert len(_ConexaoEspiao.abertas) == 1
+    assert _ConexaoEspiao.abertas[0].fechada and _ConexaoEspiao.abertas[0].kwargs == {"read_only": True}
+
+
 def test_load_gold_abre_em_somente_leitura(env: DashboardEnv) -> None:
     """Com outro leitor `read_only` aberto, só uma abertura também `read_only` é aceita pelo DuckDB."""
     outro = duckdb.connect(str(env.config.paths.warehouse), read_only=True)
@@ -204,7 +243,7 @@ def test_kpis_conjunto_vazio_tem_taxa_none() -> None:
 @pytest.mark.parametrize(
     "obitos, nascidos, esperado",
     [(1087, 371017, 2.93), (1472, 371017, 3.97), (1, 3, 333.33), (2, 3, 666.67), (2595, 1_000_000, 2.60),
-     (1, 400, 2.50), (1, 800, 1.25), (5, 0, None), (0, 10, 0.0)],
+     (1, 400, 2.50), (1, 800, 1.25), (1, 8000, 0.13), (2675, 1_000_000, 2.68), (5, 0, None), (0, 10, 0.0)],
 )
 def test_taxa_agregada_arredonda_so_no_fim_meio_para_cima(obitos: int, nascidos: int, esperado: float | None) -> None:
     assert data.taxa_agregada(obitos, nascidos, MULT) == esperado
@@ -583,3 +622,34 @@ def test_fontes_vem_do_config(env: DashboardEnv) -> None:
     fontes = data.fontes(env.config)
     assert [f["id"] for f in fontes] == [s.id for s in env.config.sources]
     assert all(set(f) == {"id", "orgao", "descricao", "pagina"} for f in fontes)
+
+
+# --- Funções movidas do app para data.py (ressalva R3 do reviewer) ----------------------------------------------
+
+
+def test_municipios_por_grupo(gold: data.GoldData) -> None:
+    assert data.municipios_por_grupo(gold.municipios) == {1: 4, 2: 4, 3: 2, 4: 1, 5: 1}
+    assert data.municipios_por_grupo(data.filtrar(gold.municipios, [3])) == {3: 2}  # grupo vazio não aparece
+    contagem = data.municipios_por_grupo(gold.municipios)
+    assert all(type(k) is int and type(v) is int for k, v in contagem.items())  # chaves comparáveis aos ids da Gold
+
+
+@pytest.mark.parametrize(
+    "grupos, coluna, esperado",
+    [(None, "tx_mort_pos_neonatal", (0.74, 13.03)), (None, "pct_dom_sem_rede_agua", (17.0, 94.0)),
+     ([5], "tx_mort_pos_neonatal", (0.0, 1.0)), ([], "pct_dom_esgoto_precario", (0.0, 1.0)),
+     ([3], "pct_dom_esgoto_precario", (26.3, 40.0))],
+    ids=["taxa_ignora_null", "agua", "so_null", "vazio", "um_grupo"],
+)
+def test_faixa_metrica(gold: data.GoldData, grupos: list[int] | None, coluna: str,
+                       esperado: tuple[float, float]) -> None:
+    assert data.faixa_metrica(data.filtrar(gold.municipios, grupos), coluna) == esperado
+
+
+@pytest.mark.parametrize(
+    "valor, referencia, esperado",
+    [(4.28, 2.93, 1.35), (2.93, 2.93, 0.0), (0.0, 3.97, -3.97), (2.935, 2.93, 0.01), (1.005, 0.0, 1.01),
+     (None, 2.93, None), (float("nan"), 2.93, None), (2.0, None, None), (2.0, float("nan"), None)],
+)
+def test_diferenca_para(valor: float | None, referencia: float | None, esperado: float | None) -> None:
+    assert data.diferenca_para(valor, referencia) == esperado
