@@ -4,7 +4,7 @@
 
 O dashboard da change `dashboard-streamlit` funciona, mas foi montado como painel exploratório (barra lateral de
 filtros, mapa + ranking no topo e abas curtas por hipótese), com o visual padrão do Streamlit. Ele vai ser usado na
-**apresentação final** da equipe, em que cada integrante apresenta uma parte: Rafael explica os datasets (os JSON da
+**apresentação final** da equipe, em que cada integrante apresenta uma parte: Rafael abre com a introdução e explica os datasets (os JSON da
 Bronze) e como eles foram ligados; Ramon, Thiago e Davi explicam, cada um, uma hipótese **em profundidade**. Para isso a
 tela precisa ser organizada em seções que sigam esse roteiro. O professor (Isaac) também já criticou gráficos de linha
 e afins, e o vermelho do mapa da taxa pós-neonatal pesa demais na leitura.
@@ -12,8 +12,8 @@ e afins, e o vermelho do mapa da taxa pós-neonatal pesa demais na leitura.
 ## What Changes
 
 - **Seções da apresentação** no lugar do painel atual: Introdução · Dados e ligações · H1 — Água · H2 — Esgoto ·
-  H3 — Prestador de água · Municípios. Cada seção de apresentação mostra quem a apresenta (Dados: Rafael; H1: Ramon;
-  H2: Thiago; H3: Davi), configurável no `config.yaml`.
+  H3 — Prestador de água · Municípios. Cada seção de apresentação mostra quem a apresenta (Introdução e Dados: Rafael;
+  H1: Ramon; H2: Thiago; H3: Davi), configurável no `config.yaml`.
 - **Introdução** nova: contexto (por que o componente pós-neonatal), a pergunta, as três hipóteses em cartões, os KPIs
   do Pará, o mapa panorama com métrica selecionável e o ranking, e o aviso de taxas registradas.
 - **Dados e ligações** (nova): um cartão por fonte com os arquivos brutos da Bronze (nome, formato, tamanho, data de

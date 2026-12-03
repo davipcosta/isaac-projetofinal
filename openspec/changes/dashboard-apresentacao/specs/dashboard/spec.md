@@ -62,7 +62,7 @@ O dashboard SHALL organizar o conteúdo em seções navegáveis, nesta ordem: In
 
 #### Scenario: Apresentador no cabeçalho
 - **WHEN** o app é renderizado com o `config.yaml` do projeto
-- **THEN** o cabeçalho de Dados e ligações mostra "Rafael da Cruz Diniz", o de H1 "Ramon Silva de Souza", o de H2 "Thiago Gomes Beltrão Pamplona" e o de H3 "Davi Pimentel Costa"
+- **THEN** os cabeçalhos da Introdução e de Dados e ligações mostram "Rafael da Cruz Diniz", o de H1 "Ramon Silva de Souza", o de H2 "Thiago Gomes Beltrão Pamplona" e o de H3 "Davi Pimentel Costa"
 
 #### Scenario: Configuração inválida das seções
 - **WHEN** o `config.yaml` omite uma das seis seções, repete uma, ou dá a uma seção um apresentador vazio
