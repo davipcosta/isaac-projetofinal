@@ -163,33 +163,33 @@ Cada seção H1, H2 e H3 SHALL apresentar, em blocos nesta ordem: a hipótese e 
 - **THEN** ele não contém números decimais nem contagens da Gold; valores que o texto cita entram por marcadores `{nome}` de um conjunto fechado preenchido pelo app a partir da Gold, e todo marcador usado existe nesse conjunto
 
 ### Requirement: Sem gráficos de linha e afins
-Nenhuma figura do dashboard SHALL ter traço com linhas (gráfico de linha, área ou linhas ligando pontos), linha de referência ou de tendência, nem gráfico de pizza, rosca, velocímetro/indicador ou eixo vertical duplo. Os tipos permitidos são mapa coroplético, barras, dispersão de pontos e tabelas.
+Nenhuma figura Plotly do dashboard SHALL ter traço com linhas (gráfico de linha, área ou linhas ligando pontos), linha de referência ou de tendência, pizza cheia, velocímetro/indicador ou eixo vertical duplo. Os tipos permitidos são mapa coroplético, barras, dispersão de pontos, rosca (`pie` com `hole` ≥ 0,5) e tabelas. Fora do Plotly, os KPIs (`st.metric`) PODEM ter uma minissérie (linha ou barras) ao fundo, mostrando a distribuição entre municípios, quartis ou grupos (decisão 82).
 
 #### Scenario: Figuras renderizadas sem linhas
 - **WHEN** todas as figuras Plotly do app renderizado são inspecionadas
-- **THEN** nenhum traço é do tipo `pie`, `indicator`, `funnelarea`, `sunburst` ou `treemap`, todo traço `scatter` tem `mode` exatamente `markers` e nenhum `fill`, o layout não tem `shapes` nem `yaxis2`, e cada traço é `choropleth`, `bar` ou `scatter`
+- **THEN** nenhum traço é do tipo `indicator`, `funnelarea`, `sunburst` ou `treemap`, todo `pie` tem `hole` ≥ 0,5, todo traço `scatter` tem `mode` exatamente `markers` e nenhum `fill`, o layout não tem `shapes` nem `yaxis2`, e cada traço é `choropleth`, `bar`, `scatter` ou `pie`
 
 #### Scenario: Código sem linhas
 - **WHEN** o código de `src/dashboard/` é inspecionado
-- **THEN** não há `px.line`, `px.area`, `px.pie`, `go.Pie`, `go.Indicator`, `add_hline`, `add_vline`, `add_shape` nem `st.line_chart`/`st.area_chart`
+- **THEN** não há `px.line`, `px.area`, `px.pie`, `go.Indicator`, `add_hline`, `add_vline`, `add_shape` nem `st.line_chart`/`st.area_chart`
 
-### Requirement: Layout inspirado no Bootstrap
-O dashboard SHALL usar um layout inspirado no Bootstrap 5 — barra de navegação no topo, navegação por pílulas, conteúdo em cartões com cabeçalho, badges e alertas — com a paleta e a tipografia do Bootstrap, em CSS do próprio projeto, sem carregar folhas de estilo, fontes ou scripts de fora.
+### Requirement: Layout de painel escuro
+O dashboard SHALL usar um layout de painel administrativo escuro — menu lateral fixo com as seções, barra do topo com o contador da seleção e o botão de filtros, KPIs com ícone, variação e minissérie, conteúdo em grade de cartões arredondados com cabeçalho, badges e alertas — em CSS do próprio projeto, sem carregar folhas de estilo, fontes ou scripts de fora (decisão 82).
 
 #### Scenario: Estilo local
 - **WHEN** o código de `src/dashboard/` e o HTML injetado pelo app são inspecionados
-- **THEN** não há `<link>`, `@import`, `<script>` nem URL `http(s)://` em CSS, e o tema de `.streamlit/config.toml` usa as cores do Bootstrap (primária `#0d6efd`, fundo secundário `#f8f9fa`, texto `#212529`)
+- **THEN** não há `<link>`, `@import`, `<script>` nem URL `http(s)://` em CSS, e o tema de `.streamlit/config.toml` é escuro (`base = "dark"`, primária `#0d6efd`, fundo `#0e1014`, texto `#e6e8eb`)
 
 #### Scenario: Barra de navegação
 - **WHEN** o app é renderizado
 - **THEN** o topo mostra a barra com o título do `config.yaml` e o subtítulo das fontes, antes da barra de filtros e das seções
 
-### Requirement: Cor do desfecho em rosa-claro
-O mapa da taxa pós-neonatal SHALL usar uma escala sequencial de rosa que começa em rosa-claro, sem tons de vermelho ou laranja, e a taxa pós-neonatal SHALL ter a mesma cor rosa nos gráficos de barras e no destaque da ficha; nas dispersões a cor dos pontos identifica o quartil ou o grupo de prestador.
+### Requirement: Cor do desfecho em rosa
+O mapa da taxa pós-neonatal SHALL usar uma escala sequencial de rosa que vai do rosa-escuro ao rosa-claro (no tema escuro o valor alto brilha), sem tons de vermelho ou laranja, e a taxa pós-neonatal SHALL ter a mesma cor rosa nos gráficos de barras e no destaque da ficha; nas dispersões a cor dos pontos identifica o quartil ou o grupo de prestador.
 
 #### Scenario: Escala rosa do mapa
 - **WHEN** o mapa da taxa pós-neonatal é montado
-- **THEN** todas as cores da escala têm matiz HSL entre 300° e 350° (rosa/magenta), a primeira tem luminosidade HSL de pelo menos 80% e saturação HSL de pelo menos 50%, o cinza dos municípios fora do filtro tem saturação HSL de no máximo 10% e luminosidade pelo menos 5 pontos abaixo da primeira cor rosa, e as barras do ranking têm contorno na cor do desfecho
+- **THEN** todas as cores da escala têm matiz HSL entre 300° e 350° (rosa/magenta), a luminosidade HSL cresce ao longo da escala, a primeira tem luminosidade HSL de no máximo 35% e saturação HSL de pelo menos 50%, o cinza dos municípios fora do filtro tem saturação HSL de no máximo 10% e luminosidade pelo menos 5 pontos abaixo da primeira cor rosa, e as barras do ranking têm contorno na cor do desfecho
 
 #### Scenario: Mesma cor nas barras
 - **WHEN** as barras por quartil de H1 e H2 e as barras por grupo de H3 são montadas

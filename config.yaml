@@ -322,14 +322,14 @@ dashboard:
     - {id: municipios, rotulo: Municípios}
   # Cores fixas (#RRGGBB, paleta do Bootstrap 5). Uma cor só por medida: o desfecho (taxa pós-neonatal) é rosa em todo
   # o app; o contraste (neonatal precoce) é o cinza "secondary"; a exposição de água é azul. `fora` = municípios fora do
-  # filtro nos mapas (cinza neutro, saturação 0, mais escuro que o rosa-claro do início da escala do desfecho).
+  # filtro nos mapas (cinza escuro neutro, mais escuro que o início da escala do desfecho, sobre o fundo escuro).
   # `grupos` = uma cor por grupo de prestador (ordem de gold.grupos_prestador), sem rosa nem vermelho (matiz fora de
   # 300°–360°): índigo, verde, laranja, amarelo e ciano.
   cores:
     desfecho: "#D63384"
     contraste: "#6C757D"
     agua: "#0D6EFD"
-    fora: "#D3D3D3"
+    fora: "#30333A"
     grupos: ["#6610F2", "#198754", "#FD7E14", "#FFC107", "#0DCAF0"]
   nv_minimo_padrao: 0          # filtro "mínimo de nascidos vivos no triênio" ao abrir (0 = todos os municípios)
   nv_minimo_maximo: 5000       # limite do controle deslizante desse filtro
@@ -341,21 +341,21 @@ dashboard:
   topojson_url: app/static/
   nv_alerta_instavel: 1000     # na ficha, avisa que a taxa é instável abaixo deste nº de nascidos vivos (48 municípios)
   # Fração da escala sequencial **nomeada** em que começam as cores do mapa e do ranking (0 = escala inteira). Corta o
-  # trecho quase branco do começo das escalas do Plotly: sem isso, as barras dos menores valores somem no fundo branco e
-  # os municípios de valor baixo se confundem com o cinza "fora do filtro". Não vale para escalas dadas como lista de
-  # cores (elas já começam numa cor visível).
+  # trecho quase preto do começo das escalas (escuras → claras no tema escuro): sem isso, as barras dos menores valores
+  # somem no fundo escuro e os municípios de valor baixo se confundem com o cinza "fora do filtro". Não vale para
+  # escalas dadas como lista de cores (elas já começam numa cor visível).
   escala_inicio: 0.3
   # Métricas do mapa e do ranking (colunas do fato da Gold), na ordem do seletor. `escala` = nome de uma escala
-  # sequencial do Plotly ou lista de cores #RRGGBB (da mais clara para a mais escura), sem tons de cinza (o cinza é
-  # reservado aos municípios fora do filtro). A taxa pós-neonatal usa o rosa do Bootstrap (pink-100 a pink-500).
+  # sequencial do Plotly ou lista de cores #RRGGBB (da mais escura para a mais clara: o tema é escuro, o valor alto
+  # brilha), sem tons de cinza (o cinza é reservado aos municípios fora do filtro). A taxa pós-neonatal usa rosa.
   metricas:
     tx_mort_pos_neonatal:
       rotulo: Taxa pós-neonatal
       unidade: por 1.000 nascidos vivos
-      escala: ["#F7D6E6", "#EFADCE", "#E685B5", "#DE5C9D", "#D63384"]
-    tx_mort_neonatal_precoce: {rotulo: Taxa neonatal precoce (contraste), unidade: por 1.000 nascidos vivos, escala: Teal}
-    pct_dom_sem_rede_agua: {rotulo: Domicílios sem rede geral de água, unidade: "% dos domicílios", escala: Blues}
-    pct_dom_esgoto_precario: {rotulo: Domicílios com esgotamento precário, unidade: "% dos domicílios", escala: Purples}
+      escala: ["#6B1F50", "#8E2363", "#C02C83", "#E64FA3", "#FF8CCB"]
+    tx_mort_neonatal_precoce: {rotulo: Taxa neonatal precoce (contraste), unidade: por 1.000 nascidos vivos, escala: Tealgrn_r}
+    pct_dom_sem_rede_agua: {rotulo: Domicílios sem rede geral de água, unidade: "% dos domicílios", escala: ice}
+    pct_dom_esgoto_precario: {rotulo: Domicílios com esgotamento precário, unidade: "% dos domicílios", escala: Agsunset}
   # Enunciado de cada hipótese (resumo de lauda/01_objetivo_e_recorte.md, a fonte da verdade).
   hipoteses:
     H1: >-

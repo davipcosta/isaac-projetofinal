@@ -1003,21 +1003,21 @@ def diagrama_ligacao(config: Config, ligacoes: Mapping[str, Any], campos: Mappin
     linhas = [
         "digraph ligacao {",
         '  rankdir=LR; nodesep=0.12; ranksep=1.2; bgcolor="transparent"; newrank=true;',
-        '  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="#ADB5BD", '
-        'fillcolor="#FFFFFF", fontcolor="#212529", margin="0.12,0.05", height=0.3];',
-        '  edge [color="#6C757D", fontname="Helvetica", fontsize=9, fontcolor="#495057", arrowsize=0.6];',
+        '  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="#3A404B", '
+        'fillcolor="#1D212A", fontcolor="#E6E8EB", margin="0.12,0.05", height=0.3];',
+        '  edge [color="#7D8696", fontname="Helvetica", fontsize=9, fontcolor="#9AA3B2", arrowsize=0.6];',
     ]
-    linhas += _cluster("bronze", "Bronze — arquivos brutos (fontes)", "#E7F1FF",
+    linhas += _cluster("bronze", "Bronze — arquivos brutos (fontes)", "#14233B",
                        [(f"f_{s.id}", f"{s.id}\n({s.format})") for s in config.sources])
-    linhas += _cluster("silver", "Silver — 3FN", "#F8F9FA", [(f"t_{t}", t) for t in tabelas if t not in gold_tabs])
-    linhas += _cluster("gold", "Gold — análise", "#FFF3CD", [(f"t_{t}", t) for t in gold_tabs])
+    linhas += _cluster("silver", "Silver — 3FN", "#1A1E26", [(f"t_{t}", t) for t in tabelas if t not in gold_tabs])
+    linhas += _cluster("gold", "Gold — análise", "#2E2714", [(f"t_{t}", t) for t in gold_tabs])
     for fonte, destinos in fonte_tabelas.items():
         rotulo = f"{campos.get(fonte) or '?'} → {chave}"
         linhas += [f"  {_dot('f_' + fonte)} -> {_dot('t_' + t)}"
                    + (f" [label={_dot(rotulo)}];" if t in tabela_gold else ' [style=dotted];') for t in destinos]
     for tabela, destinos in tabela_gold.items():
-        linhas += [f"  {_dot('t_' + tabela)} -> {_dot('t_' + t)} [label={_dot(chave)}, color=\"#198754\", "
-                   'fontcolor="#198754", penwidth=1.4];' for t in destinos]
+        linhas += [f"  {_dot('t_' + tabela)} -> {_dot('t_' + t)} [label={_dot(chave)}, color=\"#3FB950\", "
+                   'fontcolor="#3FB950", penwidth=1.4];' for t in destinos]
     for tabela, destinos in dominios.items():
         linhas += [f"  {_dot('t_' + tabela)} -> {_dot('t_' + t)} [label=\"FK\", style=dashed, constraint=false];"
                    for t in destinos]
@@ -1029,8 +1029,8 @@ def _cluster(nome: str, titulo: str, fundo: str, nos: list[tuple[str, str]]) -> 
     """Subgrafo DOT de uma camada, com os nós `(id, rótulo)`."""
     return [
         f"  subgraph cluster_{nome} {{",
-        f'    label={_dot(titulo)}; style="rounded,filled"; color="#DEE2E6"; fillcolor={_dot(fundo)}; '
-        'fontname="Helvetica"; fontsize=12; fontcolor="#212529";',
+        f'    label={_dot(titulo)}; style="rounded,filled"; color="#262B35"; fillcolor={_dot(fundo)}; '
+        'fontname="Helvetica"; fontsize=12; fontcolor="#E6E8EB";',
         *[f"    {_dot(no)} [label={_dot(rotulo)}];" for no, rotulo in nos],
         "    {rank=same; " + " ".join(_dot(no) + ";" for no, _ in nos) + "}",
         "  }",
