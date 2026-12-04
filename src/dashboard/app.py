@@ -408,19 +408,18 @@ def _secao_intro(ctx: Contexto, secao: SecaoDashboard) -> None:
     painel = ctx.config.dashboard
     _cabecalho_secao(ctx, secao, "contexto, pergunta e panorama")
     _paragrafos([_texto(ctx, "introducao", "lead")], "lead")
-    esquerda, direita = st.columns([1.3, 1], gap="medium")
-    with esquerda, _cartao("intro_contexto", "Por que o componente pós-neonatal"):
-        _paragrafos(_textos(ctx, "introducao", "contexto"))
-    with direita:
-        with _cartao("intro_pergunta", "Pergunta central"):
-            _paragrafos([painel.pergunta], "lead")
-        with _cartao("intro_recorte", "Recorte"):
-            _lista(_textos(ctx, "introducao", "recorte"))
-    _cartoes_hipoteses(ctx)
     _kpis_para(ctx)
-    st.warning(painel.aviso, icon=":material/info:")
     with _cartao("intro_panorama", "Panorama do Pará", sub="onde falta saneamento e onde a taxa registrada é maior"):
         _mapa_e_ranking(ctx)
+    _cartoes_hipoteses(ctx)
+    esquerda, meio, direita = st.columns(3, gap="medium")
+    with esquerda, _cartao("intro_pergunta", "Pergunta central"):
+        _paragrafos([painel.pergunta], "lead")
+    with meio, _cartao("intro_contexto", "Por que o componente pós-neonatal"):
+        _lista(_textos(ctx, "introducao", "contexto"))
+    with direita, _cartao("intro_recorte", "Recorte"):
+        _lista(_textos(ctx, "introducao", "recorte"))
+    st.warning(painel.aviso, icon=":material/info:")
     with _cartao("intro_limitacoes", "Limitações gerais"):
         _lista(list(painel.limitacoes))
 
@@ -671,9 +670,8 @@ def _secao_dados(ctx: Contexto, secao: SecaoDashboard) -> None:
     with _cartao("dados_diagrama", "Do arquivo bruto à Gold", sub="Bronze → Silver → Gold, ligadas por cod_municipio"):
         ligacoes = (ctx.conteudo or {}).get("dados", {}).get("ligacoes", {})
         st.graphviz_chart(data.diagrama_ligacao(config, ligacoes, campos), width="stretch")
-        st.caption("Setas verdes: junção pela chave cod_municipio. Setas tracejadas: tabelas de domínio (categorias, "
-                   "naturezas, prestadores) referenciadas por chave estrangeira. Setas pontilhadas: tabelas de domínio "
-                   "gravadas a partir da fonte. A tabela de atendimento do SINISA fica na Silver e não entra na Gold.")
+        st.caption("Verde: junção por cod_municipio · tracejado: domínio por chave estrangeira · pontilhado: domínio "
+                   "gravado da fonte.")
     _html('<div class="secao-kicker" style="margin-top:.5rem">Fontes e arquivos brutos da Bronze</div>')
     fontes = list(config.sources)
     for par in range(0, len(fontes), 2):

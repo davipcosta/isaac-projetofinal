@@ -14,108 +14,72 @@
 
 introducao:
   lead: >-
-    Do Censo 2022 ao Registro Civil: {municipios} municípios, {nascidos_vivos} nascidos vivos e {obitos_pos_neonatal}
-    óbitos pós-neonatais registrados no triênio 2021–2023. Uma pergunta só: onde falta saneamento, morrem mais bebês
-    depois do primeiro mês de vida?
+    {municipios} municípios, {nascidos_vivos} nascidos vivos e {obitos_pos_neonatal} óbitos pós-neonatais
+    (2021–2023). Onde falta saneamento, morrem mais bebês depois do primeiro mês?
   contexto:
     - >-
-      O Pará está entre os estados com pior saneamento do país. A maior parte dos domicílios não tem o esgoto ligado à
-      rede, e uma parcela grande não usa a rede geral como fonte principal de água — sobretudo fora da Região
-      Metropolitana de Belém, onde predominam poços rasos, rios, igarapés e a água da chuva.
+      O Pará tem um dos piores saneamentos do país, sobretudo fora da Região Metropolitana de Belém.
     - >-
-      Doenças de veiculação hídrica, como diarreias e parasitoses, atingem principalmente crianças pequenas depois do
-      primeiro mês de vida, quando elas passam a ter contato com a água e os alimentos do ambiente doméstico. Por isso a
-      literatura usa o componente **pós-neonatal** da mortalidade infantil (óbitos de {idade_pos_min} a
-      {idade_pos_max} dias de vida) como o mais sensível às condições ambientais.
+      Diarreias e parasitoses pesam depois do primeiro mês de vida: por isso o desfecho é a mortalidade
+      **pós-neonatal** ({idade_pos_min} a {idade_pos_max} dias).
     - >-
-      O componente **neonatal precoce** ({idade_precoce_min} a {idade_precoce_max} dias) depende sobretudo do pré-natal
-      e da assistência ao parto. Ele entra como **contraste**: medido na mesma fonte e no mesmo município, se o
-      saneamento importa, a associação deve ser mais forte na pós-neonatal do que na neonatal precoce.
-    - >-
-      O Novo Marco Legal do Saneamento (Lei 14.026/2020) fixa a universalização até 2033: 99% da população com água
-      potável e 90% com coleta e tratamento de esgoto. Saber se, no Pará, os municípios com pior saneamento são também
-      os que perdem mais bebês depois do primeiro mês ajuda a decidir onde a universalização rende mais saúde.
+      A **neonatal precoce** ({idade_precoce_min} a {idade_precoce_max} dias) depende do parto e serve de
+      **contraste**.
   recorte:
     - >-
-      **Onde:** os {municipios} municípios do Pará. O município é o menor nível em que todas as fontes se encontram,
-      pelo código IBGE.
+      **Onde:** {municipios} municípios, ligados pelo código IBGE.
     - >-
-      **Exposição:** Censo 2022 (água e esgoto dos domicílios) e SINISA 2023 (quem presta o serviço de água).
+      **Exposição:** Censo 2022 (água e esgoto) e SINISA 2023 (prestador).
     - >-
-      **Desfecho:** óbitos de {idade_pos_min} a {idade_pos_max} dias e nascidos vivos de 2021, 2022 e 2023 somados — um
-      triênio centrado no Censo, que reduz a instabilidade das taxas nos municípios pequenos.
+      **Desfecho:** óbitos e nascidos vivos de 2021 a 2023 somados, taxa por {multiplicador}.
     - >-
-      **Medida:** taxa registrada por {multiplicador} nascidos vivos; a taxa neonatal precoce é o contraste.
-    - >-
-      **Escopo:** da pergunta à camada Gold. As hipóteses foram escritas antes de cruzar os dados; nenhum teste
-      estatístico ou modelo é executado aqui, e cada hipótese termina anunciando a análise que viria em seguida.
+      **Escopo:** até a Gold, sem testes estatísticos.
 
 dados:
   lead: >-
-    Tudo o que este painel mostra nasce de arquivos públicos baixados uma única vez e guardados byte a byte na camada
-    Bronze, com URL, data e hora da coleta e impressão digital (hash) registradas no manifesto. A Silver limpa cada fonte e a organiza em
-    tabelas na terceira forma normal, com chaves primárias e estrangeiras; a Gold junta tudo numa tabela por município.
-    Nenhuma fonte é do DATASUS: só IBGE e Ministério das Cidades.
+    Arquivos públicos do IBGE e do Ministério das Cidades, guardados byte a byte na Bronze, limpos na Silver e unidos
+    por município na Gold.
   chave: >-
-    Todas as fontes se encontram pelo código IBGE do município, guardado como texto de sete dígitos na coluna
-    `cod_municipio`. Cada fonte traz o código num campo diferente (tabela abaixo). A Silver normaliza o código, confere
-    todos contra a lista oficial da API de Localidades e declara a chave estrangeira em cada tabela: um código fora da
-    lista interrompe a camada. Censo, Registro Civil e malha cobrem todos os municípios; o SINISA, não.
+    Todas as fontes se ligam por `cod_municipio` (código IBGE, sete dígitos), conferido contra a lista oficial.
   regras_ligacao:
     - >-
-      **Uma chave só:** `cod_municipio`. Nenhuma junção usa o nome do município — os nomes só são conferidos entre as
-      fontes, para detectar divergências.
+      **Uma chave só:** `cod_municipio`; nomes nunca entram na junção.
     - >-
-      **Triênio somado:** óbitos e nascidos vivos de 2021, 2022 e 2023 são somados por município antes da divisão. A
-      taxa é Σ óbitos ÷ Σ nascidos vivos × {multiplicador}, nunca uma média de taxas anuais.
+      **Triênio somado:** taxa = Σ óbitos ÷ Σ nascidos vivos × {multiplicador}.
     - >-
-      **Residência, não ocorrência:** óbitos pelo lugar de residência do falecido e nascimentos pela residência da mãe,
-      para que o evento fique ligado ao município do domicílio, onde está a exposição.
+      **Residência:** óbitos e nascimentos pelo município de residência.
     - >-
-      **Símbolos do SIDRA:** "-" é zero absoluto; qualquer outro símbolo ("..", "...", "X") interrompe a Silver com uma
-      mensagem que nomeia tabela, município, categoria e ano. Na Bronze versionada, nenhum ocorre.
+      **SIDRA:** "-" vale zero; outro símbolo interrompe a Silver.
     - >-
-      **Censo sem dupla contagem:** só as categorias-folha são gravadas; o Total confere a soma, e os subtotais são
-      descartados para que nenhum domicílio seja contado duas vezes.
+      **Censo:** só categorias-folha, sem dupla contagem.
     - >-
-      **Prestador de água:** município com um único prestador no SINISA recebe o grupo da natureza jurídica dele; com
-      mais de um prestador, vai para um grupo próprio ({mais_de_um} município); ausente da planilha, fica como "Sem
+      **Prestador:** mais de um prestador = grupo próprio ({mais_de_um} município); fora do SINISA = "Sem
       informação" ({sem_informacao} municípios). Cobertura do SINISA: {sinisa_cobertos} de {municipios} municípios.
     - >-
-      **Quartis fixos:** calculados uma única vez na Gold, sobre os {municipios} municípios ({municipios_por_quartil}
-      em cada um). Os filtros deste painel só escolhem municípios: nunca recalculam quartis nem grupos.
+      **Quartis fixos:** {municipios_por_quartil} municípios cada; os filtros não os recalculam.
   fontes:
     ibge_municipios:
       campo_codigo: id
       uso: >-
-        Lista oficial dos municípios do Pará e referência da chave: a Silver grava o código e o nome, e toda outra
-        tabela tem chave estrangeira para ela. É também a fonte do nome exibido em mapas, ranking e fichas.
+        Lista oficial dos municípios: referência da chave e dos nomes.
     ibge_malha_municipal:
       uso: >-
-        Contorno de cada município, usado só para desenhar os mapas (notebook da Gold e este painel). Não entra em
-        nenhuma taxa, percentual ou agrupamento; para o Plotly, só a ordem dos vértices é invertida na hora de desenhar.
+        Contornos dos municípios, só para os mapas.
     censo2022_agua:
       uso: >-
-        Exposição da hipótese da água e medida de acesso comparada entre prestadores: domicílios por ligação à rede
-        geral e forma principal de abastecimento. O % sem rede é o complemento da categoria "usa a rede geral como
-        forma principal".
+        Exposição da água: % de domicílios sem rede geral.
     censo2022_esgoto:
       uso: >-
-        Exposição da hipótese do esgoto: domicílios por tipo de esgotamento sanitário. A soma das categorias precárias
-        dividida pelo total dá o % de esgotamento precário de cada município.
+        Exposição do esgoto: % de domicílios com esgotamento precário.
     rc_obitos:
       uso: >-
-        Numeradores das taxas: óbitos de menores de um ano por faixa de idade e município de residência, um arquivo por
-        ano. A faixa pós-neonatal é o desfecho; a neonatal precoce, o contraste; as três faixas conferem o total.
+        Numerador: óbitos de menores de um ano por faixa de idade, um arquivo por ano.
     rc_nascidos:
       uso: >-
-        Denominador das taxas: nascidos vivos por município de residência da mãe, um arquivo por ano, somados no
-        triênio.
+        Denominador: nascidos vivos por residência da mãe, um arquivo por ano.
     sinisa2023:
       uso: >-
-        Quem presta o serviço de água (hipótese do prestador). Do zip, só a planilha de indicadores de água por
-        município é lida, em memória e sem extrair nada; a natureza jurídica do prestador define o grupo. O módulo de
-        esgoto do SINISA não é usado: cobre poucos municípios do Pará.
+        Prestador de água: a natureza jurídica define o grupo.
   # fonte → tabelas da Silver gravadas a partir dela; tabela da Silver com o grão do município → tabelas da Gold que
   # ela alimenta (pela chave cod_municipio); tabela de domínio → tabelas que a referenciam por chave estrangeira.
   ligacoes:
@@ -148,141 +112,80 @@ dados:
 hipoteses:
   H1:
     mecanismo: >-
-      Sem água da rede geral, a família depende de poço raso, rio, igarapé, chuva ou carro-pipa, guardada em baldes e
-      caixas sem tratamento. Depois do primeiro mês, o bebê passa a receber água e alimentos preparados com ela, e as
-      doenças de veiculação hídrica — diarreia, parasitoses, desidratação — ganham peso. Por isso a hipótese aponta para
-      o componente pós-neonatal, e não para a primeira semana de vida, que depende sobretudo do pré-natal e do parto.
+      Sem rede, a família usa poço raso, rio ou chuva sem tratamento; depois do primeiro mês o bebê passa a ter contato
+      com essa água.
     sustentaria: >-
-      Taxa agregada pós-neonatal do quartil de pior acesso à rede maior que a do quartil de melhor acesso, com esse
-      gradiente maior que o da neonatal precoce (especificidade ambiental). Na análise seguinte, correlação de postos de
-      Spearman positiva entre o % sem rede e a taxa municipal.
+      Taxa pós-neonatal do pior quartil maior que a do melhor, com gradiente maior que o da neonatal precoce.
     refutaria: >-
-      Ausência de gradiente entre os quartis, gradiente invertido, ou associação igual ou mais forte com a neonatal
-      precoce — o que apontaria para pobreza e assistência em geral, e não para a água.
+      Sem gradiente, gradiente invertido ou associação igual na neonatal precoce.
     como_medimos: >-
-      Para cada município, o % de domicílios particulares permanentes ocupados que **não** usam a rede geral de
-      distribuição como forma principal de abastecimento: o complemento da categoria abaixo em relação ao total de
-      domicílios. Os municípios são divididos uma única vez, na Gold, em {n_quantis} quartis de
-      {municipios_por_quartil} municípios pelo % sem rede (o primeiro com o melhor acesso, o último com o pior). Em
-      cada quartil, a taxa é agregada — soma dos óbitos dividida pela soma dos nascidos vivos, vezes {multiplicador} —
-      para que um município com {nv_min} nascidos vivos não pese o mesmo que um com {nv_max}.
+      % de domicílios que **não** usam a rede geral como forma principal; {n_quantis} quartis de
+      {municipios_por_quartil} municípios; taxa agregada por quartil (Σ óbitos ÷ Σ nascidos vivos × {multiplicador}).
     onde: >-
-      À esquerda, o % de domicílios sem rede geral de água; à direita, a taxa pós-neonatal registrada. Se a hipótese
-      valesse, as manchas escuras dos dois mapas tenderiam a coincidir. Passe o mouse sobre um município para ver os
-      seus números.
+      Esquerda: % sem rede. Direita: taxa pós-neonatal.
     leitura:
       - >-
-        Não há o gradiente esperado: os dois quartis de melhor acesso à água têm as maiores taxas pós-neonatais, e o de
-        pior acesso fica abaixo do de melhor acesso.
+        Sem o gradiente esperado: os quartis de melhor acesso têm as maiores taxas.
       - >-
-        O quartil {agua_quartil_maior} contém {maior_municipio} ({maior_municipio_nv} nascidos vivos,
-        {maior_municipio_pct_nv}% do Pará; taxa pós-neonatal {maior_municipio_taxa_pos}). Sem {maior_municipio}, a
-        taxa desse quartil cai de {agua_taxa_quartil_maior} para {agua_taxa_quartil_maior_sem_ele}, praticamente igual
-        à do quartil de melhor acesso ({agua_taxa_melhor_quartil}): a ordem não é efeito de um único município.
+        {maior_municipio} ({maior_municipio_pct_nv}% dos nascidos vivos) está no quartil {agua_quartil_maior}; sem
+        ele, a taxa cai de {agua_taxa_quartil_maior} para {agua_taxa_quartil_maior_sem_ele}.
       - >-
-        A neonatal precoce também não acompanha a exposição, de modo que não aparece a especificidade ambiental que a
-        hipótese previa.
-      - >-
-        Os pontos mais altos da dispersão são municípios pequenos ({municipios_abaixo_alerta} municípios têm menos de
-        {nv_alerta} nascidos vivos no triênio): taxas municipais isoladas oscilam muito, e por isso a leitura se apoia
-        nas taxas agregadas.
-      - >-
-        Um gradiente invertido é compatível com sub-registro maior onde o saneamento é pior: municípios mais rurais e
-        ribeirinhos registram menos óbitos infantis em cartório. A Gold não separa as duas explicações — é isso que a
-        análise seguinte precisa enfrentar.
+        Possível efeito de sub-registro, maior onde o saneamento é pior.
     limitacao: >-
-      O Censo mede a forma principal de abastecimento, não a regularidade nem a qualidade da água: um domicílio ligado
-      à rede pode recebê-la poucas horas por semana. E a medida é por domicílio, não por criança.
+      O Censo mede a forma principal de abastecimento, não a regularidade nem a qualidade da água.
   H2:
     mecanismo: >-
-      Esgoto em fossa rudimentar, vala, rio ou a céu aberto contamina o solo, os poços rasos e os igarapés de onde
-      muitas famílias tiram água, e expõe a criança que já engatinha e leva a mão à boca a fezes e parasitas. Como na
-      água, o efeito esperado recai sobre o componente pós-neonatal, quando a criança passa a ter contato com o
-      ambiente doméstico.
+      Esgoto em fossa rudimentar, vala ou rio contamina solo, poços e igarapés e expõe a criança a fezes e parasitas.
     sustentaria: >-
-      O mesmo critério da hipótese da água: taxa agregada pós-neonatal do quartil mais precário acima da do quartil
-      menos precário, com gradiente maior que o da neonatal precoce; na análise seguinte, correlação de postos de
-      Spearman positiva.
-    refutaria: >-
-      O mesmo critério, invertido: sem gradiente, gradiente invertido, ou associação igual ou mais forte com a neonatal
+      Taxa pós-neonatal do quartil mais precário acima da do menos precário, com gradiente maior que o da neonatal
       precoce.
+    refutaria: >-
+      Sem gradiente, gradiente invertido ou associação igual na neonatal precoce.
     como_medimos: >-
-      Para cada município, o % de domicílios com esgotamento precário: a soma das categorias abaixo dividida pelo total
-      de domicílios. As formas adequadas (rede geral ou pluvial e fossa séptica) ficam de fora, e o subtotal do SIDRA
-      que repete duas delas é descartado, para não contar o mesmo domicílio duas vezes. Os quartis ({n_quantis} grupos
-      de {municipios_por_quartil} municípios) e as taxas agregadas seguem a mesma regra da hipótese da água.
+      % de domicílios com esgotamento precário (soma das categorias abaixo ÷ total); {n_quantis} quartis de
+      {municipios_por_quartil} municípios, como na hipótese da água.
     onde: >-
-      À esquerda, o % de domicílios com esgotamento precário; à direita, a taxa pós-neonatal. No Pará, o esgoto
-      precário é a regra, não a exceção: a mancha escura cobre quase todo o interior.
+      Esquerda: % de esgotamento precário. Direita: taxa pós-neonatal.
     leitura:
       - >-
-        O gradiente sai invertido, e mais nítido que na água: o quartil mais precário tem a menor taxa pós-neonatal, e
-        o menos precário, a maior.
+        Gradiente invertido: o quartil mais precário tem a menor taxa pós-neonatal.
       - >-
-        {maior_municipio} está no quartil {esgoto_quartil_maior} ({esgoto_pct_maior}% dos domicílios com esgotamento
-        precário). Sem {maior_municipio}, a taxa desse quartil cai de {esgoto_taxa_quartil_maior} para
+        Sem {maior_municipio}, a taxa do quartil {esgoto_quartil_maior} cai de {esgoto_taxa_quartil_maior} para
         {esgoto_taxa_quartil_maior_sem_ele} e continua a maior.
       - >-
-        A neonatal precoce também cai do quartil menos precário para o mais precário, mas menos que a pós-neonatal.
-      - >-
         Água e esgoto medem carências diferentes: só {quartis_coincidem_melhor} municípios estão no melhor quartil das
-        duas exposições, e {quartis_coincidem_pior} no pior das duas.
-      - >-
-        Como na água, o padrão é o que se esperaria se o registro de óbitos fosse mais incompleto nos municípios com
-        pior saneamento: atenuação ou mesmo inversão da associação.
+        duas.
     limitacao: >-
-      O Censo não diz se a fossa séptica é bem construída e mantida, nem se o esgoto coletado é tratado. E o esgoto
-      precário se concentra nos municípios rurais, os mesmos em que o sub-registro de óbitos tende a ser maior.
+      O Censo não diz se a fossa é bem construída nem se o esgoto coletado é tratado.
   H3:
     mecanismo: >-
-      Água e esgoto dizem **onde** falta saneamento; o prestador diz **quem** está encarregado de resolver. A COSANPA,
-      companhia estadual, atende a maior parte dos municípios do Pará e está no centro do debate sobre a concessão
-      regionalizada depois do Marco Legal (Lei 14.026/2020). Se a companhia estadual expandisse menos a rede onde
-      atua, esperaríamos nesses municípios menor acesso à rede e, por consequência, maior mortalidade pós-neonatal.
+      A COSANPA atende a maior parte do Pará; se expandisse menos a rede, seus municípios teriam menos acesso e mais
+      mortalidade.
     sustentaria: >-
-      Mediana do % sem rede **e** taxa agregada pós-neonatal do grupo COSANPA acima das dos dois outros grupos: serviço
-      municipal (prefeitura ou autarquia/SAAE) e empresa privada.
+      Mediana do % sem rede **e** taxa pós-neonatal da COSANPA acima das do serviço municipal e da empresa privada.
     refutaria: >-
-      Grupo COSANPA com acesso igual ou melhor **e** mortalidade igual ou menor que os demais grupos.
+      COSANPA com acesso igual ou melhor **e** mortalidade igual ou menor.
     como_medimos: >-
-      O prestador vem do SINISA 2023 (Ministério das Cidades), na planilha de indicadores de água por município. A
-      natureza jurídica do prestador define o grupo; o município com mais de um prestador vai para um grupo próprio, e
-      o que não aparece na planilha fica como "Sem informação". O acesso de cada grupo é a mediana do % sem rede do
-      Censo 2022 (média dos dois valores centrais quando o número de municípios é par); a mortalidade é a taxa agregada
-      pós-neonatal do grupo. O critério compara só os três grupos de prestador único; os outros dois aparecem por
-      transparência.
+      Grupo pela natureza jurídica do prestador no SINISA 2023; acesso = mediana do % sem rede; mortalidade = taxa
+      agregada do grupo.
     onde: >-
-      Cada município colorido pelo grupo do seu prestador de água; a legenda traz quantos municípios da seleção há em
-      cada grupo. Compare com o mapa da taxa pós-neonatal da Introdução.
+      Cada município pintado com a cor do grupo do seu prestador de água.
     leitura:
       - >-
-        **Acesso:** a mediana do % sem rede da COSANPA é bem maior que a do serviço municipal, mas praticamente igual à
-        das empresas privadas — o critério pede "acima dos dois", e não é.
+        **Acesso:** COSANPA pior que o serviço municipal, mas igual à empresa privada.
       - >-
-        **Mortalidade:** a taxa agregada pós-neonatal da COSANPA é a menor dos três grupos, e as diferenças entre eles
-        são pequenas.
+        **Mortalidade:** a COSANPA tem a menor taxa dos três grupos.
       - >-
-        O grupo {grupo_alvo} reúne {grupo_alvo_n} municípios, entre eles {maior_municipio} e outros municípios grandes
-        ({grupo_alvo_nv} dos {nascidos_vivos} nascidos vivos do Pará). Isso pesa na taxa agregada do grupo: porte e
-        urbanização se confundem com o tipo de prestador.
-      - >-
-        O SINISA cobre {sinisa_cobertos} dos {municipios} municípios: {sem_informacao} ficam como "Sem informação", e
-        "Mais de um prestador" tem n = {mais_de_um} ({mais_de_um_nomes}). Por isso esses dois grupos ficam fora do
-        critério.
+        {grupo_alvo} reúne {grupo_alvo_n} municípios, incluindo {maior_municipio}: porte se confunde com prestador.
     limitacao: >-
-      Os dados do SINISA são autodeclarados por prestadores e municípios, e o grupo é de 2023, enquanto o acesso vem do
-      Censo 2022 e os óbitos de 2021 a 2023. Além disso, o grupo é uma característica institucional, não uma medida do
-      serviço: separar "quem presta" de "quanto falta de rede" exige um modelo ajustado (análise seguinte).
+      SINISA autodeclarado e de 2023; o grupo é institucional, não mede o serviço.
 
 criterio:
   quartis: >-
-    a taxa agregada pós-neonatal do quartil de pior saneamento menos a do quartil de melhor saneamento precisa ser
-    positiva e maior que a mesma diferença calculada para a neonatal precoce.
+    a taxa pós-neonatal do pior quartil menos a do melhor precisa ser positiva e maior que a mesma diferença na
+    neonatal precoce.
   prestador: >-
-    a mediana do % sem rede e a taxa agregada pós-neonatal do grupo da companhia estadual precisam ficar
-    estritamente acima do maior valor entre serviço municipal e empresa privada; empate não conta.
+    a COSANPA precisa ficar estritamente acima dos outros grupos no % sem rede e na taxa pós-neonatal.
   nota: >-
-    Só a parte descritiva do critério é avaliada aqui, comparando números já exibidos (com os valores exatos, sem
-    arredondar no meio). A parte inferencial — correlação de postos de Spearman, razão de taxas com intervalo de
-    confiança e modelos de contagem — fica na Análise seguinte. Com o sub-registro do Registro Civil, um resultado
-    nulo ou invertido é inconclusivo, não uma prova contra a hipótese.
+    Só a parte descritiva; a inferencial (Spearman, razão de taxas) fica na Análise seguinte. Com sub-registro,
+    resultado nulo é inconclusivo.
