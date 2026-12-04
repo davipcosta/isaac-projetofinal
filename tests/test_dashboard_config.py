@@ -42,7 +42,7 @@ SECOES_DO_PROJETO: list[tuple[str, str, str | None]] = [
 ]
 """Seções esperadas no `config.yaml` do projeto (spec: "Ordem e rótulos das seções" e "Apresentador no cabeçalho")."""
 
-ESCALA_ROSA: tuple[str, ...] = ("#F7D6E6", "#EFADCE", "#E685B5", "#DE5C9D", "#D63384")
+ESCALA_ROSA: tuple[str, ...] = ("#6B1F50", "#8E2363", "#C02C83", "#E64FA3", "#FF8CCB")
 """Escala da taxa pós-neonatal fixada no design D8 (pink-100 → pink-500 do Bootstrap)."""
 
 
@@ -72,10 +72,10 @@ def test_secoes_cores_e_conteudo_do_repositorio() -> None:
         painel.secao("H4")
     assert painel.conteudo == PROJECT_ROOT / "src" / "dashboard" / "conteudo.yaml" and painel.conteudo.is_file()
     cores = painel.cores
-    assert (cores.desfecho, cores.contraste, cores.agua, cores.fora) == ("#D63384", "#6C757D", "#0D6EFD", "#D3D3D3")
+    assert (cores.desfecho, cores.contraste, cores.agua, cores.fora) == ("#D63384", "#6C757D", "#0D6EFD", "#30333A")
     assert len(cores.grupos) == 5 and len(set(cores.grupos)) == 5
     assert painel.metrica("tx_mort_pos_neonatal").escala == ESCALA_ROSA  # lista do YAML vira tupla (imutável)
-    assert painel.metrica("pct_dom_sem_rede_agua").escala == "Blues"  # escala nomeada continua texto
+    assert painel.metrica("pct_dom_sem_rede_agua").escala == "ice"  # escala nomeada continua texto
 
 
 def test_resultados_gold_relativo_a_raiz_do_config(base_config: dict[str, Any], write_config: Writer) -> None:

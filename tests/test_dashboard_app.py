@@ -81,7 +81,6 @@ ROTULOS_SECOES = ["Introdução", "Dados e ligações", "H1 — Água", "H2 — 
 APRESENTADORES = {0: "Rafael da Cruz Diniz", 1: "Rafael da Cruz Diniz", 2: "Ramon Silva de Souza",
                   3: "Thiago Gomes Beltrão Pamplona", 4: "Davi Pimentel Costa"}
 INTRO, DADOS, H1, H2, H3, MUNICIPIOS = range(6)
-TITULOS_BLOCOS = ["A hipótese", "Como medimos", "Onde", "O que os dados mostram", "Leitura"]
 PALAVRAS_PROIBIDAS = ("confirmad", "refutad", "significativ")
 
 
@@ -930,7 +929,7 @@ def test_dashboard__apresentador_no_cabecalho(at_padrao: AppTest) -> None:
     # cartões das hipóteses na Introdução: enunciado e apresentador
     intro = _html_de(at_padrao.tabs[INTRO])
     for h, aba in (("H1", H1), ("H2", H2), ("H3", H3)):
-        assert f'<div class="card-footer">Apresenta: {APRESENTADORES[aba]}</div>' in intro, h
+        assert f'<div class="hip-quem">Apresenta: {APRESENTADORES[aba]}</div>' in intro, h
 
 
 def test_apresentador_vindo_do_config_e_escapado(tmp_path: Path) -> None:
@@ -1002,12 +1001,12 @@ def test_dashboard__conteudo_ausente_ou_invalido(at_padrao: AppTest, tmp_path: P
     assert [t.label for t in at.tabs] == ROTULOS_SECOES
     tudo = _todo_texto(at)
     c = _conteudo()
-    for texto in (c["introducao"]["contexto"][1], c["hipoteses"]["H1"]["onde"], c["dados"]["regras_ligacao"][0],
+    for texto in (c["introducao"]["contexto"][1], c["dados"]["fontes"]["censo2022_agua"]["uso"], c["dados"]["regras_ligacao"][0],
                   c["criterio"]["quartis"]):
         assert _inicio(texto) not in _compacto(tudo)
     # … e números, gráficos e tabelas continuam (os mesmos da renderização com o conteúdo do projeto)
     assert _metricas(at) == _metricas(at_padrao)
-    assert len(at.get("plotly_chart")) == len(at_padrao.get("plotly_chart")) == 15
+    assert len(at.get("plotly_chart")) == len(at_padrao.get("plotly_chart")) == 17
     assert len(at.dataframe) == len(at_padrao.dataframe) and len(at.get("graphviz_chart")) == 1
     for i in (H1, H2, H3):
         assert "Parte descritiva do critério" in _html_de(at.tabs[i])  # o critério continua avaliado
@@ -1018,7 +1017,7 @@ def test_conteudo_do_projeto_aparece_na_tela(at_padrao: AppTest) -> None:
     """Controle do teste acima: com o conteúdo válido, os textos longos aparecem (marcadores preenchidos)."""
     tudo = _compacto(_todo_texto(at_padrao))
     c = _conteudo()
-    for texto in (c["introducao"]["contexto"][1], c["hipoteses"]["H1"]["onde"], c["dados"]["regras_ligacao"][0],
+    for texto in (c["introducao"]["contexto"][1], c["dados"]["fontes"]["censo2022_agua"]["uso"], c["dados"]["regras_ligacao"][0],
                   c["criterio"]["quartis"]):
         assert _inicio(texto) in tudo
     assert "{" not in "".join(m.value for m in at_padrao.markdown if "<style>" not in m.value)  # nada sem preencher
@@ -1178,22 +1177,41 @@ def test_textos_do_manifesto_nunca_vao_como_html(tmp_path: Path) -> None:
 # --- Blocos de cada hipótese / Como medimos ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("aba, hipotese", [(H1, "H1"), (H2, "H2"), (H3, "H3")])
-def test_dashboard__blocos_de_cada_hipotese(at_padrao: AppTest, aba: int, hipotese: str) -> None:
-    secao = at_padrao.tabs[aba]
-    blocos = [c for k, c in sorted(secao.children.items()) if k > 0]
-    titulos = [re.search(r'<div class="card-header"><span>(\d) · ([^<]+)</span>', b.markdown[0].value).groups()
-               for b in blocos]
-    textos_hip = _conteudo()["hipoteses"][hipotese]
+def _cartao_de(no: Any, titulo: str) -> Any:
+    """O contêiner de cartão (`_cartao`) cujo cabeçalho tem o título dado, procurado em toda a árvore de `no`."""
+    achados: list[Any] = []
 
-    assert titulos == [(str(i), t) for i, t in enumerate(TITULOS_BLOCOS, start=1)]  # os cinco, nesta ordem
-    corpo = [_texto_puro(_todo_texto(b)).split(TITULOS_BLOCOS[i], 1)[1] for i, b in enumerate(blocos)]
-    assert all(len(corpo[i]) > 60 for i in (0, 1, 2, 4)), [len(c) for c in corpo]  # textos não vazios
-    corpo = ["".join(c.split()) for c in corpo]
-    assert _inicio(textos_hip["onde"]) in corpo[2]  # o resto do roteiro é falado, não fica na tela
-    assert blocos[3].metric and blocos[3].dataframe and len(blocos[3].get("plotly_chart")) >= 2
-    assert "Análiseseguinte" in corpo[4]
-    mapas = _mapas(blocos[2])
+    def visita(bloco: Any) -> None:
+        filhos = getattr(bloco, "children", None)
+        if not isinstance(filhos, dict):
+            return
+        primeiro = str(getattr(filhos.get(0), "value", ""))
+        if 'class="card-header"' in primeiro and f"<span>{html.escape(titulo)}</span>" in primeiro:
+            achados.append(bloco)
+        for filho in filhos.values():
+            visita(filho)
+
+    visita(no)
+    assert len(achados) == 1, (titulo, len(achados))
+    return achados[0]
+
+
+@pytest.mark.parametrize("aba, hipotese", [(H1, "H1"), (H2, "H2"), (H3, "H3")])
+def test_dashboard__blocos_de_cada_hipotese(at_padrao: AppTest, env: DashboardEnv, aba: int, hipotese: str) -> None:
+    secao = at_padrao.tabs[aba]
+    cabecalho = secao.markdown[0].value
+    assert html.escape(env.config.dashboard.hipoteses[hipotese]) in cabecalho  # enunciado no cabeçalho
+    assert "critério" in cabecalho  # badge do estado do critério
+    assert len(secao.metric) >= 4 and secao.dataframe and len(secao.get("plotly_chart")) >= 4
+    leitura = _cartao_de(secao, "Leitura")
+    assert "Parte descritiva do critério" in _html_de(leitura) and "Análise seguinte" in _todo_texto(leitura)
+    assert _cartao_de(secao, "Como medimos").markdown
+    for chave in ("mecanismo", "sustentaria", "leitura", "limitacao"):  # o roteiro é falado, não fica na tela
+        textos = _conteudo()["hipoteses"][hipotese][chave]
+        for texto in textos if isinstance(textos, list) else [textos]:
+            assert _inicio(data.preencher(texto, data.marcadores(data.load_gold(env.config.database), env.config))) \
+                not in _compacto(_todo_texto(secao))
+    mapas = _mapas(secao)
     if hipotese == "H3":
         assert len(mapas) == 1 and all(t.get("showlegend") for t in mapas[0]["data"])  # mapa dos grupos
         assert [t["name"].rsplit(" (", 1)[0] for t in mapas[0]["data"]] == [
@@ -1202,8 +1220,7 @@ def test_dashboard__blocos_de_cada_hipotese(at_padrao: AppTest, aba: int, hipote
     else:
         coluna = "pct_dom_sem_rede_agua" if hipotese == "H1" else "pct_dom_esgoto_precario"
         assert len(mapas) == 2  # exposição e taxa pós-neonatal
-        assert _figura(blocos[2], f"mapa_{hipotese}_{coluna}") and _figura(blocos[2],
-                                                                            f"mapa_{hipotese}_tx_mort_pos_neonatal")
+        assert _figura(secao, f"mapa_{hipotese}_{coluna}") and _figura(secao, f"mapa_{hipotese}_tx_mort_pos_neonatal")
 
 
 def test_dashboard__como_medimos_com_as_categorias_da_fonte(at_padrao: AppTest, env: DashboardEnv) -> None:
@@ -1212,7 +1229,7 @@ def test_dashboard__como_medimos_com_as_categorias_da_fonte(at_padrao: AppTest, 
         (H1, regras.censo_agua, [72144]),
         (H2, regras.censo_esgoto, [72113, 92858, 72114, 72115, 92861]),
     ):
-        bloco = at_padrao.tabs[aba].children[2]
+        bloco = _cartao_de(at_padrao.tabs[aba], "Como medimos")
         pagina = _html_de(bloco)
         exposicao = next(m.value for m in bloco.markdown if "Exposição" in m.value)
         assert [c.codigo for c in tabela.categorias if c.marcada] == codigos  # do config
@@ -1224,8 +1241,9 @@ def test_dashboard__como_medimos_com_as_categorias_da_fonte(at_padrao: AppTest, 
         assert f"Total = categoria <b>{tabela.total}</b>" in exposicao
         assert "46290" not in pagina  # subtotal descartado nunca aparece como categoria
         assert "<b>2654</b>" in pagina and "<b>2612</b>" in pagina and "5935" in pagina and "5923" in pagina
-    assert "6803" in _html_de(at_padrao.tabs[H1].children[2]) and "6805" in _html_de(at_padrao.tabs[H2].children[2])
-    h3 = at_padrao.tabs[H3].children[2]
+    assert "6803" in _html_de(_cartao_de(at_padrao.tabs[H1], "Como medimos"))
+    assert "6805" in _html_de(_cartao_de(at_padrao.tabs[H2], "Como medimos"))
+    h3 = _cartao_de(at_padrao.tabs[H3], "Como medimos")
     papeis = h3.dataframe[0].value
     assert list(papeis["Papel no critério"]) == ["hipótese", "comparação", "comparação", "transparência",
                                                  "transparência"]
@@ -1245,7 +1263,7 @@ def test_como_medimos_segue_o_config_na_tela(tmp_path: Path) -> None:
 
     at = _rodar(env_c.config_path)
 
-    exposicao = next(m.value for m in at.tabs[H2].children[2].markdown if "Exposição" in m.value)
+    exposicao = next(m.value for m in _cartao_de(at.tabs[H2], "Como medimos").markdown if "Exposição" in m.value)
     assert re.findall(r'<li><span class="badge text-bg-light">(\d+)</span>', exposicao) == [
         "72113", "72114", "72115", "92861"]
 
@@ -1285,7 +1303,7 @@ def test_dashboard__criterio_descritivo_avaliado_sobre_os_numeros_exibidos(
     assert metricas["Q4 − Q1, taxa pós-neonatal"] == _sinal(half_up(dif_pos))  # o mesmo número exibido no KPI
     assert metricas["Q4 − Q1, taxa neonatal precoce"] == _sinal(half_up(dif_pre))
     assert "Avaliado sobre os 12 municípios do Pará (sem filtro)." in alerta
-    assert "Análise seguinte" in _todo_texto(at_padrao.tabs[aba].children[5])
+    assert "Análise seguinte" in _todo_texto(_cartao_de(at_padrao.tabs[aba], "Leitura"))
     for palavra in PALAVRAS_PROIBIDAS:
         assert palavra not in _todo_texto(at_padrao.tabs[aba]).lower(), palavra
 
@@ -1368,8 +1386,8 @@ def test_dashboard__criterio_com_filtros__quartil_ou_grupo_vazio(at: AppTest) ->
 
 # --- Figuras renderizadas sem linhas / Código sem linhas --------------------------------------------------------
 
-TRACOS_PERMITIDOS = {"choropleth", "bar", "scatter"}
-TRACOS_PROIBIDOS = {"pie", "indicator", "funnelarea", "sunburst", "treemap"}
+TRACOS_PERMITIDOS = {"choropleth", "bar", "scatter", "pie"}  # pie só como rosca (hole), decisão 82
+TRACOS_PROIBIDOS = {"indicator", "funnelarea", "sunburst", "treemap"}
 
 
 def _assert_sem_linhas(figuras: list[dict[str, Any]]) -> None:
@@ -1381,6 +1399,8 @@ def _assert_sem_linhas(figuras: list[dict[str, Any]]) -> None:
         for traco in figura["data"]:
             tipo = traco.get("type", "scatter")  # Plotly: traço sem tipo é scatter
             assert tipo not in TRACOS_PROIBIDOS and tipo in TRACOS_PERMITIDOS, tipo
+            if tipo == "pie":
+                assert traco.get("hole", 0) >= 0.5, traco.get("hole")  # rosca, nunca pizza cheia
             if tipo == "scatter":
                 assert traco.get("mode") == "markers", traco.get("mode")  # nem ausente (lines+markers) nem lines
                 assert not traco.get("fill") or traco["fill"] == "none"
@@ -1398,24 +1418,24 @@ def test_dashboard__figuras_renderizadas_sem_linhas(at: AppTest) -> None:
     at.multiselect(key="filtro_grupos").set_value([2]).run()
     at.slider(key="filtro_nv").set_value(500).run()
     _assert_sem_linhas(_figuras(at))
-    assert len(at.get("plotly_chart")) == 15
+    assert len(at.get("plotly_chart")) == 17
 
 
 def test_dashboard__figuras_renderizadas_sem_linhas__detecta_violacao() -> None:
-    """Controle: a checagem reprova linhas de fato (scatter sem `mode`, `lines+markers`, shapes, eixo duplo, pizza)."""
+    """Controle: a checagem reprova linhas de fato (scatter sem `mode`, `lines+markers`, shapes, eixo duplo, pizza cheia)."""
     base = {"data": [{"type": "bar"}], "layout": {}}
     for ruim in ({"data": [{"type": "scatter"}], "layout": {}},
                  {"data": [{"type": "scatter", "mode": "lines+markers"}], "layout": {}},
                  {"data": [{"type": "scatter", "mode": "markers", "fill": "tozeroy"}], "layout": {}},
                  {"data": [{"type": "bar"}], "layout": {"shapes": [{"type": "line"}]}},
                  {"data": [{"type": "bar"}], "layout": {"yaxis2": {}}},
-                 {"data": [{"type": "pie"}], "layout": {}}):
+                 {"data": [{"type": "pie"}], "layout": {}}, {"data": [{"type": "indicator"}], "layout": {}}):
         with pytest.raises(AssertionError):
             _assert_sem_linhas([base, ruim])
-    _assert_sem_linhas([base])
+    _assert_sem_linhas([base, {"data": [{"type": "pie", "hole": 0.7}], "layout": {}}])  # rosca é permitida
 
 
-_CODIGO_PROIBIDO = [r"px\.line\b", r"px\.area\b", r"px\.pie\b", r"go\.Pie\b", r"go\.Indicator\b", r"add_hline",
+_CODIGO_PROIBIDO = [r"px\.line\b", r"px\.area\b", r"px\.pie\b", r"go\.Indicator\b", r"add_hline",
                     r"add_vline", r"add_shape", r"st\.line_chart", r"st\.area_chart", r"secondary_y", r"yaxis2",
                     r"st\.bar_chart", r"st\.altair_chart", r"st\.vega_lite_chart", r"mode\s*=\s*['\"][^'\"]*lines",
                     r"\bfill\s*=", r"go\.Funnelarea", r"go\.Sunburst", r"go\.Treemap", r"px\.scatter\b"]
@@ -1510,8 +1530,8 @@ def test_dashboard__escala_rosa_do_mapa__cores_do_config(env: DashboardEnv) -> N
     hls = [_hls(c) for c in escala]
     assert all(300 <= h <= 350 for h, _, _ in hls), hls  # rosa/magenta, sem vermelho nem laranja
     _, l0, s0 = hls[0]
-    assert l0 >= 80 and s0 >= 50  # começa em rosa-claro
-    assert [round(l_, 1) for _, l_, _ in hls] == sorted((round(l_, 1) for _, l_, _ in hls), reverse=True)  # clara→escura
+    assert l0 <= 35 and s0 >= 50  # começa em rosa-escuro (tema escuro: o valor alto brilha)
+    assert [round(l_, 1) for _, l_, _ in hls] == sorted(round(l_, 1) for _, l_, _ in hls)  # escura→clara
     _, l_fora, s_fora = _hls(painel.cores.fora)
     assert s_fora <= 10 and l_fora <= l0 - 5  # cinza neutro, mais escuro que o primeiro rosa
     assert env.config.dashboard.metrica("tx_mort_pos_neonatal").escala == escala  # a do ambiente de teste é a mesma
@@ -1544,7 +1564,7 @@ def test_escala_nomeada_continua_recortada_em_escala_inicio(at: AppTest, env: Da
     inicio = env.config.dashboard.escala_inicio
     assert inicio == 0.3
     at.radio(key="metrica_mapa").set_value("pct_dom_sem_rede_agua").run()
-    primeira, ultima = px.colors.sample_colorscale("Blues", [inicio, 1.0])
+    primeira, ultima = px.colors.sample_colorscale("ice", [inicio, 1.0])
     escala = [t for t in _figura(at, "mapa")["data"] if t["type"] == "choropleth"][-1]["colorscale"]
     assert escala[0] == [0, primeira] and escala[-1] == [1, ultima] and len(escala) == 11
     ranking = _figura(at, "ranking")["data"][0]["marker"]
@@ -1558,7 +1578,7 @@ def test_escalas_das_metricas_sem_cinza(env: DashboardEnv) -> None:
             assert not re.search(r"gr[ae]y", metrica.escala, re.IGNORECASE), metrica.escala
         else:
             assert all(_hls(c)[2] > 30 for c in metrica.escala), metrica.escala
-    assert env.config.dashboard.metrica("tx_mort_neonatal_precoce").escala == "Teal"
+    assert env.config.dashboard.metrica("tx_mort_neonatal_precoce").escala == "Tealgrn_r"
 
 
 def test_dashboard__mesma_cor_nas_barras(at_padrao: AppTest, env: DashboardEnv) -> None:

@@ -1,9 +1,9 @@
 """Estilo escuro do dashboard, em CSS do próprio projeto (tema de painel administrativo).
 
 Barra lateral fixa à esquerda (a marca e a lista de abas do `st.tabs`, que vira o menu de navegação), cartões escuros
-de cantos arredondados, KPIs com ícone colorido e o mesmo visual nos componentes nativos do Streamlit (`st.metric`,
-contêineres com chave `card_*` e `kpis_*`). Os ícones vêm da fonte Material Symbols que o próprio Streamlit já traz
-(ligaduras em `content`); nada é carregado de fora: sem `<link>`, `@import`, `<script>` nem endereço externo. Os
+de cantos arredondados, KPIs com ícone, variação e minissérie e o mesmo visual nos componentes nativos do Streamlit (`st.metric`,
+contêineres com chave `card_*`, `kpis_*` e `topo`). Os ícones do menu vêm da fonte Material Symbols que o próprio
+Streamlit já traz (ligaduras em `content`); nada é carregado de fora: sem `<link>`, `@import`, `<script>` nem endereço externo. Os
 seletores usam `data-testid` e as classes `st-key-*` que o Streamlit gera para contêineres com `key`; numa versão
 futura que os mude, o visual volta ao padrão sem perda de conteúdo. Abaixo de 1000 px de largura o menu volta a ser
 uma faixa de abas no topo.
@@ -20,22 +20,10 @@ PREFIXO_CARTAO: str = "card_"
 ICONES_SECOES: tuple[str, ...] = ("space_dashboard", "database", "water_drop", "waves", "apartment", "location_on")
 """Ícone (Material Symbols) de cada item do menu, na ordem de `dashboard.secoes`."""
 
-ICONES_KPIS: tuple[tuple[str, str], ...] = (
-    ("location_city", "#3d8bfd"), ("child_care", "#20c997"), ("heart_broken", "#d63384"),
-    ("monitoring", "#fd7e14"), ("timer", "#a370f7"),
-)
-"""Ícone e cor de destaque dos cinco KPIs da Introdução, na ordem em que aparecem."""
-
 _MENU: str = "\n".join(
     f'[data-testid="stTab"]:nth-child({i}) p::before {{ content: "{icone}"; }}'
     for i, icone in enumerate(ICONES_SECOES, start=1)
 )
-_KPIS: str = "\n".join(
-    f'.st-key-kpis_intro [data-testid="stColumn"]:nth-child({i}) [data-testid="stMetric"]::before '
-    f'{{ content: "{icone}"; color: {cor}; background: {cor}26; }}'
-    for i, (icone, cor) in enumerate(ICONES_KPIS, start=1)
-)
-
 CSS: str = """
 <style>
 :root {
@@ -178,13 +166,40 @@ div[class*="st-key-card_"] {
 .st-key-card_filtros [data-testid="stMetric"] { background: var(--cartao-2); }
 [data-testid="stColumn"] > div > [data-testid="stVerticalBlock"] > div:has(> [data-testid="stMetric"]) { height: 100%%; }
 
-/* KPIs da Introdução: ícone redondo colorido à esquerda */
-.st-key-kpis_intro [data-testid="stMetric"] { padding-left: 4.2rem !important; min-height: 5.6rem; }
-.st-key-kpis_intro [data-testid="stMetric"]::before {
-  font-family: "Material Symbols Rounded"; font-size: 1.55rem; position: absolute; left: 1rem; top: 50%%;
-  transform: translateY(-50%%); width: 2.5rem; height: 2.5rem; border-radius: 50%%; display: grid; place-items: center;
-}
-%(kpis)s
+[data-testid="stColumn"] > div > [data-testid="stVerticalBlock"] > div[class*="st-key-card_"] { height: 100%%; }
+
+/* Barra do topo: título do painel, contador da seleção e botão de filtros */
+.st-key-topo { padding: .2rem 0 .9rem; border-bottom: 1px solid var(--borda); margin-bottom: .4rem; }
+.topo-titulo { font-size: 1.05rem; font-weight: 700; color: #fff; }
+.topo-titulo span { color: var(--texto-2); font-weight: 500; }
+.st-key-topo [data-testid="stMetric"] { padding: .45rem .9rem !important; min-height: 0; background: var(--cartao); }
+.st-key-topo [data-testid="stMetricValue"] { font-size: 1.15rem !important; }
+.st-key-topo [data-testid="stMetricLabel"] p { font-size: .72rem; }
+[data-testid="stPopover"] button { background: var(--azul) !important; border: none !important; color: #fff !important;
+                                   border-radius: 10px !important; font-weight: 600; min-height: 2.7rem; }
+[data-testid="stPopoverBody"] { background: var(--cartao) !important; border: 1px solid var(--borda) !important;
+                                border-radius: var(--raio) !important; min-width: 26rem; }
+
+/* Subtítulo da seção e lista de hipóteses */
+.secao-sub { color: var(--texto-2); font-size: .98rem; margin-top: .35rem; max-width: 62rem; line-height: 1.5; }
+.secao-badges { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+.hip-lista { display: flex; flex-direction: column; gap: .85rem; }
+.hip-linha { display: flex; gap: .75rem; align-items: flex-start; }
+.hip-linha .badge { margin-top: .15rem; min-width: 1.9rem; }
+.hip-titulo { color: #fff; font-weight: 600; font-size: .92rem; }
+.hip-texto { color: #cfd5de; font-size: .86rem; line-height: 1.45; margin-top: .1rem; }
+.hip-quem { color: var(--texto-2); font-size: .75rem; margin-top: .2rem; }
+.grade-titulo { margin: .9rem 0 -.2rem; }
+.bs-card + .bs-card, div:has(> .bs-card) { margin-bottom: .2rem; }
+
+/* Minissérie e variação dos KPIs */
+[data-testid="stMetric"] [data-testid="stMetricDelta"] { font-weight: 600; font-size: .8rem; }
+[data-testid="stMetric"] [data-testid="stMetricLabel"] [data-testid="stIconMaterial"] { color: var(--azul); }
+.st-key-kpis_intro [data-testid="stColumn"]:nth-child(2) [data-testid="stIconMaterial"] { color: #20c997; }
+.st-key-kpis_intro [data-testid="stColumn"]:nth-child(3) [data-testid="stIconMaterial"] { color: var(--rosa); }
+.st-key-kpis_intro [data-testid="stColumn"]:nth-child(4) [data-testid="stIconMaterial"] { color: #fd7e14; }
+.st-key-kpis_intro [data-testid="stColumn"]:nth-child(5) [data-testid="stIconMaterial"] { color: #a370f7; }
+[data-testid="stExpander"] summary { font-weight: 600; }
 
 /* Listas e rodapé */
 .lista-leitura { padding-left: 1.1rem; margin: 0; color: #cfd5de; }
@@ -207,5 +222,5 @@ div[class*="st-key-card_"] {
   [data-testid="stTab"] { width: auto; }
 }
 </style>
-""" % {"fonte": FONTE, "menu": _MENU, "kpis": _KPIS}
+""" % {"fonte": FONTE, "menu": _MENU}
 """Bloco `<style>` injetado uma vez no topo da página (`st.markdown(..., unsafe_allow_html=True)`)."""

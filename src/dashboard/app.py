@@ -82,6 +82,7 @@ ALTURA_MAPA: int = 600
 ALTURA_MAPA_PAR: int = 470
 ALTURA_GRAFICO: int = 420
 ALTURA_MAPA_FICHA: int = 380
+ALTURA_DONUT: int = 330
 
 COLUNAS_QUARTIS: dict[str, tuple[str, str]] = {
     "H1": ("quartil_sem_rede_agua", "pct_dom_sem_rede_agua"),
@@ -112,10 +113,6 @@ ESTADOS_CRITERIO: dict[str, tuple[str, str]] = {
     data.INDISPONIVEL: ("alert-warning", "indisponível na seleção"),
 }
 """Classe do alerta e rótulo de cada estado do critério (nunca "confirmada"/"refutada": não há teste aqui)."""
-
-TITULOS_BLOCOS: tuple[str, ...] = ("A hipótese", "Como medimos", "Onde", "O que os dados mostram", "Leitura")
-"""Os cinco blocos de cada seção de hipótese, nesta ordem (design D6)."""
-
 
 @dataclass(frozen=True)
 class Contexto:
@@ -283,15 +280,17 @@ def _navbar(config: Config) -> None:
           f'<span class="navbar-text">{_esc(painel.subtitulo)}</span></nav>')
 
 
-def _cabecalho_secao(ctx: Contexto, secao: SecaoDashboard, descricao: str) -> None:
-    """Cabeçalho da seção: posição na apresentação, rótulo, descrição e o apresentador (se houver)."""
+def _cabecalho_secao(ctx: Contexto, secao: SecaoDashboard, descricao: str, *, sub: str = "",
+                     extra: str = "") -> None:
+    """Cabeçalho da seção: posição, rótulo em destaque, subtítulo curto, badges extras e o apresentador (se houver)."""
     secoes = ctx.config.dashboard.secoes
     posicao = next(i for i, s in enumerate(secoes, start=1) if s.id == secao.id)
     quem = (_badge(f"Apresenta: {secao.apresentador}", "text-bg-dark", pill=True) if secao.apresentador
             else _badge("Consulta livre", "text-bg-light", pill=True))
-    _html(f'<div class="secao-header"><div><div class="secao-kicker">Seção {posicao} de {len(secoes)} · '
-          f'{_esc(descricao)}</div><div class="secao-titulo">{_esc(secao.rotulo)}</div></div>'
-          f'<div class="ms-auto">{quem}</div></div>')
+    sub_html = f'<div class="secao-sub">{_md_html(sub)}</div>' if sub else ""
+    _html(f'<div class="secao-header"><div class="secao-textos"><div class="secao-kicker">Seção {posicao} de '
+          f'{len(secoes)} · {_esc(descricao)}</div><div class="secao-titulo">{_esc(secao.rotulo)}</div>{sub_html}'
+          f'</div><div class="ms-auto secao-badges">{extra}{quem}</div></div>')
 
 
 def _texto(ctx: Contexto, *chaves: str) -> str:
@@ -352,50 +351,78 @@ def _plotly(fig: go.Figure, chave: str, config: dict[str, Any] | None = None) ->
 
 
 def _barra_filtros(config: Config, gold: data.GoldData) -> pd.DataFrame:
-    """Barra de filtros no topo (grupo de prestador e mínimo de nascidos vivos); devolve os municípios selecionados."""
+    """Barra do topo: título do painel, contador da seleção e o botão "Filtros" (grupo de prestador e mínimo de NV)."""
     painel = config.dashboard
     grupos = dict(zip(gold.grupos["id_tipo_prestador"].astype(int), gold.grupos["descricao"], strict=True))
     contagem = data.municipios_por_grupo(gold.municipios)
-    with _cartao("filtros", "Filtros", sub="valem para mapas, gráficos, critérios e tabela de todas as seções"):
-        c1, c2, c3 = st.columns([2.3, 1.5, 1], gap="large", vertical_alignment="center")
-        with c1:
+    anos = data.desfecho(config)["anos"]
+    with st.container(key="topo"):
+        titulo, contador, botao = st.columns([3.4, 1.25, 0.85], gap="medium", vertical_alignment="center")
+        with botao, st.popover("Filtros", icon=":material/tune:", width="stretch"):
             escolhidos = st.multiselect(
                 "Prestador de água (SINISA 2023)", options=list(grupos), default=list(grupos),
                 format_func=lambda g: f"{grupos[g]} ({contagem.get(g, 0)})", key="filtro_grupos",
                 help="Grupos de prestador da Gold (H3). Os quartis e os grupos não são recalculados ao filtrar.",
             )
-        with c2:
             nv_minimo = st.slider(
                 "Mínimo de nascidos vivos no triênio", min_value=0, max_value=painel.nv_minimo_maximo,
                 value=painel.nv_minimo_padrao, step=painel.nv_minimo_passo, key="filtro_nv",
                 help="Oculta municípios com denominador pequeno, cujas taxas são instáveis. Não altera a Gold.",
             )
+            st.caption("Valem para mapas, gráficos, critérios e tabela. Os KPIs da Introdução são sempre do Pará "
+                       "inteiro; a ficha do município ignora os filtros.")
         selecao = data.filtrar(gold.municipios, escolhidos, nv_minimo)
-        with c3:
-            st.metric("Municípios selecionados", f"{len(selecao)} de {len(gold.municipios)}")
-        st.caption("Os KPIs da Introdução são sempre do Pará inteiro; a ficha do município ignora os filtros.")
+        with titulo:
+            _html(f'<div class="topo-titulo">Painel <span>· Pará · {min(anos)}–{max(anos)}</span></div>')
+        contador.metric("Municípios selecionados", f"{len(selecao)} de {len(gold.municipios)}",
+                        icon=":material/filter_alt:")
     return selecao
 
 
 def _kpis_para(ctx: Contexto) -> None:
-    """KPIs do Pará (triênio 2021–2023) e, com filtro ativo, os da seleção numa linha abaixo."""
-    mult = ctx.config.gold.multiplicador_taxa
-    para = data.kpis(ctx.gold.municipios, mult)
+    """KPIs do Pará (triênio): número grande, um destaque do quartil com menos rede de água e uma minissérie."""
+    config, municipios = ctx.config, ctx.gold.municipios
+    mult = config.gold.multiplicador_taxa
+    para = data.kpis(municipios, mult)
+    quartis = data.taxas_por_quartil(municipios, "quartil_sem_rede_agua", "pct_dom_sem_rede_agua", mult,
+                                     config.gold.n_quantis)
+    pior = quartis.iloc[-1]
+    sinisa = data.cobertura_fontes(ctx.gold, config).get("sinisa2023")
+    por_grupo = data.municipios_por_grupo(municipios)
+
+    def parcela(coluna: str) -> str:
+        total = float(quartis[coluna].sum())
+        return f"{data.fmt_num(100 * float(pior[coluna]) / total, 1) if total else '—'}% no Q4 água"
+
     cartoes = [
-        ("Municípios", data.fmt_int(para["municipios"]), "Municípios do Pará na Gold."),
+        ("Municípios", data.fmt_int(para["municipios"]),
+         "Municípios do Pará na Gold. Barras: municípios por grupo de prestador de água.", ":material/location_city:",
+         f"{sinisa} no SINISA" if sinisa is not None else None, "blue",
+         _numeros(por_grupo.get(g, 0) for g in _cores_grupos(ctx)), "bar"),
         ("Nascidos vivos", data.fmt_int(para["nascidos_vivos"]),
-         "Nascidos vivos registrados de mães residentes, soma de 2021 a 2023 (Registro Civil, SIDRA 2612)."),
+         "Nascidos vivos registrados de mães residentes, soma de 2021 a 2023 (Registro Civil, SIDRA 2612). Barras: "
+         "quartis de água (1 = melhor acesso).", ":material/child_care:", parcela("nascidos_vivos"), "violet",
+         _numeros(quartis["nascidos_vivos"]), "bar"),
         ("Óbitos pós-neonatais", data.fmt_int(para["obitos_pos_neonatal"]),
-         "Óbitos registrados de 28 a 364 dias de idade, soma de 2021 a 2023 (Registro Civil, SIDRA 2654)."),
+         "Óbitos registrados de 28 a 364 dias de idade, soma de 2021 a 2023 (Registro Civil, SIDRA 2654). Barras: "
+         "quartis de água.", ":material/heart_broken:", parcela("obitos_pos_neonatal"), "orange",
+         _numeros(quartis["obitos_pos_neonatal"]), "bar"),
         ("Taxa pós-neonatal", data.fmt_num(para["tx_pos_neonatal"]),
-         "Σ óbitos pós-neonatais ÷ Σ nascidos vivos × 1.000 (taxa registrada agregada do Pará)."),
+         "Σ óbitos pós-neonatais ÷ Σ nascidos vivos × 1.000. A variação compara o quartil com menos rede de água "
+         "(Q4) com o Pará; a linha mostra as taxas municipais em ordem crescente.", ":material/monitoring:",
+         _variacao(pior["tx_pos_neonatal"], para["tx_pos_neonatal"], "no Q4 água"), "inverse",
+         _serie(municipios, "tx_mort_pos_neonatal"), "line"),
         ("Taxa neonatal precoce", data.fmt_num(para["tx_neonatal_precoce"]),
-         "Σ óbitos de 0 a 6 dias ÷ Σ nascidos vivos × 1.000 — contraste de H1 e H2."),
+         "Σ óbitos de 0 a 6 dias ÷ Σ nascidos vivos × 1.000 — contraste de H1 e H2.", ":material/timer:",
+         _variacao(pior["tx_neonatal_precoce"], para["tx_neonatal_precoce"], "no Q4 água"), "inverse",
+         _serie(municipios, "tx_mort_neonatal_precoce"), "line"),
     ]
-    with st.container(key="kpis_intro"):  # ícones e cores por posição (estilo.ICONES_KPIS)
-        for coluna, (rotulo, valor, ajuda) in zip(st.columns(5), cartoes, strict=True):
-            coluna.metric(rotulo, valor, help=ajuda, border=True)
-    st.caption("Pará, triênio 2021–2023 · taxas por 1.000 nascidos vivos, registradas no Registro Civil.")
+    with st.container(key="kpis_intro"):
+        for coluna, (rotulo, valor, ajuda, icone, delta, cor, serie, tipo) in zip(st.columns(5, gap="small"), cartoes,
+                                                                                    strict=True):
+            coluna.metric(rotulo, valor, delta=delta, delta_color=cor, help=ajuda, icon=icone, border=True,
+                          chart_data=serie, chart_type=tipo,
+                          delta_arrow="auto" if cor in ("normal", "inverse") else "off")
     if ctx.filtrado:
         sel = data.kpis(ctx.selecao, mult)
         st.caption(
@@ -409,36 +436,43 @@ def _kpis_para(ctx: Contexto) -> None:
 
 
 def _secao_intro(ctx: Contexto, secao: SecaoDashboard) -> None:
-    """Introdução: contexto, pergunta e recorte, hipóteses, KPIs do Pará, aviso, mapa panorama e limitações."""
+    """Introdução: KPIs, mapa e ranking em destaque, prestadores, hipóteses, pergunta, contexto, recorte e limitações."""
     painel = ctx.config.dashboard
-    _cabecalho_secao(ctx, secao, "contexto, pergunta e panorama")
-    _paragrafos([_texto(ctx, "introducao", "lead")], "lead")
+    _cabecalho_secao(ctx, secao, "contexto, pergunta e panorama", sub=_texto(ctx, "introducao", "lead"))
     _kpis_para(ctx)
-    with _cartao("intro_panorama", "Panorama do Pará", sub="onde falta saneamento e onde a taxa registrada é maior"):
-        _mapa_e_ranking(ctx)
-    _cartoes_hipoteses(ctx)
-    esquerda, meio, direita = st.columns(3, gap="medium")
-    with esquerda, _cartao("intro_pergunta", "Pergunta central"):
+    mapa, ranking = st.columns([1.85, 1], gap="medium")
+    with mapa, _cartao("intro_panorama", "Panorama do Pará", sub="triênio 2021–2023"):
+        metrica = _mapa_panorama(ctx)
+    with ranking, _cartao("intro_ranking", "Ranking", sub=metrica.rotulo):
+        _ranking(ctx, metrica)
+    prestador, hipoteses, pergunta = st.columns([1, 1.3, 1.1], gap="medium")
+    with prestador, _cartao("intro_prestador", "Prestador de água", sub="municípios · SINISA 2023"):
+        _plotly(_figura_donut_grupos(ctx, ctx.selecao), "donut_prestador")
+    with hipoteses, _cartao("intro_hipoteses", "Hipóteses"):
+        _cartoes_hipoteses(ctx)
+    with pergunta, _cartao("intro_pergunta", "Pergunta central"):
         _paragrafos([painel.pergunta], "lead")
-    with meio, _cartao("intro_contexto", "Por que o componente pós-neonatal"):
+    contexto, recorte, limitacoes = st.columns(3, gap="medium")
+    with contexto, _cartao("intro_contexto", "Por que o componente pós-neonatal"):
         _lista(_textos(ctx, "introducao", "contexto"))
-    with direita, _cartao("intro_recorte", "Recorte"):
+    with recorte, _cartao("intro_recorte", "Recorte"):
         _lista(_textos(ctx, "introducao", "recorte"))
-    st.warning(painel.aviso, icon=":material/info:")
-    with _cartao("intro_limitacoes", "Limitações gerais"):
+    with limitacoes, _cartao("intro_limitacoes", "Limitações gerais"):
         _lista(list(painel.limitacoes))
+    st.warning(painel.aviso, icon=":material/info:")
 
 
 def _cartoes_hipoteses(ctx: Contexto) -> None:
-    """As três hipóteses em cartões: rótulo da seção, enunciado (`dashboard.hipoteses`) e apresentador."""
+    """As três hipóteses numa lista compacta: badge, rótulo da seção, enunciado (`dashboard.hipoteses`) e apresentador."""
     painel = ctx.config.dashboard
-    for coluna, hipotese in zip(st.columns(3, gap="medium"), painel.hipoteses, strict=True):
+    linhas = []
+    for hipotese in painel.hipoteses:
         secao = painel.secao(hipotese)
-        rodape = f"Apresenta: {secao.apresentador}" if secao.apresentador else "Sem apresentador"
-        with coluna:
-            _html(f'<div class="bs-card hipotese"><div class="card-header">{_badge(hipotese, "text-bg-primary")}'
-                  f'<span>{_esc(secao.rotulo)}</span></div><div class="card-body">{_esc(painel.hipoteses[hipotese])}'
-                  f'</div><div class="card-footer">{_esc(rodape)}</div></div>')
+        quem = f"Apresenta: {secao.apresentador}" if secao.apresentador else "Sem apresentador"
+        linhas.append(f'<div class="hip-linha">{_badge(hipotese, "text-bg-primary")}<div><div class="hip-titulo">'
+                      f'{_esc(secao.rotulo)}</div><div class="hip-texto">{_esc(painel.hipoteses[hipotese])}</div>'
+                      f'<div class="hip-quem">{_esc(quem)}</div></div></div>')
+    _html(f'<div class="hip-lista">{"".join(linhas)}</div>')
 
 
 # --- Mapas -----------------------------------------------------------------------------------------------------
@@ -598,28 +632,6 @@ def _contorno_ranking(ctx: Contexto, metrica: MetricaDashboard) -> str:
     return str(_escala(ctx, metrica)[-1][1])
 
 
-def _mapa_e_ranking(ctx: Contexto) -> None:
-    """Mapa panorama com métrica selecionável e ranking dos municípios pela mesma métrica."""
-    painel = ctx.config.dashboard
-    metricas = {m.coluna: m for m in painel.metricas}
-    coluna = st.radio("Métrica do mapa e do ranking", options=list(metricas), horizontal=True,
-                      format_func=lambda c: metricas[c].rotulo, key="metrica_mapa")
-    metrica = metricas[coluna]
-    esquerda, direita = st.columns([2.1, 1], gap="large")
-    with esquerda:
-        if ctx.selecao.empty:
-            st.info("Nenhum município atende aos filtros. Amplie a seleção na barra de filtros.")
-        _plotly(_mapa(ctx, metrica), "mapa", _config_mapa(ctx.config))
-        st.caption("Malha municipal do IBGE (qualidade intermediária). Passe o mouse sobre um município para ver os "
-                   "valores; municípios fora do filtro aparecem em cinza.")
-    with direita:
-        ordem = st.radio("Ranking", options=["Maiores valores", "Menores valores"], horizontal=True,
-                         key="ordem_ranking", label_visibility="collapsed")
-        top = data.ranking(ctx.selecao, coluna, painel.ranking_n, crescente=ordem == "Menores valores")
-        faixa = data.faixa_metrica(ctx.selecao, coluna)
-        _plotly(_figura_ranking(ctx, top, metrica, ordem, faixa), "ranking")
-
-
 def _figura_ranking(ctx: Contexto, top: pd.DataFrame, metrica: MetricaDashboard, ordem: str,
                     faixa: tuple[float, float]) -> go.Figure:
     """Barras horizontais do ranking (1.º no topo), na mesma escala e faixa de cores do mapa, com contorno de 1 px.
@@ -641,8 +653,7 @@ def _figura_ranking(ctx: Contexto, top: pd.DataFrame, metrica: MetricaDashboard,
         hovertemplate="<b>%{y}</b><br>%{text} " + metrica.unidade + "<br>Nascidos vivos: %{customdata}<extra></extra>",
     ))
     return _layout_base(
-        fig, title={"text": f"{ordem}: {metrica.rotulo.lower()}", "font": {"size": 15}, "x": 0, "xanchor": "left"},
-        height=ALTURA_MAPA - 20, margin={"l": 0, "r": 45, "t": 40, "b": 50},
+        fig, height=ALTURA_MAPA - 10, margin={"l": 0, "r": 45, "t": 10, "b": 40}, bargap=0.35,
         yaxis={"autorange": "reversed", "tickfont": {"size": 12}},
         xaxis={"title": metrica.unidade, "showgrid": True, "gridcolor": COR_GRADE, "zeroline": False},
     )
@@ -652,39 +663,46 @@ def _figura_ranking(ctx: Contexto, top: pd.DataFrame, metrica: MetricaDashboard,
 
 
 def _secao_dados(ctx: Contexto, secao: SecaoDashboard) -> None:
-    """Dados e ligações: arquivos brutos da Bronze (manifesto), chave comum, diagrama e regras de ligação."""
+    """Dados e ligações: números da Bronze, diagrama, chave comum, regras e uma ficha por fonte."""
     config = ctx.config
-    _cabecalho_secao(ctx, secao, "fontes, arquivos brutos e como se ligam")
+    _cabecalho_secao(ctx, secao, "fontes, arquivos brutos e como se ligam",
+                     sub="Bronze → Silver → Gold, tudo ligado por `cod_municipio`.")
     arquivos, avisos = data.arquivos_bronze(config)
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Fontes", data.fmt_int(len(config.sources)), border=True, help="Fontes declaradas no config.yaml.")
-    c2.metric("Arquivos brutos", data.fmt_int(len(arquivos)), border=True,
-              help="Arquivos listados no manifesto da Bronze (um por fonte, ou um por ano no Registro Civil).")
-    c3.metric("Tamanho total (bytes)", data.fmt_int(int(arquivos["size_bytes"].sum())), border=True,
-              help=f"Soma de size_bytes no manifesto da Bronze: {data.fmt_bytes(int(arquivos['size_bytes'].sum()))}.")
-    c4.metric("Chave comum", "cod_municipio", border=True,
-              help=f"Código IBGE do município ({len(str(ctx.gold.municipios['cod_municipio'].iloc[0]))} dígitos).")
+    total = int(arquivos["size_bytes"].sum())
+    with st.container(key="kpis_dados"):
+        c1, c2, c3, c4 = st.columns(4, gap="small")
+        c1.metric("Fontes", data.fmt_int(len(config.sources)), border=True, icon=":material/hub:",
+                  help="Fontes declaradas no config.yaml.")
+        c2.metric("Arquivos brutos", data.fmt_int(len(arquivos)), border=True, icon=":material/description:",
+                  help="Arquivos listados no manifesto da Bronze (um por fonte, ou um por ano no Registro Civil).")
+        c3.metric("Tamanho total (bytes)", data.fmt_int(total), border=True, icon=":material/hard_drive:",
+                  delta=data.fmt_bytes(total), delta_color="off", delta_arrow="off",
+                  help=f"Soma de size_bytes no manifesto da Bronze: {data.fmt_bytes(total)}.")
+        c4.metric("Chave comum", "cod_municipio", border=True, icon=":material/key:",
+                  help=f"Código IBGE do município ({len(str(ctx.gold.municipios['cod_municipio'].iloc[0]))} dígitos).")
     if arquivos.empty:
         st.warning("O manifesto da Bronze não pôde ser lido: a lista de arquivos brutos não está disponível. As "
                    "demais seções não dependem dele.", icon=":material/folder_off:")
     for aviso in avisos:
         st.warning(aviso, icon=":material/warning:")
     campos = _campos_codigo(ctx)
-    _cartao_chave(ctx, arquivos, campos)
-    with _cartao("dados_diagrama", "Do arquivo bruto à Gold", sub="Bronze → Silver → Gold, ligadas por cod_municipio"):
+    with _cartao("dados_diagrama", "Do arquivo bruto à Gold", sub="Bronze → Silver → Gold"):
         ligacoes = (ctx.conteudo or {}).get("dados", {}).get("ligacoes", {})
         st.graphviz_chart(data.diagrama_ligacao(config, ligacoes, campos), width="stretch")
         st.caption("Verde: junção por cod_municipio · tracejado: domínio por chave estrangeira · pontilhado: domínio "
                    "gravado da fonte.")
-    _html('<div class="secao-kicker" style="margin-top:.5rem">Fontes e arquivos brutos da Bronze</div>')
+    chave, regras = st.columns([1.45, 1], gap="medium")
+    with chave:
+        _cartao_chave(ctx, arquivos, campos)
+    with regras, _cartao("dados_regras", "Regras de ligação"):
+        _lista(_textos(ctx, "dados", "regras_ligacao"))
+    _html('<div class="secao-kicker grade-titulo">Fontes e arquivos brutos da Bronze</div>')
     fontes = list(config.sources)
-    for par in range(0, len(fontes), 2):
-        colunas = st.columns(2, gap="medium")
-        for coluna, fonte in zip(colunas, fontes[par:par + 2], strict=False):
+    for par in range(0, len(fontes), 3):
+        colunas = st.columns(3, gap="medium")
+        for coluna, fonte in zip(colunas, fontes[par:par + 3], strict=False):
             with coluna:
                 _cartao_fonte(ctx, fonte, arquivos[arquivos["source_id"] == fonte.id], campos.get(fonte.id))
-    with _cartao("dados_regras", "Regras de ligação"):
-        _lista(_textos(ctx, "dados", "regras_ligacao"))
 
 
 def _campos_codigo(ctx: Contexto) -> dict[str, str | None]:
@@ -695,7 +713,7 @@ def _campos_codigo(ctx: Contexto) -> dict[str, str | None]:
 
 
 def _cartao_chave(ctx: Contexto, arquivos: pd.DataFrame, campos: dict[str, str | None]) -> None:
-    """Cartão da chave comum: texto e tabela fonte → campo do código, municípios cobertos e arquivos."""
+    """Cartão da chave comum: tabela fonte → campo do código, municípios cobertos e arquivos."""
     cobertura = data.cobertura_fontes(ctx.gold, ctx.config)
     total = len(ctx.gold.municipios)
     tabela = pd.DataFrame([{
@@ -704,19 +722,18 @@ def _cartao_chave(ctx: Contexto, arquivos: pd.DataFrame, campos: dict[str, str |
         "Arquivos": int((arquivos["source_id"] == f.id).sum()),
     } for f in ctx.config.sources])
     with _cartao("dados_chave", "Chave comum: cod_municipio", badges=[_badge("VARCHAR(7)", "text-bg-light")]):
-        _paragrafos([_texto(ctx, "dados", "chave")])
+        _paragrafos([_texto(ctx, "dados", "chave")], "small text-muted")
         st.dataframe(tabela, hide_index=True, width="stretch")
 
 
 def _cartao_fonte(ctx: Contexto, fonte: Any, arquivos: pd.DataFrame, campo: str | None) -> None:
-    """Cartão de uma fonte: uso no projeto (conteúdo), campo do código, página da fonte (config) e arquivos."""
+    """Cartão de uma fonte: uso no projeto (conteúdo), campo do código, cobertura, página e arquivos (recolhidos)."""
     cobertura = data.cobertura_fontes(ctx.gold, ctx.config)[fonte.id]
-    badges = [_badge(fonte.format, "text-bg-primary"),
-              _badge(f"{len(arquivos)} arquivo{'s' if len(arquivos) != 1 else ''}", "text-bg-secondary")]
+    badges = [_badge(fonte.format, "text-bg-primary")]
     with _cartao(f"fonte_{fonte.id}", fonte.id, sub=fonte.agency.split(" — ")[0], badges=badges):
-        _paragrafos([_texto(ctx, "dados", "fontes", fonte.id, "uso")])
-        st.markdown(f"Código IBGE no campo `{campo or '—'}` · municípios cobertos: **{cobertura} de "
-                    f"{len(ctx.gold.municipios)}** · [página da fonte]({fonte.page})")
+        _paragrafos([_texto(ctx, "dados", "fontes", fonte.id, "uso")], "small")
+        st.markdown(f"Código IBGE em `{campo or '—'}` · **{cobertura} de {len(ctx.gold.municipios)}** municípios · "
+                    f"[página da fonte]({fonte.page})")
         if arquivos.empty:
             st.info("Não há arquivo desta fonte no manifesto da Bronze.", icon=":material/folder_off:")
             return
@@ -725,40 +742,49 @@ def _cartao_fonte(ctx: Contexto, fonte: Any, arquivos: pd.DataFrame, campo: str 
             "Coleta (UTC)": arquivos["collected_at_utc"], "sha256": arquivos["sha256"].map(data.sha_abreviado),
             "URL": arquivos["url"], "Formato": arquivos["format"],
         })
-        st.dataframe(exibida, hide_index=True, width="stretch",
-                     column_config={"Tamanho (bytes)": st.column_config.Column(width="small"),
-                                    "sha256": st.column_config.Column(width="small"),
-                                    "URL": st.column_config.LinkColumn("URL", width="medium")})
+        with st.expander(f"{len(arquivos)} arquivo{'s' if len(arquivos) != 1 else ''} na Bronze",
+                         icon=":material/folder:"):
+            st.dataframe(exibida, hide_index=True, width="stretch",
+                         column_config={"Tamanho (bytes)": st.column_config.Column(width="small"),
+                                        "sha256": st.column_config.Column(width="small"),
+                                        "URL": st.column_config.LinkColumn("URL", width="medium")})
 
 
 # --- Seções H1 e H2 (quartis) ----------------------------------------------------------------------------------
 
 
 def _secao_quartis(ctx: Contexto, secao: SecaoDashboard) -> None:
-    """Seção de H1 ou H2 em cinco cartões: hipótese, como medimos, onde, o que os dados mostram e leitura."""
+    """Seção de H1 ou H2: KPIs, os dois mapas, barras por quartil, dispersão, leitura e como medimos."""
     hipotese = secao.id
     quartil, exposicao = COLUNAS_QUARTIS[hipotese]
-    mult = ctx.config.gold.multiplicador_taxa
-    tabela = data.taxas_por_quartil(ctx.selecao, quartil, exposicao, mult, ctx.config.gold.n_quantis)
-    _cabecalho_secao(ctx, secao, "hipótese em profundidade")
-    _bloco_hipotese(ctx, hipotese)
-    with _cartao(f"{hipotese}_medimos", f"2 · {TITULOS_BLOCOS[1]}"):
-        _medida_censo(ctx, hipotese, quartil)
-    with _cartao(f"{hipotese}_onde", f"3 · {TITULOS_BLOCOS[2]}"):
-        _paragrafos([_texto(ctx, "hipoteses", hipotese, "onde")], "text-muted")
-        esquerda, direita = st.columns(2, gap="medium")
-        for coluna, metrica in ((esquerda, ctx.config.dashboard.metrica(exposicao)),
-                                (direita, ctx.config.dashboard.metrica(DESFECHO))):
-            with coluna:
-                _html(f'<div class="small text-muted"><b>{_esc(metrica.rotulo)}</b> ({_esc(metrica.unidade)})</div>')
-                _plotly(_mapa(ctx, metrica, altura=ALTURA_MAPA_PAR), f"mapa_{hipotese}_{metrica.coluna}",
-                        _config_mapa(ctx.config))
-    with _cartao(f"{hipotese}_dados", f"4 · {TITULOS_BLOCOS[3]}", sub=_sub_selecao(ctx)):
-        _dados_quartis(ctx, hipotese, tabela, quartil, exposicao)
+    config, painel = ctx.config, ctx.config.dashboard
+    mult = config.gold.multiplicador_taxa
+    tabela = data.taxas_por_quartil(ctx.selecao, quartil, exposicao, mult, config.gold.n_quantis)
     criterio = data.criterio_quartis(tabela, mult)
+    metrica = painel.metrica(exposicao)
+    _cabecalho_secao(ctx, secao, "hipótese em profundidade", sub=painel.hipoteses[hipotese],
+                     extra=_pilula_criterio(criterio))
+    _kpis_quartis(ctx, hipotese, tabela)
+    for coluna, m in zip(st.columns(2, gap="medium"), (metrica, painel.metrica(DESFECHO)), strict=True):
+        with coluna, _cartao(f"{hipotese}_mapa_{m.coluna}", m.rotulo, sub=m.unidade):
+            _plotly(_mapa(ctx, m, altura=ALTURA_MAPA_PAR), f"mapa_{hipotese}_{m.coluna}", _config_mapa(config))
+    barras, pontos = st.columns(2, gap="medium")
+    with barras, _cartao(f"{hipotese}_quartis", "Taxas por quartil", sub=_sub_selecao(ctx)):
+        para = data.kpis(ctx.gold.municipios, mult)
+        _plotly(_figura_quartis(ctx, tabela, metrica, para["tx_pos_neonatal"]), f"quartis_{hipotese}")
+    with pontos, _cartao(f"{hipotese}_dispersao", "Municípios", sub="ponto ∝ nascidos vivos"):
+        eixo_y = st.radio("Taxa no eixo vertical", options=list(TAXAS), format_func=TAXAS.get, horizontal=True,
+                          key=f"eixo_{hipotese}", label_visibility="collapsed")
+        _plotly(_figura_dispersao_quartis(ctx, exposicao, quartil, eixo_y, metrica), f"dispersao_{hipotese}")
+    leitura, medida = st.columns([1.35, 1], gap="medium")
     detalhe = (f"Q4 − Q1 pós-neonatal: <b>{_sinal(criterio.valores.get('dif_pos'))}</b> · Q4 − Q1 neonatal precoce: "
                f"<b>{_sinal(criterio.valores.get('dif_precoce'))}</b> (por {data.fmt_int(mult)} nascidos vivos).")
-    _bloco_leitura(ctx, hipotese, criterio, _texto(ctx, "criterio", "quartis"), detalhe)
+    with leitura:
+        _bloco_leitura(ctx, hipotese, criterio, _texto(ctx, "criterio", "quartis"), detalhe)
+    with medida, _cartao(f"{hipotese}_medimos", "Como medimos"):
+        _medida_censo(ctx, hipotese, quartil)
+    with st.expander("Números por quartil", icon=":material/table_chart:"):
+        st.dataframe(_estilo_quartis(tabela), hide_index=True, width="stretch")
 
 
 def _sub_selecao(ctx: Contexto) -> str:
@@ -768,14 +794,8 @@ def _sub_selecao(ctx: Contexto) -> str:
     return f"Pará inteiro: {len(ctx.gold.municipios)} municípios"
 
 
-def _bloco_hipotese(ctx: Contexto, hipotese: str) -> None:
-    """Cartão 1: o enunciado da hipótese (`dashboard.hipoteses`); o mecanismo e o critério ficam para a fala."""
-    with _cartao(f"{hipotese}_hipotese", f"1 · {TITULOS_BLOCOS[0]}", badges=[_badge(hipotese, "text-bg-primary")]):
-        _paragrafos([ctx.config.dashboard.hipoteses[hipotese]], "lead")
-
-
 def _medida_censo(ctx: Contexto, hipotese: str, quartil: str) -> None:
-    """Cartão 2 de H1/H2: tabela e categorias do SIDRA (do config), desfecho, contraste, quartis e taxa agregada."""
+    """Como medimos (H1/H2): tabela e categorias do SIDRA (do config), desfecho, contraste, quartis e taxa agregada."""
     config = ctx.config
     medida = data.como_medimos(config, hipotese)
     saida = data.desfecho(config)
@@ -785,51 +805,20 @@ def _medida_censo(ctx: Contexto, hipotese: str, quartil: str) -> None:
     categorias = "".join(f"<li>{_badge(str(c), 'text-bg-light')} {_esc(d)}</li>" for c, d in medida["categorias"])
     regra = ("% sem rede = 1 − (categoria abaixo ÷ Total)" if hipotese == "H1"
              else "% precário = (soma das categorias abaixo) ÷ Total")
-    esquerda, direita = st.columns(2, gap="medium")
-    with esquerda:
-        _html(f'<div class="bs-card"><div class="card-header">Exposição {_badge("Censo 2022", "text-bg-primary")}</div>'
-              f'<div class="card-body">Tabela SIDRA <b>{medida["tabela_sidra"]}</b> (fonte '
-              f'<code>{_esc(medida["fonte"])}</code>), Total = categoria <b>{medida["total"]}</b>.<br>'
-              f'{_esc(regra)}:<ul>{categorias}</ul></div></div>')
-    with direita:
-        pos, pre = saida["pos"], saida["precoce"]
-        _html(f'<div class="bs-card"><div class="card-header">Desfecho e contraste '
-              f'{_badge("Registro Civil", "text-bg-pink")}</div><div class="card-body">'
-              f'<b>Desfecho:</b> óbitos da SIDRA <b>{saida["tabela_obitos"]}</b>, faixa '
-              f'{_badge(str(pos["codigo"]), "text-bg-light")} '
-              f'{_esc(pos["descricao"])}, ÷ nascidos vivos da SIDRA <b>{saida["tabela_nascidos"]}</b> × {mult}.<br>'
-              f'<b>Contraste:</b> faixa {_badge(str(pre["codigo"]), "text-bg-light")} {_esc(pre["descricao"])}, mesmo '
-              f'denominador.<br><b>Período:</b> soma de {min(anos)} a {max(anos)}.<br><b>Quartis da Gold:</b> '
-              f'{config.gold.n_quantis} grupos com {", ".join(str(n) for n in n_quartil)} municípios (Pará inteiro).'
-              f'<br><b>Taxa agregada:</b> Σ óbitos ÷ Σ nascidos vivos × {mult}.</div></div>')
-
-
-def _dados_quartis(ctx: Contexto, hipotese: str, tabela: pd.DataFrame, quartil: str, exposicao: str) -> None:
-    """Cartão 4 de H1/H2: KPIs (Q4 − Q1 e taxa do Pará), barras por quartil, dispersão e tabela por quartil."""
-    mult = ctx.config.gold.multiplicador_taxa
-    metrica = ctx.config.dashboard.metrica(exposicao)
-    para = data.kpis(ctx.gold.municipios, mult)
-    dif_pos = data.diferenca_extremos(tabela, "obitos_pos_neonatal", mult)
-    dif_pre = data.diferenca_extremos(tabela, "obitos_neonatal_precoce", mult)
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Q4 − Q1, taxa pós-neonatal", _sinal(dif_pos), border=True,
-              help="Taxa agregada do quartil de pior saneamento menos a do de melhor (por 1.000 NV). Positivo = "
-                   "gradiente esperado pela hipótese.")
-    c2.metric("Q4 − Q1, taxa neonatal precoce", _sinal(dif_pre), border=True,
-              help="Mesma diferença para o contraste. A hipótese espera gradiente maior na pós-neonatal.")
-    c3.metric("Taxa pós-neonatal do Pará", data.fmt_num(para["tx_pos_neonatal"]), border=True,
-              help="Referência: Σ óbitos pós-neonatais ÷ Σ nascidos vivos × 1.000 dos 144 municípios.")
-    c4.metric("Municípios na seleção", data.fmt_int(int(tabela["municipios"].sum())), border=True,
-              help="Quartis da Gold (36 municípios cada no Pará inteiro); filtros não os recalculam.")
-    esquerda, direita = st.columns(2, gap="large")
-    with esquerda:
-        _plotly(_figura_quartis(ctx, tabela, metrica, para["tx_pos_neonatal"]), f"quartis_{hipotese}")
-    with direita:
-        eixo_y = st.radio("Taxa no eixo vertical", options=list(TAXAS), format_func=TAXAS.get, horizontal=True,
-                          key=f"eixo_{hipotese}")
-        _plotly(_figura_dispersao_quartis(ctx, exposicao, quartil, eixo_y, metrica), f"dispersao_{hipotese}")
-    st.markdown("**Números por quartil**")
-    st.dataframe(_estilo_quartis(tabela), hide_index=True, width="stretch")
+    pos, pre = saida["pos"], saida["precoce"]
+    _html(f'<div class="bs-card"><div class="card-header">Exposição {_badge("Censo 2022", "text-bg-primary")}</div>'
+          f'<div class="card-body small">Tabela SIDRA <b>{medida["tabela_sidra"]}</b> (fonte '
+          f'<code>{_esc(medida["fonte"])}</code>), Total = categoria <b>{medida["total"]}</b>.<br>'
+          f'{_esc(regra)}:<ul>{categorias}</ul></div></div>')
+    _html(f'<div class="bs-card"><div class="card-header">Desfecho e contraste '
+          f'{_badge("Registro Civil", "text-bg-pink")}</div><div class="card-body small">'
+          f'<b>Desfecho:</b> óbitos da SIDRA <b>{saida["tabela_obitos"]}</b>, faixa '
+          f'{_badge(str(pos["codigo"]), "text-bg-light")} '
+          f'{_esc(pos["descricao"])}, ÷ nascidos vivos da SIDRA <b>{saida["tabela_nascidos"]}</b> × {mult}.<br>'
+          f'<b>Contraste:</b> faixa {_badge(str(pre["codigo"]), "text-bg-light")} {_esc(pre["descricao"])}, mesmo '
+          f'denominador.<br><b>Período:</b> soma de {min(anos)} a {max(anos)}.<br><b>Quartis da Gold:</b> '
+          f'{config.gold.n_quantis} grupos com {", ".join(str(n) for n in n_quartil)} municípios (Pará inteiro).'
+          f'<br><b>Taxa agregada:</b> Σ óbitos ÷ Σ nascidos vivos × {mult}.</div></div>')
 
 
 def _rotulo_quartil(linha: Any) -> str:
@@ -844,7 +833,7 @@ def _figura_quartis(ctx: Contexto, tabela: pd.DataFrame, metrica: MetricaDashboa
                     taxa_para: float | None) -> go.Figure:
     """Barras das taxas agregadas por quartil: pós-neonatal (rosa) e neonatal precoce (cinza) lado a lado.
 
-    Sem linha de referência: a taxa do Pará vai para o título do eixo vertical (e para um KPI ao lado).
+    Sem linha de referência: a taxa do Pará vai para o título da legenda (e para um KPI acima).
     """
     cores = ctx.config.dashboard.cores
     x = [_rotulo_quartil(linha) for linha in tabela.itertuples(index=False)]
@@ -852,21 +841,20 @@ def _figura_quartis(ctx: Contexto, tabela: pd.DataFrame, metrica: MetricaDashboa
     for coluna, nome, cor in (("tx_pos_neonatal", TAXAS["tx_mort_pos_neonatal"], cores.desfecho),
                               ("tx_neonatal_precoce", TAXAS["tx_mort_neonatal_precoce"], cores.contraste)):
         fig.add_trace(go.Bar(
-            x=x, y=tabela[coluna], name=nome, marker_color=cor, text=tabela[coluna].map(data.fmt_num),
-            textposition="outside", cliponaxis=False,
+            x=x, y=tabela[coluna], name=nome, marker={"color": cor, "cornerradius": 6},
+            text=tabela[coluna].map(data.fmt_num), textposition="outside", cliponaxis=False,
             customdata=tabela[["municipios", "nascidos_vivos"]].map(data.fmt_int),
             hovertemplate=f"<b>{nome}</b><br>%{{text}} por 1.000 NV<br>%{{customdata[0]}} municípios · "
                           "%{customdata[1]} nascidos vivos<extra></extra>",
         ))
     return _layout_base(
-        fig, title={"text": f"Taxas agregadas por quartil — {metrica.rotulo.lower()}", "font": {"size": 15}},
-        barmode="group", bargap=0.25, height=ALTURA_GRAFICO,
-        legend={"orientation": "h", "y": -0.3, "x": 0,
+        fig, barmode="group", bargap=0.3, bargroupgap=0.08, height=ALTURA_GRAFICO,
+        legend={"orientation": "h", "y": -0.28, "x": 0,
                 "title": {"text": f"Pará, pós-neonatal: <b>{data.fmt_num(taxa_para)}</b> por 1.000 NV",
                           "side": "top"}},
-        margin={"l": 10, "r": 10, "t": 50, "b": 10},
+        margin={"l": 10, "r": 10, "t": 20, "b": 10},
         yaxis={"title": "por 1.000 nascidos vivos", "gridcolor": COR_GRADE, "rangemode": "tozero"},
-        xaxis={"title": "Quartil (1 = melhor saneamento · 4 = pior)", "tickfont": {"size": 12}},
+        xaxis={"title": f"Quartil de {metrica.rotulo.lower()} (1 = melhor · 4 = pior)", "tickfont": {"size": 12}},
     )
 
 
@@ -881,8 +869,9 @@ def _tamanhos(nascidos: pd.Series, maximo: float) -> pd.Series:
 
 
 def _cores_quartis(ctx: Contexto, metrica: MetricaDashboard, n_quantis: int) -> list[str]:
-    """Uma cor por quartil, amostrada da escala da exposição (do meio para o fim, para os pontos ficarem visíveis)."""
-    pontos = [0.35 + 0.6 * i / max(n_quantis - 1, 1) for i in range(n_quantis)]
+    """Uma cor por quartil, amostrada da escala da exposição a partir de `escala_inicio` (visível no fundo escuro)."""
+    inicio = ctx.config.dashboard.escala_inicio
+    pontos = [inicio + (1 - inicio) * i / max(n_quantis - 1, 1) for i in range(n_quantis)]
     return px.colors.sample_colorscale(data.escala_cores(metrica.escala, 0.0, PONTOS_ESCALA), pontos)
 
 
@@ -898,7 +887,7 @@ def _figura_dispersao_quartis(ctx: Contexto, exposicao: str, quartil: str, eixo_
         fig.add_trace(go.Scatter(
             x=parte[exposicao], y=parte[eixo_y], mode="markers", name=f"Q{q}",
             marker={"size": _tamanhos(parte["nascidos_vivos"], maximo),
-                    "color": cores[(int(q) - 1) % len(cores)], "opacity": 0.8,
+                    "color": cores[(int(q) - 1) % len(cores)], "opacity": 0.85,
                     "line": {"color": COR_FUNDO_CARTAO, "width": 0.6}},
             customdata=pd.DataFrame({"nome": parte["nome_municipio"], "nv": parte["nascidos_vivos"].map(data.fmt_int),
                                      "x": parte[exposicao].map(data.fmt_num),
@@ -908,9 +897,8 @@ def _figura_dispersao_quartis(ctx: Contexto, exposicao: str, quartil: str, eixo_
                           "<extra>%{fullData.name}</extra>",
         ))
     return _layout_base(
-        fig, title={"text": f"Municípios: {metrica.rotulo.lower()} × taxa", "font": {"size": 15}},
-        height=ALTURA_GRAFICO, legend={"title": "Quartil (ponto ∝ nascidos vivos)", "orientation": "h", "y": -0.22},
-        margin={"l": 10, "r": 10, "t": 50, "b": 10},
+        fig, height=ALTURA_GRAFICO, legend={"title": "Quartil", "orientation": "h", "y": -0.22},
+        margin={"l": 10, "r": 10, "t": 10, "b": 10},
         xaxis={"title": f"{metrica.rotulo} (%)", "gridcolor": COR_GRADE},
         yaxis={"title": "por 1.000 nascidos vivos", "gridcolor": COR_GRADE, "rangemode": "tozero"},
     )
@@ -933,8 +921,8 @@ def _estilo_quartis(tabela: pd.DataFrame) -> Any:
 
 
 def _bloco_leitura(ctx: Contexto, hipotese: str, criterio: data.Criterio, regra: str, detalhe_html: str) -> None:
-    """Cartão 5: parte descritiva do critério avaliada e a "Análise seguinte" (a leitura em si é falada)."""
-    with _cartao(f"{hipotese}_leitura", f"5 · {TITULOS_BLOCOS[4]}"):
+    """Cartão "Leitura": parte descritiva do critério avaliada e a "Análise seguinte" (a leitura em si é falada)."""
+    with _cartao(f"{hipotese}_leitura", "Leitura", badges=[_pilula_criterio(criterio)]):
         classe, rotulo = ESTADOS_CRITERIO[criterio.estado]
         if criterio.estado == data.INDISPONIVEL:
             rotulo = f"{rotulo} ({criterio.motivo})"
@@ -961,22 +949,49 @@ def _analise_seguinte(hipotese: str, analises: dict[str, str]) -> None:
 
 
 def _secao_prestador(ctx: Contexto, secao: SecaoDashboard) -> None:
-    """Seção de H3 em cinco cartões, com o mapa dos grupos de prestador e duas figuras de barras separadas."""
+    """Seção de H3: KPIs, mapa dos grupos com a rosca de nascidos vivos, barras por grupo, dispersão e leitura."""
     config = ctx.config
     mult = config.gold.multiplicador_taxa
     tabela = data.taxas_por_grupo(ctx.selecao, ctx.gold.grupos, mult)
     ids = data.ids_criterio_prestador(config)
-    _cabecalho_secao(ctx, secao, "hipótese em profundidade")
-    _bloco_hipotese(ctx, "H3")
-    with _cartao("H3_medimos", f"2 · {TITULOS_BLOCOS[1]}"):
-        _medida_prestador(ctx, ids)
-    with _cartao("H3_onde", f"3 · {TITULOS_BLOCOS[2]}"):
-        _paragrafos([_texto(ctx, "hipoteses", "H3", "onde")], "text-muted")
-        _plotly(_mapa(ctx), "mapa_H3_grupos", _config_mapa(config))
     criterio = data.criterio_prestador(tabela, ids, mult)
-    with _cartao("H3_dados", f"4 · {TITULOS_BLOCOS[3]}", sub=_sub_selecao(ctx)):
-        _dados_prestador(ctx, tabela, ids, criterio)
-    _bloco_leitura(ctx, "H3", criterio, _texto(ctx, "criterio", "prestador"), _detalhe_prestador(criterio))
+    cores = config.dashboard.cores
+    _cabecalho_secao(ctx, secao, "hipótese em profundidade", sub=config.dashboard.hipoteses["H3"],
+                     extra=_pilula_criterio(criterio))
+    _kpis_prestador(tabela, ids, criterio)
+    mapa, rosca = st.columns([1.8, 1], gap="medium")
+    with mapa, _cartao("H3_mapa", "Prestador de água por município", sub=_sub_selecao(ctx)):
+        _plotly(_mapa(ctx), "mapa_H3_grupos", _config_mapa(config))
+    with rosca, _cartao("H3_rosca", "Nascidos vivos por prestador", sub="triênio 2021–2023"):
+        _plotly(_figura_donut_grupos(ctx, ctx.selecao, "nascidos_vivos", "nascidos vivos"), "donut_H3")
+    rotulos = [f"{_quebrar(d)}<br><b>n = {n}</b>" for d, n in zip(tabela["descricao"], tabela["municipios"],
+                                                                  strict=True)]
+    opacidade = [1.0 if int(i) in ids else 0.35 for i in tabela["id_tipo_prestador"]]
+    taxa, agua = st.columns(2, gap="medium")
+    with taxa, _cartao("H3_taxa", "Taxa pós-neonatal por grupo", sub="por 1.000 nascidos vivos"):
+        _plotly(_barras_grupo(tabela, rotulos, opacidade, cores.desfecho, "tx_pos_neonatal", "por 1.000 NV"),
+                "grupos_taxa")
+    with agua, _cartao("H3_agua", "Mediana do % sem rede de água", sub="% dos domicílios"):
+        _plotly(_barras_grupo(tabela, rotulos, opacidade, cores.agua, "mediana_pct_sem_rede_agua", "% dos domicílios"),
+                "grupos_agua")
+    st.caption("Cor cheia: grupos comparados no critério; esmaecidos: só por transparência.")
+    with _cartao("H3_dispersao", "Municípios: % sem rede × taxa pós-neonatal", sub="ponto ∝ nascidos vivos"):
+        _plotly(_dispersao_grupos(ctx), "dispersao_H3")
+    leitura, medida = st.columns([1.35, 1], gap="medium")
+    with leitura:
+        _bloco_leitura(ctx, "H3", criterio, _texto(ctx, "criterio", "prestador"), _detalhe_prestador(criterio))
+    with medida, _cartao("H3_medimos", "Como medimos"):
+        _medida_prestador(ctx, ids)
+    exibida = tabela.loc[:, ~tabela.columns.isin(["id_tipo_prestador", "mediana_pct_sem_rede_agua_exata"])].rename(
+        columns={"descricao": "Grupo", "municipios": "Municípios (n)", "nascidos_vivos": "Nascidos vivos",
+                 "obitos_pos_neonatal": "Óbitos pós-neonatais", "tx_pos_neonatal": "Taxa pós-neonatal",
+                 "mediana_pct_sem_rede_agua": "Mediana % sem rede de água"})
+    with st.expander("Números por grupo de prestador", icon=":material/table_chart:"):
+        st.dataframe(
+            exibida.style.format(data.fmt_int, subset=["Municípios (n)", "Nascidos vivos", "Óbitos pós-neonatais"])
+            .format(data.fmt_num, subset=["Taxa pós-neonatal", "Mediana % sem rede de água"]),
+            hide_index=True, width="stretch",
+        )
 
 
 def _medida_prestador(ctx: Contexto, ids: tuple[int, ...]) -> None:
@@ -1001,46 +1016,6 @@ def _medida_prestador(ctx: Contexto, ids: tuple[int, ...]) -> None:
     st.dataframe(pd.DataFrame(linhas), hide_index=True, width="stretch")
 
 
-def _dados_prestador(ctx: Contexto, tabela: pd.DataFrame, ids: tuple[int, ...], criterio: data.Criterio) -> None:
-    """Cartão 4 de H3: KPIs (grupo da hipótese × maior dos outros), duas barras separadas, dispersão e tabela."""
-    cores = ctx.config.dashboard.cores
-    alvo = tabela[tabela["id_tipo_prestador"] == ids[0]].iloc[0]
-    valores = criterio.valores
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric(f"Taxa pós-neonatal — {alvo['descricao']}", data.fmt_num(alvo["tx_pos_neonatal"]), border=True,
-              help="Taxa agregada do grupo (por 1.000 nascidos vivos).")
-    c2.metric("Maior taxa entre os outros", data.fmt_num(valores.get("maior_taxa")), border=True,
-              help=f"Maior taxa agregada entre os grupos de comparação ({valores.get('maior_taxa_grupo', '—')}).")
-    c3.metric(f"Mediana % sem rede — {alvo['descricao']}", data.fmt_num(alvo["mediana_pct_sem_rede_agua"]),
-              border=True, help="Mediana do % de domicílios sem rede geral de água no grupo.")
-    c4.metric("Maior mediana entre os outros", data.fmt_num(valores.get("maior_mediana")), border=True,
-              help=f"Maior mediana entre os grupos de comparação ({valores.get('maior_mediana_grupo', '—')}).")
-    rotulos = [f"{_quebrar(d)}<br><b>n = {n}</b>" for d, n in zip(tabela["descricao"], tabela["municipios"],
-                                                                  strict=True)]
-    opacidade = [1.0 if int(i) in ids else 0.45 for i in tabela["id_tipo_prestador"]]
-    esquerda, direita = st.columns(2, gap="large")
-    with esquerda:
-        _plotly(_barras_grupo(tabela, rotulos, opacidade, cores.desfecho, "tx_pos_neonatal",
-                              "Taxa agregada pós-neonatal por grupo", "por 1.000 nascidos vivos"), "grupos_taxa")
-    with direita:
-        _plotly(_barras_grupo(tabela, rotulos, opacidade, cores.agua, "mediana_pct_sem_rede_agua",
-                              "Mediana do % de domicílios sem rede geral de água", "% dos domicílios"), "grupos_agua")
-    st.caption("O critério de H3 compara só os grupos em cor cheia; \"Mais de um prestador\" e \"Sem informação no "
-               "SINISA 2023\" aparecem esmaecidos, por transparência. Taxa e percentual ficam em figuras separadas "
-               "(unidades diferentes, sem eixo duplo).")
-    _plotly(_dispersao_grupos(ctx), "dispersao_H3")
-    st.markdown("**Números por grupo de prestador**")
-    exibida = tabela.loc[:, ~tabela.columns.isin(["id_tipo_prestador", "mediana_pct_sem_rede_agua_exata"])].rename(
-        columns={"descricao": "Grupo", "municipios": "Municípios (n)", "nascidos_vivos": "Nascidos vivos",
-                 "obitos_pos_neonatal": "Óbitos pós-neonatais", "tx_pos_neonatal": "Taxa pós-neonatal",
-                 "mediana_pct_sem_rede_agua": "Mediana % sem rede de água"})
-    st.dataframe(
-        exibida.style.format(data.fmt_int, subset=["Municípios (n)", "Nascidos vivos", "Óbitos pós-neonatais"])
-        .format(data.fmt_num, subset=["Taxa pós-neonatal", "Mediana % sem rede de água"]),
-        hide_index=True, width="stretch",
-    )
-
-
 def _detalhe_prestador(criterio: data.Criterio) -> str:
     """Números do critério de H3 (mediana e taxa de cada grupo comparado), em HTML escapado."""
     grupos = criterio.valores.get("grupos", {})
@@ -1061,16 +1036,15 @@ def _quebrar(texto: str, largura: int = 16) -> str:
 
 
 def _barras_grupo(tabela: pd.DataFrame, rotulos: list[str], opacidade: list[float], cor: str, coluna: str,
-                  titulo: str, eixo: str) -> go.Figure:
+                  eixo: str) -> go.Figure:
     """Barras por grupo de prestador numa cor só (uma medida por figura), com o n de cada grupo no rótulo."""
     fig = go.Figure(go.Bar(
-        x=rotulos, y=tabela[coluna], marker={"color": cor, "opacity": opacidade},
+        x=rotulos, y=tabela[coluna], marker={"color": cor, "opacity": opacidade, "cornerradius": 6},
         text=tabela[coluna].map(data.fmt_num), textposition="outside", cliponaxis=False,
         hovertemplate="<b>%{x}</b><br>%{text}<extra></extra>",
     ))
     return _layout_base(
-        fig, title={"text": titulo, "font": {"size": 15}}, height=ALTURA_GRAFICO,
-        margin={"l": 10, "r": 10, "t": 50, "b": 10}, showlegend=False,
+        fig, height=ALTURA_GRAFICO, bargap=0.35, margin={"l": 10, "r": 10, "t": 20, "b": 10}, showlegend=False,
         yaxis={"title": eixo, "gridcolor": COR_GRADE, "rangemode": "tozero"},
         xaxis={"tickfont": {"size": 11}, "tickangle": 0},
     )
@@ -1088,7 +1062,7 @@ def _dispersao_grupos(ctx: Contexto) -> go.Figure:
         fig.add_trace(go.Scatter(
             x=parte["pct_dom_sem_rede_agua"], y=parte["tx_mort_pos_neonatal"], mode="markers",
             name=str(parte["grupo_prestador"].iloc[0]),
-            marker={"size": _tamanhos(parte["nascidos_vivos"], maximo), "color": cor, "opacity": 0.8,
+            marker={"size": _tamanhos(parte["nascidos_vivos"], maximo), "color": cor, "opacity": 0.85,
                     "line": {"color": COR_FUNDO_CARTAO, "width": 0.6}},
             customdata=pd.DataFrame({"nome": parte["nome_municipio"], "nv": parte["nascidos_vivos"].map(data.fmt_int),
                                      "x": parte["pct_dom_sem_rede_agua"].map(data.fmt_num),
@@ -1098,10 +1072,8 @@ def _dispersao_grupos(ctx: Contexto) -> go.Figure:
                           "<extra>%{fullData.name}</extra>",
         ))
     return _layout_base(
-        fig, title={"text": "Municípios: % sem rede de água × taxa pós-neonatal, por prestador "
-                            "(ponto ∝ nascidos vivos)", "font": {"size": 15}},
-        height=ALTURA_GRAFICO + 60, legend={"orientation": "h", "y": -0.3},
-        margin={"l": 10, "r": 10, "t": 50, "b": 20},
+        fig, height=ALTURA_GRAFICO + 40, legend={"orientation": "h", "y": -0.3},
+        margin={"l": 10, "r": 10, "t": 10, "b": 10},
         xaxis={"title": "Domicílios sem rede geral de água (%)", "gridcolor": COR_GRADE},
         yaxis={"title": "por 1.000 nascidos vivos", "gridcolor": COR_GRADE, "rangemode": "tozero"},
     )
@@ -1216,6 +1188,139 @@ def _rodape(config: Config) -> None:
         f"Impressão digital da Gold — atual: `{atual or 'indisponível'}` · referência "
         f"({config.reproducao.referencia.name}): `{referencia or 'indisponível'}` · {situacao}."
     )
+
+
+# --- Novas peças do layout ---------------------------------------------------------------------------------
+
+
+def _variacao(valor: float | None, referencia: float | None, sufixo: str) -> str | None:
+    """Variação percentual pt-BR com sinal ASCII (o `st.metric` decide seta e cor por ele), ou `None`."""
+    if valor is None or referencia in (None, 0) or pd.isna(valor) or pd.isna(referencia):
+        return None
+    pct = (float(valor) - float(referencia)) / float(referencia) * 100
+    sinal = "+" if pct > 0 else ("-" if pct < 0 else "")
+    return f"{sinal}{data.fmt_num(abs(pct), 1)}% {sufixo}"
+
+
+def _serie(frame: pd.DataFrame, coluna: str, *, crescente: bool = True) -> list[float]:
+    """Valores municipais ordenados (a minissérie dos KPIs mostra a distribuição entre os municípios)."""
+    return [float(v) for v in frame[coluna].dropna().sort_values(ascending=crescente)]
+
+
+def _mapa_panorama(ctx: Contexto) -> MetricaDashboard:
+    """Mapa panorama com a métrica escolhida no seletor (a mesma do ranking); devolve a métrica escolhida."""
+    painel = ctx.config.dashboard
+    metricas = {m.coluna: m for m in painel.metricas}
+    coluna = st.radio("Métrica do mapa e do ranking", options=list(metricas), horizontal=True,
+                      format_func=lambda c: metricas[c].rotulo, key="metrica_mapa", label_visibility="collapsed")
+    if ctx.selecao.empty:
+        st.info("Nenhum município atende aos filtros. Amplie a seleção no botão Filtros.")
+    _plotly(_mapa(ctx, metricas[coluna]), "mapa", _config_mapa(ctx.config))
+    st.caption("Malha municipal do IBGE · passe o mouse para ver os valores · fora do filtro em cinza.")
+    return metricas[coluna]
+
+
+def _ranking(ctx: Contexto, metrica: MetricaDashboard) -> None:
+    """Ranking dos municípios pela métrica do mapa (maiores ou menores valores)."""
+    ordem = st.radio("Ranking", options=["Maiores valores", "Menores valores"], horizontal=True,
+                     key="ordem_ranking", label_visibility="collapsed")
+    top = data.ranking(ctx.selecao, metrica.coluna, ctx.config.dashboard.ranking_n,
+                       crescente=ordem == "Menores valores")
+    faixa = data.faixa_metrica(ctx.selecao, metrica.coluna)
+    _plotly(_figura_ranking(ctx, top, metrica, ordem, faixa), "ranking")
+
+
+def _figura_donut_grupos(ctx: Contexto, frame: pd.DataFrame, coluna: str | None = None,
+                         centro: str = "municípios") -> go.Figure:
+    """Rosca por grupo de prestador (cores de `dashboard.cores.grupos`): nº de municípios ou soma de `coluna`."""
+    nomes = dict(zip(ctx.gold.grupos["id_tipo_prestador"].astype(int), ctx.gold.grupos["descricao"], strict=True))
+    valores = {g: (int((frame["id_tipo_prestador"] == g).sum()) if coluna is None
+                   else int(frame.loc[frame["id_tipo_prestador"] == g, coluna].sum()))
+               for g in _cores_grupos(ctx)}
+    ids = [g for g, v in valores.items() if v > 0]
+    cores = _cores_grupos(ctx)
+    fig = go.Figure(go.Pie(
+        labels=[nomes[g] for g in ids], values=[valores[g] for g in ids], hole=0.7, sort=False,
+        direction="clockwise", textinfo="none",
+        marker={"colors": [cores[g] for g in ids], "line": {"color": COR_FUNDO_CARTAO, "width": 3}},
+        hovertemplate="<b>%{label}</b><br>%{value:,.0f} " + centro + " (%{percent})<extra></extra>",
+    ))
+    total = data.fmt_int(sum(valores.values()))
+    return _layout_base(
+        fig, height=ALTURA_DONUT, margin={"l": 10, "r": 10, "t": 10, "b": 10}, showlegend=True,
+        legend={"orientation": "h", "x": 0.5, "xanchor": "center", "y": -0.02, "yanchor": "top",
+                "font": {"size": 11}},
+        annotations=[{"text": f"<b>{total}</b><br><span style='font-size:12px'>{centro}</span>", "showarrow": False,
+                      "x": 0.5, "y": 0.5, "font": {"size": 24, "color": "#FFFFFF"}}],
+    )
+
+
+def _pilula_criterio(criterio: data.Criterio) -> str:
+    """Badge do estado da parte descritiva do critério, para o cabeçalho da seção."""
+    classe, rotulo = {data.ATENDIDO: ("text-bg-success", "critério atendido"),
+                      data.NAO_ATENDIDO: ("text-bg-secondary", "critério não atendido"),
+                      data.INDISPONIVEL: ("text-bg-warning", "critério indisponível")}[criterio.estado]
+    return _badge(rotulo, classe, pill=True) + " "
+
+
+def _numeros(valores: Any) -> list[float]:
+    """Lista de floats para a minissérie de um KPI (ausente vira 0)."""
+    return [0.0 if v is None or pd.isna(v) else float(v) for v in valores]
+
+
+def _kpis_quartis(ctx: Contexto, hipotese: str, tabela: pd.DataFrame) -> None:
+    """KPIs de H1/H2: Q4 − Q1 nas duas taxas (variação Q4 vs Q1), taxa do Pará e municípios, com minisséries."""
+    mult = ctx.config.gold.multiplicador_taxa
+    para = data.kpis(ctx.gold.municipios, mult)
+    dif_pos = data.diferenca_extremos(tabela, "obitos_pos_neonatal", mult)
+    dif_pre = data.diferenca_extremos(tabela, "obitos_neonatal_precoce", mult)
+    q1, q4 = tabela.iloc[0], tabela.iloc[-1]
+    with st.container(key=f"kpis_{hipotese}"):
+        c1, c2, c3, c4 = st.columns(4, gap="small")
+        c1.metric("Q4 − Q1, taxa pós-neonatal", _sinal(dif_pos), border=True, icon=":material/trending_up:",
+                  delta=_variacao(q4["tx_pos_neonatal"], q1["tx_pos_neonatal"], "Q4 vs Q1"), delta_color="inverse",
+                  chart_data=_numeros(tabela["tx_pos_neonatal"]), chart_type="bar",
+                  help="Taxa agregada do quartil de pior saneamento menos a do de melhor (por 1.000 NV). Positivo = "
+                       "gradiente esperado pela hipótese. Barras: Q1 a Q4.")
+        c2.metric("Q4 − Q1, taxa neonatal precoce", _sinal(dif_pre), border=True, icon=":material/timer:",
+                  delta=_variacao(q4["tx_neonatal_precoce"], q1["tx_neonatal_precoce"], "Q4 vs Q1"),
+                  delta_color="inverse", chart_data=_numeros(tabela["tx_neonatal_precoce"]), chart_type="bar",
+                  help="Mesma diferença para o contraste. A hipótese espera gradiente maior na pós-neonatal.")
+        c3.metric("Taxa pós-neonatal do Pará", data.fmt_num(para["tx_pos_neonatal"]), border=True,
+                  icon=":material/monitoring:", chart_data=_serie(ctx.gold.municipios, "tx_mort_pos_neonatal"),
+                  chart_type="line",
+                  help="Referência: Σ óbitos pós-neonatais ÷ Σ nascidos vivos × 1.000 dos 144 municípios. Linha: "
+                       "taxas municipais em ordem crescente.")
+        c4.metric("Municípios na seleção", data.fmt_int(int(tabela["municipios"].sum())), border=True,
+                  icon=":material/location_city:", chart_data=_numeros(tabela["municipios"]), chart_type="bar",
+                  help="Quartis da Gold (36 municípios cada no Pará inteiro); filtros não os recalculam.")
+
+
+def _kpis_prestador(tabela: pd.DataFrame, ids: tuple[int, ...], criterio: data.Criterio) -> None:
+    """KPIs de H3: taxa e mediana do grupo da hipótese contra o maior valor entre os outros, com barras por grupo."""
+    alvo = tabela[tabela["id_tipo_prestador"] == ids[0]].iloc[0]
+    valores = criterio.valores
+    comparados = tabela[tabela["id_tipo_prestador"].isin(ids)]
+    with st.container(key="kpis_H3"):
+        c1, c2, c3, c4 = st.columns(4, gap="small")
+        c1.metric(f"Taxa pós-neonatal — {alvo['descricao']}", data.fmt_num(alvo["tx_pos_neonatal"]), border=True,
+                  icon=":material/monitoring:",
+                  delta=_variacao(alvo["tx_pos_neonatal"], valores.get("maior_taxa"), "vs outros"),
+                  delta_color="inverse", chart_data=_numeros(comparados["tx_pos_neonatal"]), chart_type="bar",
+                  help="Taxa agregada do grupo (por 1.000 nascidos vivos). Barras: grupos comparados.")
+        c2.metric("Maior taxa entre os outros", data.fmt_num(valores.get("maior_taxa")), border=True,
+                  icon=":material/leaderboard:",
+                  help=f"Maior taxa agregada entre os grupos de comparação ({valores.get('maior_taxa_grupo', '—')}).")
+        c3.metric(f"Mediana % sem rede — {alvo['descricao']}", data.fmt_num(alvo["mediana_pct_sem_rede_agua"]),
+                  border=True, icon=":material/water_drop:",
+                  delta=_variacao(alvo["mediana_pct_sem_rede_agua"], valores.get("maior_mediana"),
+                                  "vs outros"),
+                  delta_color="inverse", chart_data=_numeros(comparados["mediana_pct_sem_rede_agua"]),
+                  chart_type="bar", help="Mediana do % de domicílios sem rede geral de água no grupo.")
+        c4.metric("Maior mediana entre os outros", data.fmt_num(valores.get("maior_mediana")), border=True,
+                  icon=":material/water_damage:",
+                  help=f"Maior mediana entre os grupos de comparação ({valores.get('maior_mediana_grupo', '—')}).")
+
 
 
 if __name__ == "__main__":

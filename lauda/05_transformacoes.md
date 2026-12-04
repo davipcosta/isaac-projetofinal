@@ -299,10 +299,11 @@ descritivo de cada hipótese (abaixo). O dashboard continua sem gravar nada.
   maiores que o maior valor entre os grupos de comparação (serviço municipal, empresa privada). Empate conta como
   *não atendido*; quartil ou grupo sem municípios ou sem nascidos vivos → *indisponível*. Na Gold real, sem filtro:
   H1 −0,48 / +0,68, H2 −1,10 / −0,80, H3 COSANPA 59,01 % / 2,91 contra 59,62 % / 3,13 → os três *não atendidos*.
-- **Figuras**: só barras, mapas e dispersões em `mode="markers"` (sem linhas de referência, linhas de tendência, pizza
-  nem eixo duplo); a taxa do Pará aparece no título da legenda das barras. O desfecho usa a escala rosa
-  `#F7D6E6 → #D63384` (lista usada inteira; o recorte `escala_inicio` vale só para escalas nomeadas) e municípios fora
-  do filtro ficam em `#D3D3D3`.
+- **Figuras**: barras, mapas, dispersões em `mode="markers"` e roscas de grupo de prestador (sem linhas de referência,
+  linhas de tendência, pizza cheia nem eixo duplo); os KPIs têm uma minissérie do `st.metric` com a distribuição entre
+  municípios, quartis ou grupos (decisão 82); a taxa do Pará aparece no título da legenda das barras. Tema escuro: o
+  desfecho usa a escala rosa `#6B1F50 → #FF8CCB` (escura → clara; lista usada inteira; o recorte `escala_inicio` vale
+  só para escalas nomeadas: `ice`, `Agsunset`, `Tealgrn_r`) e municípios fora do filtro ficam em `#30333A`.
 - **Tempo de um rerun** após trocar o filtro (R11, medido em 2026-12-03 com a Gold real): no servidor, com
   `AppTest`, 1,3–1,9 s (1,9–2,3 s na primeira execução, sem cache); no navegador (Playwright, Chromium headless, do
   toque no controle deslizante até a página sem elementos desatualizados), 1,7–2,4 s em quatro trocas seguidas

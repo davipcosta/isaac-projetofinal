@@ -380,7 +380,7 @@ def test_dashboard__conteudo_da_introducao__gold_real(tela_real: Any) -> None:
     for h, apresentador in (("H1", "Ramon Silva de Souza"), ("H2", "Thiago Gomes Beltrão Pamplona"),
                             ("H3", "Davi Pimentel Costa")):
         assert CONFIG.dashboard.hipoteses[h][:40] in pagina.replace("&quot;", '"')
-        assert f'<div class="card-footer">Apresenta: {apresentador}</div>' in pagina
+        assert f'<div class="hip-quem">Apresenta: {apresentador}</div>' in pagina
     mapa = [t for t in _figura(intro, "mapa")["data"] if t["type"] == "choropleth"][-1]
     assert len(mapa["geojson"]["features"]) == 144
     assert any("sub-registro" in w.value for w in intro.warning)
@@ -453,11 +453,13 @@ def test_dashboard__textos_sem_numeros_da_gold_digitados__marcadores_reais(gold:
 
 def test_dashboard__figuras_renderizadas_sem_linhas__gold_real(tela_real: Any) -> None:
     figuras = [_decodifica(json.loads(el.proto.spec)) for el in tela_real.get("plotly_chart")]
-    assert len(figuras) == 15
+    assert len(figuras) == 17
     for figura in figuras:
         assert not figura["layout"].get("shapes") and "yaxis2" not in figura["layout"]
         for traco in figura["data"]:
-            assert traco.get("type") in {"choropleth", "bar", "scatter"}
+            assert traco.get("type") in {"choropleth", "bar", "scatter", "pie"}
+            if traco["type"] == "pie":
+                assert traco.get("hole", 0) >= 0.5  # só rosca
             if traco["type"] == "scatter":
                 assert traco.get("mode") == "markers"
 
