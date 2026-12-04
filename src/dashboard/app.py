@@ -380,7 +380,7 @@ def _barra_filtros(config: Config, gold: data.GoldData) -> pd.DataFrame:
 
 
 def _kpis_para(ctx: Contexto) -> None:
-    """KPIs do Pará (triênio): número grande, um destaque do quartil com menos rede de água e uma minissérie."""
+    """KPIs do Pará (triênio): totais estaduais e diferenças para o quartil de pior acesso à água."""
     config, municipios = ctx.config, ctx.gold.municipios
     mult = config.gold.multiplicador_taxa
     para = data.kpis(municipios, mult)
@@ -388,40 +388,32 @@ def _kpis_para(ctx: Contexto) -> None:
                                      config.gold.n_quantis)
     pior = quartis.iloc[-1]
     sinisa = data.cobertura_fontes(ctx.gold, config).get("sinisa2023")
-    por_grupo = data.municipios_por_grupo(municipios)
-
     def parcela(coluna: str) -> str:
         total = float(quartis[coluna].sum())
         return f"{data.fmt_num(100 * float(pior[coluna]) / total, 1) if total else '—'}% no Q4 água"
 
     cartoes = [
         ("Municípios", data.fmt_int(para["municipios"]),
-         "Municípios do Pará na Gold. Barras: municípios por grupo de prestador de água.", ":material/location_city:",
-         f"{sinisa} no SINISA" if sinisa is not None else None, "blue",
-         _numeros(por_grupo.get(g, 0) for g in _cores_grupos(ctx)), "bar"),
+         "Municípios do Pará na Gold. O destaque informa quantos têm cobertura no SINISA 2023.",
+         ":material/location_city:", f"{sinisa} no SINISA" if sinisa is not None else None, "blue"),
         ("Nascidos vivos", data.fmt_int(para["nascidos_vivos"]),
-         "Nascidos vivos registrados de mães residentes, soma de 2021 a 2023 (Registro Civil, SIDRA 2612). Barras: "
-         "quartis de água (1 = melhor acesso).", ":material/child_care:", parcela("nascidos_vivos"), "violet",
-         _numeros(quartis["nascidos_vivos"]), "bar"),
+         "Nascidos vivos registrados de mães residentes, somados de 2021 a 2023 (Registro Civil, SIDRA 2612).",
+         ":material/child_care:", parcela("nascidos_vivos"), "violet"),
         ("Óbitos pós-neonatais", data.fmt_int(para["obitos_pos_neonatal"]),
-         "Óbitos registrados de 28 a 364 dias de idade, soma de 2021 a 2023 (Registro Civil, SIDRA 2654). Barras: "
-         "quartis de água.", ":material/heart_broken:", parcela("obitos_pos_neonatal"), "orange",
-         _numeros(quartis["obitos_pos_neonatal"]), "bar"),
+         "Óbitos registrados de 28 a 364 dias de idade, somados de 2021 a 2023 (Registro Civil, SIDRA 2654).",
+         ":material/heart_broken:", parcela("obitos_pos_neonatal"), "orange"),
         ("Taxa pós-neonatal", data.fmt_num(para["tx_pos_neonatal"]),
          "Σ óbitos pós-neonatais ÷ Σ nascidos vivos × 1.000. A variação compara o quartil com menos rede de água "
-         "(Q4) com o Pará; a linha mostra as taxas municipais em ordem crescente.", ":material/monitoring:",
-         _variacao(pior["tx_pos_neonatal"], para["tx_pos_neonatal"], "no Q4 água"), "inverse",
-         _serie(municipios, "tx_mort_pos_neonatal"), "line"),
+         "(Q4) com o Pará.", ":material/monitoring:",
+         _variacao(pior["tx_pos_neonatal"], para["tx_pos_neonatal"], "no Q4 água"), "inverse"),
         ("Taxa neonatal precoce", data.fmt_num(para["tx_neonatal_precoce"]),
-         "Σ óbitos de 0 a 6 dias ÷ Σ nascidos vivos × 1.000 — contraste de H1 e H2.", ":material/timer:",
-         _variacao(pior["tx_neonatal_precoce"], para["tx_neonatal_precoce"], "no Q4 água"), "inverse",
-         _serie(municipios, "tx_mort_neonatal_precoce"), "line"),
+         "Σ óbitos de 0 a 6 dias ÷ Σ nascidos vivos × 1.000. É o contraste de H1 e H2.", ":material/timer:",
+         _variacao(pior["tx_neonatal_precoce"], para["tx_neonatal_precoce"], "no Q4 água"), "inverse"),
     ]
     with st.container(key="kpis_intro"):
-        for coluna, (rotulo, valor, ajuda, icone, delta, cor, serie, tipo) in zip(st.columns(5, gap="small"), cartoes,
-                                                                                    strict=True):
+        for coluna, (rotulo, valor, ajuda, icone, delta, cor) in zip(st.columns(5, gap="small"), cartoes,
+                                                                      strict=True):
             coluna.metric(rotulo, valor, delta=delta, delta_color=cor, help=ajuda, icon=icone, border=True,
-                          chart_data=serie, chart_type=tipo,
                           delta_arrow="auto" if cor in ("normal", "inverse") else "off")
     if ctx.filtrado:
         sel = data.kpis(ctx.selecao, mult)
@@ -448,6 +440,8 @@ def _secao_intro(ctx: Contexto, secao: SecaoDashboard) -> None:
     prestador, hipoteses, pergunta = st.columns([1, 1.3, 1.1], gap="medium")
     with prestador, _cartao("intro_prestador", "Prestador de água", sub="municípios · SINISA 2023"):
         _plotly(_figura_donut_grupos(ctx, ctx.selecao), "donut_prestador")
+        st.caption("Cada fatia representa a participação dos municípios da seleção em um grupo de prestador. Passe o "
+                   "mouse para ver a quantidade e a proporção.")
     with hipoteses, _cartao("intro_hipoteses", "Hipóteses"):
         _cartoes_hipoteses(ctx)
     with pergunta, _cartao("intro_pergunta", "Pergunta central"):
@@ -768,14 +762,20 @@ def _secao_quartis(ctx: Contexto, secao: SecaoDashboard) -> None:
     for coluna, m in zip(st.columns(2, gap="medium"), (metrica, painel.metrica(DESFECHO)), strict=True):
         with coluna, _cartao(f"{hipotese}_mapa_{m.coluna}", m.rotulo, sub=m.unidade):
             _plotly(_mapa(ctx, m, altura=ALTURA_MAPA_PAR), f"mapa_{hipotese}_{m.coluna}", _config_mapa(config))
+            st.caption(f"Cada área é um município; a cor representa {m.rotulo.lower()} ({m.unidade}). Cinza = fora "
+                       "dos filtros. Passe o mouse para consultar os valores.")
     barras, pontos = st.columns(2, gap="medium")
     with barras, _cartao(f"{hipotese}_quartis", "Taxas por quartil", sub=_sub_selecao(ctx)):
         para = data.kpis(ctx.gold.municipios, mult)
         _plotly(_figura_quartis(ctx, tabela, metrica, para["tx_pos_neonatal"]), f"quartis_{hipotese}")
+        st.caption("Rosa = mortalidade pós-neonatal; cinza = neonatal precoce (contraste). Q1 tem menor valor da "
+                   "exposição; Q4, maior. As taxas são óbitos ÷ nascidos vivos × 1.000.")
     with pontos, _cartao(f"{hipotese}_dispersao", "Municípios", sub="ponto ∝ nascidos vivos"):
         eixo_y = st.radio("Taxa no eixo vertical", options=list(TAXAS), format_func=TAXAS.get, horizontal=True,
                           key=f"eixo_{hipotese}", label_visibility="collapsed")
         _plotly(_figura_dispersao_quartis(ctx, exposicao, quartil, eixo_y, metrica), f"dispersao_{hipotese}")
+        st.caption("Cada ponto = um município; eixo X = exposição; eixo Y = taxa selecionada; cor = quartil da "
+                   "exposição; pontos maiores = mais nascidos vivos. Passe o mouse para ver os detalhes.")
     leitura, medida = st.columns([1.35, 1], gap="medium")
     detalhe = (f"Q4 − Q1 pós-neonatal: <b>{_sinal(criterio.valores.get('dif_pos'))}</b> · Q4 − Q1 neonatal precoce: "
                f"<b>{_sinal(criterio.valores.get('dif_precoce'))}</b> (por {data.fmt_int(mult)} nascidos vivos).")
@@ -784,6 +784,7 @@ def _secao_quartis(ctx: Contexto, secao: SecaoDashboard) -> None:
     with medida, _cartao(f"{hipotese}_medimos", "Como medimos"):
         _medida_censo(ctx, hipotese, quartil)
     with st.expander("Números por quartil", icon=":material/table_chart:"):
+        st.caption("Contagens, taxas e faixa da exposição em cada quartil; os quartis são os definidos na Gold.")
         st.dataframe(_estilo_quartis(tabela), hide_index=True, width="stretch")
 
 
@@ -962,8 +963,11 @@ def _secao_prestador(ctx: Contexto, secao: SecaoDashboard) -> None:
     mapa, rosca = st.columns([1.8, 1], gap="medium")
     with mapa, _cartao("H3_mapa", "Prestador de água por município", sub=_sub_selecao(ctx)):
         _plotly(_mapa(ctx), "mapa_H3_grupos", _config_mapa(config))
+        st.caption("Cada cor identifica o grupo de prestador; a legenda informa o número de municípios. Cinza = fora "
+                   "dos filtros. Passe o mouse para ver os dados do município.")
     with rosca, _cartao("H3_rosca", "Nascidos vivos por prestador", sub="triênio 2021–2023"):
         _plotly(_figura_donut_grupos(ctx, ctx.selecao, "nascidos_vivos", "nascidos vivos"), "donut_H3")
+        st.caption("Cada fatia mostra a participação dos nascidos vivos de um grupo; o total está no centro.")
     rotulos = [f"{_quebrar(d)}<br><b>n = {n}</b>" for d, n in zip(tabela["descricao"], tabela["municipios"],
                                                                   strict=True)]
     opacidade = [1.0 if int(i) in ids else 0.35 for i in tabela["id_tipo_prestador"]]
@@ -971,12 +975,18 @@ def _secao_prestador(ctx: Contexto, secao: SecaoDashboard) -> None:
     with taxa, _cartao("H3_taxa", "Taxa pós-neonatal por grupo", sub="por 1.000 nascidos vivos"):
         _plotly(_barras_grupo(tabela, rotulos, opacidade, cores.desfecho, "tx_pos_neonatal", "por 1.000 NV"),
                 "grupos_taxa")
+        st.caption("Cada barra é um grupo; n no rótulo = municípios. A taxa usa a soma dos óbitos dividida pela soma "
+                   "dos nascidos vivos.")
     with agua, _cartao("H3_agua", "Mediana do % sem rede de água", sub="% dos domicílios"):
         _plotly(_barras_grupo(tabela, rotulos, opacidade, cores.agua, "mediana_pct_sem_rede_agua", "% dos domicílios"),
                 "grupos_agua")
-    st.caption("Cor cheia: grupos comparados no critério; esmaecidos: só por transparência.")
+        st.caption("Cada barra é um grupo; n no rótulo = municípios. A mediana resume o percentual municipal sem rede.")
+    st.caption("Cores fortes = COSANPA, serviço municipal e empresa privada, comparados no critério; cores esmaecidas "
+               "= grupos mostrados apenas por transparência.")
     with _cartao("H3_dispersao", "Municípios: % sem rede × taxa pós-neonatal", sub="ponto ∝ nascidos vivos"):
         _plotly(_dispersao_grupos(ctx), "dispersao_H3")
+        st.caption("Cada ponto = município; eixo X = % sem rede; eixo Y = taxa pós-neonatal; cor = grupo de prestador; "
+                   "pontos maiores = mais nascidos vivos. Passe o mouse para ver os detalhes.")
     leitura, medida = st.columns([1.35, 1], gap="medium")
     with leitura:
         _bloco_leitura(ctx, "H3", criterio, _texto(ctx, "criterio", "prestador"), _detalhe_prestador(criterio))
@@ -1137,6 +1147,8 @@ def _ficha(ctx: Contexto) -> None:
     with direita:
         _plotly(_mapa(ctx, painel.metrica(DESFECHO), destaque=cod, altura=ALTURA_MAPA_FICHA), "mapa_ficha",
                 _config_mapa(config))
+        st.caption("O município selecionado fica destacado; os demais aparecem em cinza. Passe o mouse para consultar "
+                   "as taxas e exposições.")
 
 
 def _delta_para(valor: float | None, referencia: float | None) -> str | None:
@@ -1202,11 +1214,6 @@ def _variacao(valor: float | None, referencia: float | None, sufixo: str) -> str
     return f"{sinal}{data.fmt_num(abs(pct), 1)}% {sufixo}"
 
 
-def _serie(frame: pd.DataFrame, coluna: str, *, crescente: bool = True) -> list[float]:
-    """Valores municipais ordenados (a minissérie dos KPIs mostra a distribuição entre os municípios)."""
-    return [float(v) for v in frame[coluna].dropna().sort_values(ascending=crescente)]
-
-
 def _mapa_panorama(ctx: Contexto) -> MetricaDashboard:
     """Mapa panorama com a métrica escolhida no seletor (a mesma do ranking); devolve a métrica escolhida."""
     painel = ctx.config.dashboard
@@ -1216,7 +1223,8 @@ def _mapa_panorama(ctx: Contexto) -> MetricaDashboard:
     if ctx.selecao.empty:
         st.info("Nenhum município atende aos filtros. Amplie a seleção no botão Filtros.")
     _plotly(_mapa(ctx, metricas[coluna]), "mapa", _config_mapa(ctx.config))
-    st.caption("Malha municipal do IBGE · passe o mouse para ver os valores · fora do filtro em cinza.")
+    st.caption("Cada área é um município; a cor representa a métrica selecionada. Passe o mouse para ver os valores; "
+               "cinza = fora dos filtros.")
     return metricas[coluna]
 
 
@@ -1228,6 +1236,8 @@ def _ranking(ctx: Contexto, metrica: MetricaDashboard) -> None:
                        crescente=ordem == "Menores valores")
     faixa = data.faixa_metrica(ctx.selecao, metrica.coluna)
     _plotly(_figura_ranking(ctx, top, metrica, ordem, faixa), "ranking")
+    st.caption(f"Mostra os {len(top)} municípios com {ordem.lower()} para a mesma métrica do mapa. Passe o mouse "
+               "para ver o valor e os nascidos vivos.")
 
 
 def _figura_donut_grupos(ctx: Contexto, frame: pd.DataFrame, coluna: str | None = None,
@@ -1263,13 +1273,8 @@ def _pilula_criterio(criterio: data.Criterio) -> str:
     return _badge(rotulo, classe, pill=True) + " "
 
 
-def _numeros(valores: Any) -> list[float]:
-    """Lista de floats para a minissérie de um KPI (ausente vira 0)."""
-    return [0.0 if v is None or pd.isna(v) else float(v) for v in valores]
-
-
 def _kpis_quartis(ctx: Contexto, hipotese: str, tabela: pd.DataFrame) -> None:
-    """KPIs de H1/H2: Q4 − Q1 nas duas taxas (variação Q4 vs Q1), taxa do Pará e municípios, com minisséries."""
+    """KPIs de H1/H2: Q4 − Q1 nas duas taxas, taxa de referência do Pará e municípios na seleção."""
     mult = ctx.config.gold.multiplicador_taxa
     para = data.kpis(ctx.gold.municipios, mult)
     dif_pos = data.diferenca_extremos(tabela, "obitos_pos_neonatal", mult)
@@ -1279,35 +1284,31 @@ def _kpis_quartis(ctx: Contexto, hipotese: str, tabela: pd.DataFrame) -> None:
         c1, c2, c3, c4 = st.columns(4, gap="small")
         c1.metric("Q4 − Q1, taxa pós-neonatal", _sinal(dif_pos), border=True, icon=":material/trending_up:",
                   delta=_variacao(q4["tx_pos_neonatal"], q1["tx_pos_neonatal"], "Q4 vs Q1"), delta_color="inverse",
-                  chart_data=_numeros(tabela["tx_pos_neonatal"]), chart_type="bar",
-                  help="Taxa agregada do quartil de pior saneamento menos a do de melhor (por 1.000 NV). Positivo = "
-                       "gradiente esperado pela hipótese. Barras: Q1 a Q4.")
+                  help="Taxa agregada do Q4 menos a do Q1, por 1.000 nascidos vivos. Positivo = sentido esperado "
+                       "pela hipótese.")
         c2.metric("Q4 − Q1, taxa neonatal precoce", _sinal(dif_pre), border=True, icon=":material/timer:",
                   delta=_variacao(q4["tx_neonatal_precoce"], q1["tx_neonatal_precoce"], "Q4 vs Q1"),
-                  delta_color="inverse", chart_data=_numeros(tabela["tx_neonatal_precoce"]), chart_type="bar",
+                  delta_color="inverse",
                   help="Mesma diferença para o contraste. A hipótese espera gradiente maior na pós-neonatal.")
         c3.metric("Taxa pós-neonatal do Pará", data.fmt_num(para["tx_pos_neonatal"]), border=True,
-                  icon=":material/monitoring:", chart_data=_serie(ctx.gold.municipios, "tx_mort_pos_neonatal"),
-                  chart_type="line",
-                  help="Referência: Σ óbitos pós-neonatais ÷ Σ nascidos vivos × 1.000 dos 144 municípios. Linha: "
-                       "taxas municipais em ordem crescente.")
+                  icon=":material/monitoring:",
+                  help="Referência estadual: Σ óbitos pós-neonatais ÷ Σ nascidos vivos × 1.000 nos 144 municípios.")
         c4.metric("Municípios na seleção", data.fmt_int(int(tabela["municipios"].sum())), border=True,
-                  icon=":material/location_city:", chart_data=_numeros(tabela["municipios"]), chart_type="bar",
+                  icon=":material/location_city:",
                   help="Quartis da Gold (36 municípios cada no Pará inteiro); filtros não os recalculam.")
 
 
 def _kpis_prestador(tabela: pd.DataFrame, ids: tuple[int, ...], criterio: data.Criterio) -> None:
-    """KPIs de H3: taxa e mediana do grupo da hipótese contra o maior valor entre os outros, com barras por grupo."""
+    """KPIs de H3: taxa e mediana do grupo da hipótese contra o maior valor entre os outros."""
     alvo = tabela[tabela["id_tipo_prestador"] == ids[0]].iloc[0]
     valores = criterio.valores
-    comparados = tabela[tabela["id_tipo_prestador"].isin(ids)]
     with st.container(key="kpis_H3"):
         c1, c2, c3, c4 = st.columns(4, gap="small")
         c1.metric(f"Taxa pós-neonatal — {alvo['descricao']}", data.fmt_num(alvo["tx_pos_neonatal"]), border=True,
                   icon=":material/monitoring:",
                   delta=_variacao(alvo["tx_pos_neonatal"], valores.get("maior_taxa"), "vs outros"),
-                  delta_color="inverse", chart_data=_numeros(comparados["tx_pos_neonatal"]), chart_type="bar",
-                  help="Taxa agregada do grupo (por 1.000 nascidos vivos). Barras: grupos comparados.")
+                  delta_color="inverse",
+                  help="Taxa agregada do grupo (por 1.000 nascidos vivos), comparada com a maior taxa dos outros grupos.")
         c2.metric("Maior taxa entre os outros", data.fmt_num(valores.get("maior_taxa")), border=True,
                   icon=":material/leaderboard:",
                   help=f"Maior taxa agregada entre os grupos de comparação ({valores.get('maior_taxa_grupo', '—')}).")
@@ -1315,8 +1316,7 @@ def _kpis_prestador(tabela: pd.DataFrame, ids: tuple[int, ...], criterio: data.C
                   border=True, icon=":material/water_drop:",
                   delta=_variacao(alvo["mediana_pct_sem_rede_agua"], valores.get("maior_mediana"),
                                   "vs outros"),
-                  delta_color="inverse", chart_data=_numeros(comparados["mediana_pct_sem_rede_agua"]),
-                  chart_type="bar", help="Mediana do % de domicílios sem rede geral de água no grupo.")
+                  delta_color="inverse", help="Mediana do percentual de domicílios sem rede geral de água no grupo.")
         c4.metric("Maior mediana entre os outros", data.fmt_num(valores.get("maior_mediana")), border=True,
                   icon=":material/water_damage:",
                   help=f"Maior mediana entre os grupos de comparação ({valores.get('maior_mediana_grupo', '—')}).")
