@@ -1408,6 +1408,27 @@ def _assert_sem_linhas(figuras: list[dict[str, Any]]) -> None:
     assert "trendline" not in json.dumps(figuras) and '"hline"' not in json.dumps(figuras)
 
 
+def test_dashboard__kpis_sem_minigraficos(at: AppTest) -> None:
+    metricas = [metrica for metrica in at.metric]
+    for aba in at.tabs:
+        metricas.extend(aba.metric)
+    assert metricas
+    assert all(not metrica.proto.chart_data for metrica in metricas)
+
+
+def test_dashboard__legendas_visiveis_nos_graficos(at_padrao: AppTest) -> None:
+    texto = _textos(at_padrao)
+    for legenda in (
+        "Cada área é um município; a cor representa",
+        "Rosa = mortalidade pós-neonatal; cinza = neonatal precoce",
+        "Cada ponto = um município; eixo X = exposição",
+        "Cada cor identifica o grupo de prestador",
+        "Cores fortes = COSANPA, serviço municipal e empresa privada",
+        "para a mesma métrica do mapa",
+    ):
+        assert legenda in texto
+
+
 def test_dashboard__figuras_renderizadas_sem_linhas(at: AppTest) -> None:
     _assert_sem_linhas(_figuras(at))
     for eixo in ("eixo_H1", "eixo_H2"):
