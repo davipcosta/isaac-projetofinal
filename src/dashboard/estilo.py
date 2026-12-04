@@ -28,7 +28,7 @@ CSS: str = """
 html, body, [data-testid="stAppViewContainer"], [data-testid="stMarkdownContainer"], .stMarkdown, button, input {
   font-family: var(--bs-font);
 }
-[data-testid="stAppViewContainer"] { background: #f3f5f7; }
+[data-testid="stAppViewContainer"] { background: #f4f6f9; }
 
 /* Sem o cabeçalho, o rodapé e a barra lateral padrão do Streamlit */
 header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"],
@@ -39,7 +39,8 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
 
 /* .navbar .navbar-dark .bg-dark */
 .bs-navbar {
-  background: var(--bs-dark); color: #fff; margin: -1rem -100vw 1.25rem; padding: 1rem 100vw .9rem;
+  background: linear-gradient(90deg, #1b1f24 0%%, #2b2f36 60%%, #3a2431 100%%); color: #fff;
+  margin: -1rem -100vw 1.25rem; padding: 1.1rem 100vw 1rem;
   display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1.25rem; border-bottom: 3px solid var(--bs-pink);
 }
 .bs-navbar .navbar-brand { font-size: 1.35rem; font-weight: 600; color: #fff; letter-spacing: -.01em; }
@@ -47,30 +48,32 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
 
 /* .card */
 div[class*="st-key-card_"] {
-  background: #fff; border: 1px solid var(--bs-border); border-radius: var(--bs-radius);
-  box-shadow: 0 .125rem .25rem rgba(0, 0, 0, .075); padding: 0 1.1rem 1.1rem; gap: .75rem;
+  background: #fff; border: 1px solid #e6e9ee; border-radius: .75rem;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 4px 12px rgba(16, 24, 40, .05); padding: 0 1.1rem 1.1rem; gap: .75rem;
 }
 .card-header {
-  margin: 0 -1.1rem .1rem; padding: .7rem 1.1rem; background: var(--bs-light); border-bottom: 1px solid var(--bs-border);
-  border-radius: var(--bs-radius) var(--bs-radius) 0 0; font-weight: 600; color: var(--bs-dark);
+  margin: 0 -1.1rem .1rem; padding: .75rem 1.1rem; background: #fff; border-bottom: 1px solid #eef0f3;
+  border-radius: .75rem .75rem 0 0; font-weight: 600; color: var(--bs-dark); font-size: 1.02rem;
   display: flex; align-items: center; gap: .5rem; flex-wrap: wrap;
 }
 .card-header .card-sub { font-weight: 400; color: var(--bs-secondary); font-size: .875rem; }
 .ms-auto { margin-left: auto; }
-.bs-card { background: #fff; border: 1px solid var(--bs-border); border-radius: var(--bs-radius); height: 100%%;
-           box-shadow: 0 .125rem .25rem rgba(0, 0, 0, .075); }
+.bs-card { background: #fff; border: 1px solid #e6e9ee; border-radius: .75rem; height: 100%%;
+           box-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 4px 12px rgba(16, 24, 40, .05); }
+.bs-card.hipotese { border-top: 4px solid var(--bs-primary); }
 .bs-card .card-header { margin: 0; }
 .bs-card .card-body { padding: .9rem 1.1rem; line-height: 1.5; }
-.bs-card.hipotese .card-body { min-height: 10rem; box-sizing: border-box; }
-.bs-card .card-footer { padding: .55rem 1.1rem; border-top: 1px solid var(--bs-border); background: var(--bs-light);
-                        color: var(--bs-secondary); font-size: .875rem; border-radius: 0 0 var(--bs-radius) var(--bs-radius); }
+.bs-card.hipotese .card-body { min-height: 6.5rem; box-sizing: border-box; }
+.bs-card .card-footer { padding: .55rem 1.1rem; border-top: 1px solid #eef0f3; background: #fafbfc;
+                        color: var(--bs-secondary); font-size: .875rem; border-radius: 0 0 .75rem .75rem; }
 
 /* Cabeçalho de seção */
 .secao-header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: .4rem 0 .2rem;
                 padding-bottom: .6rem; border-bottom: 1px solid var(--bs-border); }
 .secao-header .secao-titulo { font-size: 1.75rem; font-weight: 500; color: var(--bs-dark); margin: 0; line-height: 1.2; }
 .secao-header .secao-kicker { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--bs-secondary); }
-.lead { font-size: 1.2rem; font-weight: 300; line-height: 1.55; color: #343a40; margin: .2rem 0 .4rem; }
+.lead { font-size: 1.15rem; font-weight: 400; line-height: 1.5; color: #343a40; margin: .2rem 0 .4rem; }
+.st-key-card_intro_pergunta .lead { font-size: 1rem; }
 .text-muted { color: var(--bs-secondary) !important; }
 .small { font-size: .875rem; }
 
@@ -119,14 +122,24 @@ div[class*="st-key-card_"] {
 [data-testid="stTabs"] [role="tabpanel"] { padding-top: .75rem; }
 
 /* st.metric como cartão de KPI */
-[data-testid="stMetric"] { background: #fff; border-radius: var(--bs-radius); }
+[data-testid="stMetric"] { background: #fff; border-radius: .75rem; border-left: 4px solid var(--bs-pink) !important;
+                           box-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 4px 12px rgba(16, 24, 40, .05);
+                           padding: .8rem 1rem !important; }
 [data-testid="stMetricLabel"] p { color: var(--bs-secondary); font-size: .85rem; font-weight: 600;
                                   white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
 [data-testid="stMetricLabel"], [data-testid="stMetricLabel"] div { white-space: normal !important; overflow: visible !important; }
-[data-testid="stMetricValue"] { color: var(--bs-dark); font-weight: 600; }
+[data-testid="stMetricValue"] { color: var(--bs-dark); font-weight: 700; letter-spacing: -.01em; font-size: 1.85rem !important; }
+[data-testid="stMetricValue"] div, [data-testid="stMetricValue"] p { overflow: visible !important;
+                                                                       text-overflow: clip !important; font-size: inherit !important; }
+.st-key-card_filtros [data-testid="stMetricValue"] { font-size: 1.45rem !important; }
+[data-testid="stColumn"] > div > [data-testid="stVerticalBlock"] > div:has(> [data-testid="stMetric"]) { height: 100%%; }
+[data-testid="stMetric"] { height: 100%%; box-sizing: border-box; }
+.bs-card.hipotese { margin-bottom: .6rem; }
 
 /* Listas e rodapé */
-.lista-leitura li { margin-bottom: .35rem; }
+.lista-leitura { padding-left: 1.1rem; margin: 0; }
+.lista-leitura li { margin-bottom: .3rem; line-height: 1.45; }
+.lista-leitura li::marker { color: var(--bs-pink); }
 .rodape { color: var(--bs-secondary); font-size: .85rem; border-top: 1px solid var(--bs-border); padding-top: .75rem;
           margin-top: 1rem; }
 .rodape code { font-size: .8rem; }

@@ -304,10 +304,8 @@ dashboard:
     esgotamento sanitário precário (Censo 2022) apresentam maior taxa de mortalidade pós-neonatal (óbitos de 28 a 364
     dias por 1.000 nascidos vivos, triênio 2021–2023)?
   aviso: >-
-    Taxas registradas, leitura descritiva. Óbitos e nascimentos vêm do Registro Civil (cartórios), com sub-registro
-    relevante no Norte, sobretudo de óbitos infantis em municípios pequenos e ribeirinhos. Se o sub-registro for maior
-    onde o saneamento é pior, as associações ficam atenuadas ou até invertidas. Nenhum teste estatístico ou modelo é
-    executado aqui.
+    Taxas registradas, leitura descritiva: o Registro Civil tem sub-registro no Norte, que pode atenuar ou inverter as
+    associações. Nenhum teste estatístico é executado aqui.
   resultados_gold: lauda/08_resultados_gold.md   # relativo à raiz do projeto
   # Textos longos das seções (contexto, mecanismo de cada hipótese, pontos de leitura, uso de cada fonte, regras e mapa
   # de ligação). Relativo à raiz do projeto. O load_config só resolve o caminho (o pipeline não lê este arquivo); o
@@ -371,16 +369,7 @@ dashboard:
       pós-neonatal que os de serviço municipal ou privado.
   # Limitações gerais exibidas no fim da Introdução (resumo de lauda/01 e lauda/08).
   limitacoes:
-    - >-
-      Sub-registro do Registro Civil: as taxas são de óbitos e nascimentos registrados em cartório. Se o sub-registro
-      for maior onde o saneamento é pior, as associações de H1/H2 ficam atenuadas ou invertidas; um resultado nulo ou
-      negativo é inconclusivo.
-    - >-
-      Municípios pequenos: com 145 a 45.770 nascidos vivos no triênio, as taxas municipais são instáveis. Por isso as
-      comparações usam taxas agregadas (Σ óbitos ÷ Σ nascidos vivos × 1.000) e o filtro de mínimo de nascidos vivos.
-    - >-
-      Associação ecológica: o grão é o município; nada aqui liga um óbito ao domicílio da criança.
-    - >-
-      Sem covariáveis: renda, escolaridade e urbanização confundem saneamento e mortalidade e ficam fora da Gold.
-    - >-
-      H3: o SINISA 2023 não cobre 28 municípios ("Sem informação") e o grupo "Mais de um prestador" tem n = 1.
+    - Sub-registro do Registro Civil pode atenuar ou inverter H1/H2; resultado nulo é inconclusivo.
+    - Municípios pequenos têm taxas instáveis; por isso as comparações usam taxas agregadas.
+    - Associação ecológica (grão = município), sem covariáveis como renda e urbanização.
+    - "H3: 28 municípios sem informação no SINISA 2023; \"Mais de um prestador\" tem n = 1."
