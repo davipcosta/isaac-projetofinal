@@ -6,7 +6,7 @@ context: |
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
   Project brief, data sources, conventions and workflow: see CLAUDE.md (root).
   Research question and hypotheses (source of truth): lauda/01_objetivo_e_recorte.md.
-  Pipeline Bronze/Silver/Gold in Python 3.12 + DuckDB; every change must serve the
+  Pipeline Bronze/Silver/Gold in Python 3.12 + PostgreSQL; every change must serve the
   central question (sanitation x post-neonatal mortality, 144 municipalities of Para).
   Multi-agent cycle: coder implements, tester tests, reviewer audits; archive only after
   reviewer approval recorded in lauda/auditoria/AUDITORIA_<change>.md.

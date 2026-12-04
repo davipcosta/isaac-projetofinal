@@ -28,7 +28,6 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import nbformat
 import openpyxl
 import pytest
@@ -38,9 +37,10 @@ import src.gold
 import src.silver
 from src.config import Config, load_config
 from src.utils import notebooks
-from src.utils.db import fetch_all, fetch_dicts
+from src.utils.db import Connection, fetch_all, fetch_dicts
 from src.utils.run_options import RunOptions
 from tests.conftest import PROJECT_ROOT
+from tests.db_support import abrir, banco_compartilhado, estado_do_banco, usando_banco
 
 pytestmark = pytest.mark.integration
 
@@ -160,15 +160,16 @@ def _sha256_bronze() -> dict[str, str]:
 def _config_temporario(destino: Path) -> Path:
     data = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
     data["paths"]["bronze"] = str(BRONZE)
+    data["database"]["dbname"] = banco_compartilhado().dbname  # banco da fixture de módulo (sobrevive aos testes)
     path = destino / "config.yaml"
     path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return path
 
 
 def _dump(config: Config) -> dict[str, list[tuple[Any, ...]]]:
-    con = duckdb.connect(str(config.paths.warehouse), read_only=True)
+    con = abrir(config.database, read_only=True)
     try:
-        return {t: fetch_all(con, f"SELECT * FROM gold.{t} ORDER BY ALL")
+        return {t: fetch_all(con, f"SELECT * FROM gold.{t} AS t ORDER BY t")
                 for t in ("dim_municipio", "dim_tipo_prestador_agua", "fato_saneamento_mortalidade")}
     finally:
         con.close()
@@ -181,7 +182,9 @@ def real(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         pytest.skip("Bronze real não coletada (rode `make run`)")
     sha_antes = _sha256_bronze()
     destino = tmp_path_factory.mktemp("gold_real")
-    config = load_config(_config_temporario(destino))
+    caminho = _config_temporario(destino)
+    with usando_banco(yaml.safe_load(caminho.read_text(encoding="utf-8"))["database"]["dbname"]):
+        config = load_config(caminho)
     src.silver.run(config, RunOptions())
     src.gold.run(config, RunOptions())
     primeira, relatorio1 = _dump(config), json.loads(config.gold_report_file.read_text(encoding="utf-8"))
@@ -192,13 +195,13 @@ def real(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
 
 @pytest.fixture
 def con(real: dict[str, Any]):  # type: ignore[no-untyped-def]
-    connection = duckdb.connect(str(real["config"].paths.warehouse), read_only=True)
+    connection = abrir(real["config"].database, read_only=True)
     yield connection
     connection.close()
 
 
 @pytest.fixture
-def linhas(con: duckdb.DuckDBPyConnection) -> dict[str, dict[str, Any]]:
+def linhas(con: Connection) -> dict[str, dict[str, Any]]:
     return {r["cod_municipio"]: r for r in fetch_dicts(con, f"""
         SELECT f.*, m.nome_municipio FROM {FATO} f JOIN gold.dim_municipio m USING (cod_municipio)
     """)}
@@ -207,7 +210,7 @@ def linhas(con: duckdb.DuckDBPyConnection) -> dict[str, dict[str, Any]]:
 # --- Contra o oráculo da Bronze -----------------------------------------------------------------------------------
 
 
-def test_agregacao_gold__conservacao_de_totais__bronze_real(con: duckdb.DuckDBPyConnection,
+def test_agregacao_gold__conservacao_de_totais__bronze_real(con: Connection,
                                                            oraculo: dict[str, Any]) -> None:
     gold = fetch_all(con, f"SELECT SUM(obitos_pos_neonatal), SUM(obitos_neonatal_precoce), SUM(nascidos_vivos) "
                           f"FROM {FATO}")[0]
@@ -288,7 +291,7 @@ def test_agregacao_gold__contagem_por_grupo(real: dict[str, Any], oraculo: dict[
     assert dict(contagem_oraculo) == {1: 51, 2: 46, 3: 18, 4: 1, 5: 28}
 
 
-def test_agregacao_gold__uma_linha_por_municipio__bronze_real(con: duckdb.DuckDBPyConnection,
+def test_agregacao_gold__uma_linha_por_municipio__bronze_real(con: Connection,
                                                              oraculo: dict[str, Any]) -> None:
     dim = dict(fetch_all(con, "SELECT cod_municipio, nome_municipio FROM gold.dim_municipio"))
     fato = [r[0] for r in fetch_all(con, f"SELECT cod_municipio FROM {FATO}")]
@@ -319,7 +322,7 @@ def test_agregacao_gold__reconstrucao_idempotente__bronze_real(real: dict[str, A
     assert _dump(real["config"]) == real["primeira"]
     assert relatorio1 == relatorio2
     assert _sha256_bronze() == real["sha_antes"]
-    assert str(real["config"].paths.warehouse).startswith(str(real["destino"]))
+    assert real["config"].database.dbname != load_config(PROJECT_ROOT / "config.yaml").database.dbname
 
 
 def test_bronze_do_repositorio_sem_alteracoes_no_git(real: dict[str, Any]) -> None:
@@ -449,12 +452,12 @@ def test_belem_e_cruzamento_de_quartis_da_lauda_08(linhas: dict[str, dict[str, A
     assert f"só {q1} municípios estão no Q1 dos dois e {q4} no Q4 dos dois" in texto
 
 
-def test_tabela_h3_da_lauda_08_bate_com_o_banco(con: duckdb.DuckDBPyConnection) -> None:
+def test_tabela_h3_da_lauda_08_bate_com_o_banco(con: Connection) -> None:
     texto = LAUDA_08.read_text(encoding="utf-8")
     grupos = fetch_dicts(con, f"""
         SELECT d.id_tipo_prestador, d.descricao, COUNT(*) AS n, SUM(f.nascidos_vivos) AS nv,
-               SUM(f.obitos_pos_neonatal) AS pos, LIST(CAST(f.pct_dom_sem_rede_agua AS DOUBLE)) AS pcts
-        FROM {FATO} f JOIN gold.dim_tipo_prestador_agua d USING (id_tipo_prestador) GROUP BY ALL ORDER BY 1
+               SUM(f.obitos_pos_neonatal) AS pos, array_agg(CAST(f.pct_dom_sem_rede_agua AS DOUBLE PRECISION)) AS pcts
+        FROM {FATO} f JOIN gold.dim_tipo_prestador_agua d USING (id_tipo_prestador) GROUP BY 1 ORDER BY 1
     """)
 
     for g in grupos:
@@ -476,7 +479,7 @@ def test_tabela_1_e_breu_branco_da_lauda_08(linhas: dict[str, dict[str, Any]]) -
     assert sum(r["obitos_pos_neonatal"] < 5 for r in rs) == 85 and "85 municípios têm menos de 5" in texto
 
 
-def test_numeros_das_decisoes_34_a_45_batem_com_o_banco(con: duckdb.DuckDBPyConnection,
+def test_numeros_das_decisoes_34_a_45_batem_com_o_banco(con: Connection,
                                                        linhas: dict[str, dict[str, Any]],
                                                        oraculo: dict[str, Any]) -> None:
     texto = LAUDA_09.read_text(encoding="utf-8")
@@ -541,9 +544,10 @@ def test_agregacao_gold__execucao_sem_erro__copia_do_notebook(real: dict[str, An
     copia = destino / original.name
     shutil.copy(original, copia)
     bytes_original = original.read_bytes()
-    banco_antes = hashlib.sha256(real["config"].paths.warehouse.read_bytes()).hexdigest()
+    banco_antes = estado_do_banco(real["config"].database)
 
-    notebooks.execute_notebook(copia, timeout=600, cwd=destino)
+    with usando_banco(real["config"].database.dbname):  # o kernel herda o ambiente: lê o banco da config temporária
+        notebooks.execute_notebook(copia, timeout=600, cwd=destino)
 
     nb = nbformat.read(copia, as_version=4)
     celulas = [c for c in nb.cells if c.cell_type == "code"]
@@ -558,7 +562,7 @@ def test_agregacao_gold__execucao_sem_erro__copia_do_notebook(real: dict[str, An
         assert termo in texto, termo
     assert original.read_bytes() == bytes_original
     # o notebook só lê: o banco não muda
-    assert hashlib.sha256(real["config"].paths.warehouse.read_bytes()).hexdigest() == banco_antes
+    assert estado_do_banco(real["config"].database) == banco_antes
 
 
 def test_tabela_2_do_notebook_usa_q4_menos_q1_exato(linhas: dict[str, dict[str, Any]]) -> None:

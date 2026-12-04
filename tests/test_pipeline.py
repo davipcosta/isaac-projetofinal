@@ -122,14 +122,14 @@ def test_chave_obrigatoria_ausente_via_pipeline(
     calls: Calls,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    del base_config["paths"]["warehouse"]
+    del base_config["database"]["maintenance_dbname"]
     config_file = write_config(base_config)
 
     code = pipeline.main(["--config", str(config_file)])
 
     assert code != 0
     assert calls == []
-    assert "'paths.warehouse'" in capsys.readouterr().err
+    assert "'database.maintenance_dbname'" in capsys.readouterr().err
 
 
 def test_config_inexistente_via_pipeline(tmp_path: Path, calls: Calls) -> None:
@@ -418,12 +418,12 @@ def test_execucao_pipeline__camada_invalida__subprocesso_codigo_2(config_file: P
 def test_execucao_pipeline__chave_obrigatoria_ausente__subprocesso(
     write_config: Callable[[dict[str, Any]], Path], base_config: dict[str, Any], tmp_path: Path
 ) -> None:
-    del base_config["paths"]["warehouse"]
+    del base_config["database"]["maintenance_dbname"]
 
     result = _run_module("--config", str(write_config(base_config)))
 
     assert result.returncode == 1
-    assert "'paths.warehouse'" in result.stderr
+    assert "'database.maintenance_dbname'" in result.stderr
     assert "Camada" not in result.stderr  # nenhuma camada começou
     assert "Traceback" not in result.stderr
     assert not (tmp_path / "data").exists()

@@ -21,7 +21,6 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
 
 import src.gold
@@ -30,7 +29,7 @@ from src.config import Config, ConfigError, load_config
 from src.gold import quality
 from src.gold.load import GoldDataError, GoldInputError
 from src.gold.quality import GoldCheck, GoldContext, GoldQualityError
-from src.utils.db import execute
+from src.utils.db import Connection, DatabaseError, database_exists, drop_database, execute
 from src.utils.run_options import RunOptions
 from tests.conftest import PROJECT_ROOT
 from tests.gold_support import (
@@ -54,6 +53,7 @@ from tests.gold_support import (
     gold_config,
     query,
 )
+from tests.db_support import abrir, banco_do_teste, catalogo
 
 GRUPO_COSANPA, GRUPO_MUNICIPAL, GRUPO_PRIVADA, GRUPO_MAIS_DE_UM, GRUPO_SEM_INFO = 1, 2, 3, 4, 5
 GRUPOS_ESPERADOS = [
@@ -82,7 +82,7 @@ def gold_env(base_config: dict[str, Any], write_config: Callable[[dict[str, Any]
 
     def _make(muns: Sequence[Mun], *, esperados: int | None = None, **gold: Any) -> Config:
         config = gold_config(base_config, write_config, esperados if esperados is not None else len(muns), **gold)
-        build_silver(config.paths.warehouse, muns)
+        build_silver(config.database, muns)
         return config
 
     return _make
@@ -97,7 +97,7 @@ def _report(config: Config) -> dict[str, Any]:
 
 
 def _gold_exists(config: Config) -> bool:
-    return query(config.paths.warehouse, "SELECT COUNT(*) FROM duckdb_schemas() WHERE schema_name = 'gold'")[0][0] == 1
+    return query(config.database, catalogo("SELECT COUNT(*) FROM {esquemas} WHERE schema_name = 'gold'"))[0][0] == 1
 
 
 def _mini() -> list[Mun]:
@@ -119,7 +119,7 @@ def test_agregacao_gold__percentual_de_agua(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A", agua={AGUA_REDE: 700, AGUA_POCO: 200, AGUA_RIO: 100})])
     _run(config)
 
-    assert fato(config.paths.warehouse)[cod(1)]["pct_dom_sem_rede_agua"] == Decimal("30.00")
+    assert fato(config.database)[cod(1)]["pct_dom_sem_rede_agua"] == Decimal("30.00")
 
 
 def test_agregacao_gold__percentual_de_esgoto(gold_env: Factory) -> None:
@@ -127,7 +127,7 @@ def test_agregacao_gold__percentual_de_esgoto(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A", esgoto=esgoto)])
     _run(config)
 
-    assert fato(config.paths.warehouse)[cod(1)]["pct_dom_esgoto_precario"] == Decimal("31.00")
+    assert fato(config.database)[cod(1)]["pct_dom_esgoto_precario"] == Decimal("31.00")
 
 
 def test_esgoto_precario_soma_os_cinco_tipos_e_nenhum_outro(gold_env: Factory) -> None:
@@ -136,7 +136,7 @@ def test_esgoto_precario_soma_os_cinco_tipos_e_nenhum_outro(gold_env: Factory) -
     config = gold_env([Mun(cod(1), "A", esgoto=esgoto)])
     _run(config)
 
-    assert fato(config.paths.warehouse)[cod(1)]["pct_dom_esgoto_precario"] == Decimal("5.00")
+    assert fato(config.database)[cod(1)]["pct_dom_esgoto_precario"] == Decimal("5.00")
 
 
 @pytest.mark.parametrize(("agua", "esperado"), [
@@ -151,7 +151,7 @@ def test_percentual_de_agua_bordas_e_arredondamento(gold_env: Factory, agua: dic
     config = gold_env([Mun(cod(1), "A", agua=agua)])
     _run(config)
 
-    assert fato(config.paths.warehouse)[cod(1)]["pct_dom_sem_rede_agua"] == esperado
+    assert fato(config.database)[cod(1)]["pct_dom_sem_rede_agua"] == esperado
 
 
 def test_percentual_de_esgoto_zero_e_cem(gold_env: Factory) -> None:
@@ -159,7 +159,7 @@ def test_percentual_de_esgoto_zero_e_cem(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A", esgoto={ESG_REDE: 10, ESG_FOSSA_SEPTICA: 5, **{t: 0 for t in ESGOTO_PRECARIOS}}),
                        Mun(cod(2), "B", esgoto={ESG_RIO: 3, ESG_OUTRA: 2, ESG_REDE: 0, ESG_FOSSA_SEPTICA: 0})])
     _run(config)
-    linhas = fato(config.paths.warehouse)
+    linhas = fato(config.database)
 
     assert linhas[cod(1)]["pct_dom_esgoto_precario"] == Decimal("0.00")
     assert linhas[cod(2)]["pct_dom_esgoto_precario"] == Decimal("100.00")
@@ -173,7 +173,7 @@ def test_percentual_zero_sem_linhas_das_categorias_contadas(gold_env: Factory, t
     _run(config)
 
     coluna = "pct_dom_sem_rede_agua" if tabela == "agua" else "pct_dom_esgoto_precario"
-    assert fato(config.paths.warehouse)[cod(1)][coluna] == Decimal("0.00")
+    assert fato(config.database)[cod(1)][coluna] == Decimal("0.00")
 
 
 @pytest.mark.parametrize("tabela", ["agua", "esgoto"])
@@ -202,7 +202,7 @@ def test_municipio_ausente_do_censo_interrompe(gold_env: Factory) -> None:
 def test_agregacao_gold__taxa_pos_neonatal(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A", nv=(800, 800, 800), pos=(1, 2, 3), precoce=(0, 0, 0))])
     _run(config)
-    linha = fato(config.paths.warehouse)[cod(1)]
+    linha = fato(config.database)[cod(1)]
 
     assert (linha["obitos_pos_neonatal"], linha["nascidos_vivos"]) == (6, 2400)
     assert linha["tx_mort_pos_neonatal"] == Decimal("2.50")
@@ -212,7 +212,7 @@ def test_agregacao_gold__taxa_pos_neonatal(gold_env: Factory) -> None:
 def test_agregacao_gold__arredondamento_de_taxa_nao_exata(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A", nv=(1, 1, 1), pos=(1, 0, 0), precoce=(1, 1, 0))])
     _run(config)
-    linha = fato(config.paths.warehouse)[cod(1)]
+    linha = fato(config.database)[cod(1)]
 
     assert linha["tx_mort_pos_neonatal"] == Decimal("333.33")
     assert linha["tx_mort_neonatal_precoce"] == Decimal("666.67")  # 2/3 × 1.000: arredonda para cima
@@ -222,7 +222,7 @@ def test_taxa_com_meio_exato_arredonda_para_longe_do_zero(gold_env: Factory) -> 
     # 1 óbito / 8.000 NV × 1.000 = 0,125 exato (representável em binário) → 0,13; truncar daria 0,12
     config = gold_env([Mun(cod(1), "A", nv=(8000, 0, 0), pos=(1, 0, 0), precoce=(0, 0, 3))])
     _run(config)
-    linha = fato(config.paths.warehouse)[cod(1)]
+    linha = fato(config.database)[cod(1)]
 
     assert linha["tx_mort_pos_neonatal"] == Decimal("0.13")
     assert linha["tx_mort_neonatal_precoce"] == Decimal("0.38")  # 0,375 → 0,38
@@ -235,7 +235,7 @@ def test_agregacao_gold__sem_nascidos_vivos(gold_env: Factory) -> None:
         Mun(cod(3), "Sem linhas de NV", nv=None, pos=(0, 0, 0), precoce=(0, 0, 0)),
     ])
     _run(config)
-    linhas = fato(config.paths.warehouse)
+    linhas = fato(config.database)
 
     for codigo, pos, precoce in ((cod(2), 3, 4), (cod(3), 0, 0)):
         assert linhas[codigo]["tx_mort_pos_neonatal"] is None
@@ -252,7 +252,7 @@ def test_agregacao_gold__sem_nascidos_vivos(gold_env: Factory) -> None:
 def test_municipio_sem_linhas_de_obito_tem_contagens_zero(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A"), Mun(cod(2), "Sem óbitos", precoce=None, tardio=None, pos=None)])
     _run(config)
-    linha = fato(config.paths.warehouse)[cod(2)]
+    linha = fato(config.database)[cod(2)]
 
     assert (linha["obitos_pos_neonatal"], linha["obitos_neonatal_precoce"]) == (0, 0)
     assert linha["tx_mort_pos_neonatal"] == Decimal("0.00")
@@ -263,7 +263,7 @@ def test_agregacao_gold__conservacao_de_totais(gold_env: Factory) -> None:
                 tardio=(7, 7, 7), pos=(i % 4, 0, i % 5)) for i in range(1, 9)]
     config = gold_env(muns)
     _run(config)
-    linhas = fato(config.paths.warehouse)
+    linhas = fato(config.database)
 
     assert sum(r["nascidos_vivos"] for r in linhas.values()) == sum(sum(m.nv) for m in muns)  # type: ignore[arg-type]
     assert sum(r["obitos_pos_neonatal"] for r in linhas.values()) == sum(sum(m.pos) for m in muns)  # type: ignore[arg-type]
@@ -282,7 +282,7 @@ def test_agregacao_gold__conservacao_de_totais(gold_env: Factory) -> None:
 def test_taxa_que_estoura_decimal_7_2_interrompe_sem_gravar(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A", nv=(1, 0, 0), pos=(100, 0, 0))])  # 100.000 por mil > 99.999,99
 
-    with pytest.raises(duckdb.Error):
+    with pytest.raises(DatabaseError):
         _run(config)
     assert not _gold_exists(config)
 
@@ -294,13 +294,13 @@ def test_dimensao_de_grupos_com_ids_fixos(gold_env: Factory) -> None:
     config = gold_env(_mini())
     _run(config)
 
-    assert query(config.paths.warehouse, "SELECT * FROM gold.dim_tipo_prestador_agua ORDER BY 1") == GRUPOS_ESPERADOS
+    assert query(config.database, "SELECT * FROM gold.dim_tipo_prestador_agua ORDER BY 1") == GRUPOS_ESPERADOS
 
 
 def test_grupos_de_cada_regra(gold_env: Factory) -> None:
     config = gold_env(_mini())
     _run(config)
-    grupos = {c: r["id_tipo_prestador"] for c, r in fato(config.paths.warehouse).items()}
+    grupos = {c: r["id_tipo_prestador"] for c, r in fato(config.database).items()}
 
     assert grupos == {cod(1): GRUPO_COSANPA, cod(2): GRUPO_MUNICIPAL, cod(3): GRUPO_MUNICIPAL,
                       cod(4): GRUPO_PRIVADA, cod(5): GRUPO_MAIS_DE_UM, cod(6): GRUPO_SEM_INFO}
@@ -310,7 +310,7 @@ def test_agregacao_gold__municipio_sem_sinisa(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A"), Mun(cod(2), "Sem SINISA", prestadores=())])
     _run(config)
 
-    assert query(config.paths.warehouse, f"""
+    assert query(config.database, f"""
         SELECT d.descricao FROM gold.fato_saneamento_mortalidade f JOIN gold.dim_tipo_prestador_agua d
         USING (id_tipo_prestador) WHERE f.cod_municipio = '{cod(2)}'
     """) == [("Sem informação no SINISA 2023",)]
@@ -321,7 +321,7 @@ def test_agregacao_gold__municipio_com_dois_prestadores(gold_env: Factory) -> No
                        Mun(cod(3), "Três", prestadores=(PREFEITURA, PRIVADA, COSANPA))])
     _run(config)
 
-    assert query(config.paths.warehouse, """
+    assert query(config.database, """
         SELECT f.cod_municipio, d.descricao FROM gold.fato_saneamento_mortalidade f
         JOIN gold.dim_tipo_prestador_agua d USING (id_tipo_prestador) ORDER BY 1
     """) == [(cod(1), "Companhia estadual (COSANPA)"), (cod(2), "Mais de um prestador"),
@@ -333,7 +333,7 @@ def test_dois_prestadores_da_mesma_natureza_sao_mais_de_um(gold_env: Factory) ->
     outra_privada = ("Saneamento Norte Ltda.", "SN", "Empresa privada")
     config = gold_env([Mun(cod(1), "A", prestadores=(PRIVADA, outra_privada)), Mun(cod(2), "B", prestadores=(PRIVADA,))])
     _run(config)
-    linhas = fato(config.paths.warehouse)
+    linhas = fato(config.database)
 
     assert (linhas[cod(1)]["id_tipo_prestador"], linhas[cod(2)]["id_tipo_prestador"]) == (GRUPO_MAIS_DE_UM, GRUPO_PRIVADA)
 
@@ -344,7 +344,7 @@ def test_dois_prestadores_com_natureza_nao_mapeada_nao_interrompe(gold_env: Fact
     config = gold_env([Mun(cod(1), "A", prestadores=(consorcio, COSANPA))])
     _run(config)
 
-    assert fato(config.paths.warehouse)[cod(1)]["id_tipo_prestador"] == GRUPO_MAIS_DE_UM
+    assert fato(config.database)[cod(1)]["id_tipo_prestador"] == GRUPO_MAIS_DE_UM
 
 
 def test_agregacao_gold__natureza_juridica_nao_mapeada(gold_env: Factory) -> None:
@@ -362,9 +362,9 @@ def test_agregacao_gold__natureza_juridica_nao_mapeada__erro_nomeia_municipio_e_
 ) -> None:
     config = gold_env([Mun(cod(1), "A"), Mun(cod(2), "B")])
     _run(config)
-    antes, relatorio_antes = dump_gold(config.paths.warehouse), config.gold_report_file.read_bytes()
+    antes, relatorio_antes = dump_gold(config.database), config.gold_report_file.read_bytes()
     consorcio = ("Consórcio Intermunicipal", "CI", "Consórcio público")
-    build_silver(config.paths.warehouse, [Mun(cod(1), "A"), Mun(cod(2), "Município do Consórcio",
+    build_silver(config.database, [Mun(cod(1), "A"), Mun(cod(2), "Município do Consórcio",
                                                               prestadores=(consorcio,))])
 
     with pytest.raises(GoldDataError) as erro:
@@ -374,7 +374,7 @@ def test_agregacao_gold__natureza_juridica_nao_mapeada__erro_nomeia_municipio_e_
     assert f"{cod(2)} Município do Consórcio" in mensagem
     assert "natureza 'Consórcio público'" in mensagem
     assert cod(1) not in mensagem
-    assert dump_gold(config.paths.warehouse) == antes            # nada alterado
+    assert dump_gold(config.database) == antes            # nada alterado
     assert config.gold_report_file.read_bytes() == relatorio_antes
 
 
@@ -388,9 +388,9 @@ def test_natureza_com_caixa_diferente_nao_e_mapeada(gold_env: Factory) -> None:
 def test_agregacao_gold__sociedade_de_economia_mista_que_nao_e_a_cosanpa(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A"), Mun(cod(2), "B")])
     _run(config)
-    antes = dump_gold(config.paths.warehouse)
+    antes = dump_gold(config.database)
     outra = ("Companhia de Águas do Amazonas", "COSAMA", "Sociedade de economia mista")
-    build_silver(config.paths.warehouse, [Mun(cod(1), "A"), Mun(cod(2), "B", prestadores=(outra,))])
+    build_silver(config.database, [Mun(cod(1), "A"), Mun(cod(2), "B", prestadores=(outra,))])
 
     with pytest.raises(GoldQualityError, match="sigla_exigida_por_natureza") as erro:
         _run(config)
@@ -403,7 +403,7 @@ def test_agregacao_gold__sociedade_de_economia_mista_que_nao_e_a_cosanpa(gold_en
     assert relatorio["bloqueantes_que_falharam"] == ["sigla_exigida_por_natureza"]
     sigla = next(v for v in relatorio["validacoes"] if v["nome"] == "sigla_exigida_por_natureza")["detalhe"]
     assert [v["nome"] for v in sigla["violacoes"]] == ["Companhia de Águas do Amazonas"]
-    assert dump_gold(config.paths.warehouse) == antes             # rollback: esquema anterior intacto
+    assert dump_gold(config.database) == antes             # rollback: esquema anterior intacto
 
 
 @pytest.mark.parametrize("sigla", [None, "cosanpa", "COSANPA ", "Cosanpa"])
@@ -418,7 +418,7 @@ def test_sociedade_de_economia_mista_com_sigla_ausente_ou_diferente_falha(gold_e
 
 def test_sociedade_de_economia_mista_sem_municipio_tambem_e_conferida(gold_env: Factory) -> None:
     config = gold_env([Mun(cod(1), "A")])
-    con = duckdb.connect(str(config.paths.warehouse))
+    con = abrir(config.database)
     con.execute("INSERT INTO silver.prestador_agua VALUES (99, 'Outra Mista', 'OM', "
                 "(SELECT id_natureza FROM silver.natureza_juridica WHERE descricao = 'Sociedade de economia mista'), "
                 "NULL)")
@@ -455,8 +455,8 @@ def test_agregacao_gold__uma_linha_por_municipio(gold_env: Factory) -> None:
     config = gold_env(_mini())
     _run(config)
 
-    linhas = query(config.paths.warehouse, "SELECT cod_municipio FROM gold.fato_saneamento_mortalidade ORDER BY 1")
-    dim = query(config.paths.warehouse, "SELECT cod_municipio, nome_municipio FROM gold.dim_municipio ORDER BY 1")
+    linhas = query(config.database, "SELECT cod_municipio FROM gold.fato_saneamento_mortalidade ORDER BY 1")
+    dim = query(config.database, "SELECT cod_municipio, nome_municipio FROM gold.dim_municipio ORDER BY 1")
     assert [r[0] for r in linhas] == [m.cod for m in _mini()]
     assert dim == [(m.cod, m.nome) for m in _mini()]  # nomes com acento preservados
 
@@ -514,9 +514,9 @@ def test_agregacao_gold__quartis_balanceados_e_deterministicos(gold_env: Factory
     muns, agua, esg, _ = _cenario_144()
     config = gold_env(muns)
     _run(config)
-    primeira = fato(config.paths.warehouse)
+    primeira = fato(config.database)
     _run(config)
-    segunda = fato(config.paths.warehouse)
+    segunda = fato(config.database)
 
     for coluna_pct, coluna_q in (("pct_dom_sem_rede_agua", "quartil_sem_rede_agua"),
                                  ("pct_dom_esgoto_precario", "quartil_esgoto_precario")):
@@ -546,7 +546,7 @@ def test_quartil_usa_o_valor_exato_e_nao_o_arredondado__caso_vigia_cumaru(
     valores, par = (agua if exposicao == "agua" else esg), pares[exposicao]
     config = gold_env(muns)
     _run(config)
-    linhas = fato(config.paths.warehouse)
+    linhas = fato(config.database)
     vigia, cumaru = linhas[par["vigia"]], linhas[par["cumaru"]]
 
     assert vigia[pct] == cumaru[pct] == arredondado
@@ -561,7 +561,7 @@ def test_empate_exato_desempata_pelo_codigo(gold_env: Factory) -> None:
     muns, agua, esg, _ = _cenario_144()
     config = gold_env(muns)
     _run(config)
-    linhas = fato(config.paths.warehouse)
+    linhas = fato(config.database)
 
     for valores, coluna, fronteira in ((agua, "quartil_sem_rede_agua", (1, 2)),
                                        (esg, "quartil_esgoto_precario", (3, 4))):
@@ -576,7 +576,7 @@ def test_quartis_com_numero_de_municipios_nao_multiplo_de_4(gold_env: Factory) -
     config = gold_env(muns)
     _run(config)
 
-    quartis = [r["quartil_sem_rede_agua"] for r in fato(config.paths.warehouse).values()]
+    quartis = [r["quartil_sem_rede_agua"] for r in fato(config.database).values()]
     assert quartis == [1, 1, 2, 2, 3, 4]  # NTILE(4) em 6: 2, 2, 1, 1
     assert _report(config)["status"] == "ok"
 
@@ -599,7 +599,7 @@ def test_n_quantis_diferente_do_ddl_via_pipeline_nao_cria_banco(
     base_config["gold"]["n_quantis"] = 5
 
     assert pipeline.main(["--camadas", "gold", "--config", str(write_config(base_config))]) == 1
-    assert not (tmp_path / "data" / "warehouse.duckdb").exists()
+    assert not database_exists(banco_do_teste())
 
 
 @pytest.mark.parametrize(("indice", "novo_id"), [(4, 6), (0, 99)])
@@ -642,18 +642,18 @@ def test_limites_do_config_espelham_os_checks_do_ddl_da_gold() -> None:
 
 
 def _dump_silver(config: Config) -> dict[str, list[tuple[Any, ...]]]:
-    tabelas = [r[0] for r in query(config.paths.warehouse,
-                                   "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'silver' ORDER BY 1")]
-    return {t: query(config.paths.warehouse, f"SELECT * FROM silver.{t} ORDER BY ALL") for t in tabelas}
+    tabelas = [r[0] for r in query(config.database,
+                                   catalogo("SELECT table_name FROM {tabelas} WHERE schema_name = 'silver' ORDER BY 1"))]
+    return {t: query(config.database, f"SELECT * FROM silver.{t} AS t ORDER BY t") for t in tabelas}
 
 
 def test_agregacao_gold__reconstrucao_idempotente(gold_env: Factory) -> None:
     config = gold_env(_mini())
     silver_antes = _dump_silver(config)
     _run(config)
-    primeira, relatorio1 = dump_gold(config.paths.warehouse), _report(config)
+    primeira, relatorio1 = dump_gold(config.database), _report(config)
     _run(config)
-    segunda, relatorio2 = dump_gold(config.paths.warehouse), _report(config)
+    segunda, relatorio2 = dump_gold(config.database), _report(config)
 
     assert primeira == segunda
     assert {t: len(v) for t, v in segunda.items()} == {"dim_municipio": 6, "dim_tipo_prestador_agua": 5,
@@ -709,19 +709,19 @@ def test_pipeline_de_ponta_a_ponta_com_a_bronze_sintetica(silver_config_file: Pa
     assert pipeline.main(["--config", str(silver_config_file)]) == 0
     config = load_config(silver_config_file)
 
-    assert query(config.paths.warehouse, """
+    assert query(config.database, """
         SELECT m.nome_municipio, d.descricao FROM gold.fato_saneamento_mortalidade f
         JOIN gold.dim_municipio m USING (cod_municipio) JOIN gold.dim_tipo_prestador_agua d USING (id_tipo_prestador)
         ORDER BY 1
     """) == [("Abaetetuba", "Companhia estadual (COSANPA)"), ("Breu Branco", "Mais de um prestador"),
              ("Marabá", "Sem informação no SINISA 2023")]
-    silver = query(config.paths.warehouse, """
+    silver = query(config.database, """
         SELECT SUM(o.obitos) FILTER (WHERE f.componente = 'pos_neonatal'),
                SUM(o.obitos) FILTER (WHERE f.componente = 'neonatal_precoce'),
                (SELECT SUM(nascidos_vivos) FROM silver.nascido_vivo)
         FROM silver.obito_infantil o JOIN silver.faixa_idade_obito f USING (cod_faixa)
     """)[0]
-    gold = query(config.paths.warehouse, "SELECT SUM(obitos_pos_neonatal), SUM(obitos_neonatal_precoce), "
+    gold = query(config.database, "SELECT SUM(obitos_pos_neonatal), SUM(obitos_neonatal_precoce), "
                                          "SUM(nascidos_vivos) FROM gold.fato_saneamento_mortalidade")[0]
     assert gold == silver
 
@@ -731,8 +731,8 @@ def test_validacao_que_falha_desfaz_tudo_e_mantem_o_esquema_anterior(
 ) -> None:
     config = gold_env(_mini())
     _run(config)
-    antes = dump_gold(config.paths.warehouse)
-    build_silver(config.paths.warehouse, [Mun(m.cod, m.nome + " novo", nv=(5, 5, 5), prestadores=())
+    antes = dump_gold(config.database)
+    build_silver(config.database, [Mun(m.cod, m.nome + " novo", nv=(5, 5, 5), prestadores=())
                                           for m in _mini()])
     falha = GoldCheck("validacao_forcada", "sempre falha", lambda con, ctx: (False, {"resumo": "motivo X"}))
     monkeypatch.setattr(quality, "CHECKS", (*quality.CHECKS, falha))
@@ -740,7 +740,7 @@ def test_validacao_que_falha_desfaz_tudo_e_mantem_o_esquema_anterior(
     with pytest.raises(GoldQualityError, match=r"validacao_forcada \(motivo X\)"):
         _run(config)
 
-    assert dump_gold(config.paths.warehouse) == antes
+    assert dump_gold(config.database) == antes
     relatorio = _report(config)
     assert relatorio["status"] == "falhou" and relatorio["bloqueantes_que_falharam"] == ["validacao_forcada"]
     assert relatorio["esquema_gravado"] is False
@@ -762,46 +762,46 @@ def test_municipios_esperados_diferente_falha_e_nomeia_as_validacoes(gold_env: F
 def test_excecao_no_meio_da_carga_desfaz_a_transacao(gold_env: Factory, monkeypatch: pytest.MonkeyPatch) -> None:
     config = gold_env(_mini())
     _run(config)
-    antes, relatorio_antes = dump_gold(config.paths.warehouse), config.gold_report_file.read_bytes()
-    build_silver(config.paths.warehouse, [Mun(m.cod, m.nome, nv=(9, 9, 9)) for m in _mini()])
+    antes, relatorio_antes = dump_gold(config.database), config.gold_report_file.read_bytes()
+    build_silver(config.database, [Mun(m.cod, m.nome, nv=(9, 9, 9)) for m in _mini()])
 
-    def explode(con: duckdb.DuckDBPyConnection, context: GoldContext) -> list[Any]:
+    def explode(con: Connection, context: GoldContext) -> list[Any]:
         raise RuntimeError("falha simulada depois da carga")
 
     monkeypatch.setattr(src.gold, "run_checks", explode)
     with pytest.raises(RuntimeError, match="falha simulada"):
         _run(config)
 
-    assert dump_gold(config.paths.warehouse) == antes
+    assert dump_gold(config.database) == antes
     assert config.gold_report_file.read_bytes() == relatorio_antes
 
 
 def test_contagem_de_insercao_divergente_levanta_gold_load_error() -> None:
     from src.gold.load import GoldLoadError, _insert, apply_schema
 
-    con = duckdb.connect()
+    con = abrir()
     try:
         apply_schema(con)
         with pytest.raises(GoldLoadError, match=r"gold\.dim_municipio: 1 linhas gravadas, 2 esperadas"):
-            _insert(con, "dim_municipio", 2, "INSERT INTO gold.dim_municipio VALUES ('1500107', 'Abaetetuba')")
+            _insert(con, "dim_municipio", 2, "INSERT INTO gold.dim_municipio VALUES ('1500107', 'Abaetetuba', '{}')")
     finally:
         con.close()
 
 
 def test_gold_sem_banco_falha_com_mensagem_clara(gold_env: Factory) -> None:
     config = gold_env(_mini())
-    config.paths.warehouse.unlink()
+    drop_database(config.database)
 
     with pytest.raises(GoldInputError, match="execute a camada silver antes da gold"):
         _run(config)
-    assert not config.paths.warehouse.exists()
+    assert not database_exists(config.database)
 
 
 @pytest.mark.parametrize("tabela", ["nascido_vivo", "municipio_prestador_agua", "obito_infantil",
                                     "censo_domicilio_esgoto"])
 def test_silver_incompleta_falha_nomeando_a_tabela(gold_env: Factory, tabela: str) -> None:
     config = gold_env(_mini())
-    con = duckdb.connect(str(config.paths.warehouse))
+    con = abrir(config.database)
     execute(con, f"DROP TABLE silver.{tabela} CASCADE")
     con.close()
 
@@ -813,8 +813,8 @@ def test_silver_incompleta_falha_nomeando_a_tabela(gold_env: Factory, tabela: st
 @pytest.mark.parametrize("componente", ["pos_neonatal", "neonatal_precoce"])
 def test_componente_ausente_na_silver_interrompe(gold_env: Factory, componente: str) -> None:
     config = gold_env(_mini())
-    con = duckdb.connect(str(config.paths.warehouse))
-    faixa = con.execute("SELECT cod_faixa FROM silver.faixa_idade_obito WHERE componente = ?", [componente]).fetchone()
+    con = abrir(config.database)
+    faixa = con.execute("SELECT cod_faixa FROM silver.faixa_idade_obito WHERE componente = %s", [componente]).fetchone()
     execute(con, f"DELETE FROM silver.obito_infantil WHERE cod_faixa = {faixa[0]}")  # type: ignore[index]
     execute(con, f"DELETE FROM silver.faixa_idade_obito WHERE cod_faixa = {faixa[0]}")  # type: ignore[index]
     con.close()
@@ -829,7 +829,7 @@ def test_componente_ausente_na_silver_interrompe(gold_env: Factory, componente: 
 def _checks_apos(config: Config, sql: str, *, sem_restricoes: bool = False, esperados: int | None = None) -> dict[str, str]:
     """Roda a Gold, altera o banco com `sql` e devolve o status de cada validação."""
     _run(config)
-    con = duckdb.connect(str(config.paths.warehouse))
+    con = abrir(config.database)
     try:
         if sem_restricoes:  # cópia do fato sem PK/FK/CHECK, para simular o que as restrições impediriam
             execute(con, """

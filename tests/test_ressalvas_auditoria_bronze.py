@@ -49,7 +49,7 @@ def test_r2_bronze_com_text_unset_no_gitattributes() -> None:
 
 
 def test_r2_regra_nao_vaza_para_fora_da_bronze() -> None:
-    fora = ["src/pipeline.py", "config.yaml", "data/warehouse.duckdb", "tests/fixtures/bronze/sidra_bom_acentos_crlf.json"]
+    fora = ["src/pipeline.py", "config.yaml", "data/reports/gold_qualidade.json", "tests/fixtures/bronze/sidra_bom_acentos_crlf.json"]
 
     attrs = _check_attr(*fora)
 

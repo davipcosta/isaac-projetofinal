@@ -131,7 +131,7 @@ Como a rede fica de fora:
 | Requisito / cenário da spec | Testes |
 |---|---|
 | **Expansão por ano** | `test_bronze_config.py`: `test_ingestao_bronze__expansao_por_ano`, `test_ingestao_bronze__expansao_por_ano__config_real`, `test_plano_ordenado_imutavel_e_deterministico` |
-| **Conjunto completo de fontes** (10 arquivos) | `test_bronze_config.py`: `test_ingestao_bronze__conjunto_completo_de_fontes`, `test_config_do_repositorio_declara_as_6_fontes`; `test_bronze_real.py`: `test_bronze_real__exatamente_os_10_arquivos_do_plano` (integration) |
+| **Conjunto completo de fontes** (11 arquivos desde a change `dashboard-streamlit`; eram 10) | `test_bronze_config.py`: `test_ingestao_bronze__conjunto_completo_de_fontes`, `test_config_do_repositorio_declara_as_7_fontes`; `test_bronze_malha.py`: `test_ingestao_bronze__conjunto_completo_de_fontes__11_arquivos_com_a_malha`; `test_bronze_real.py`: `test_bronze_real__exatamente_os_11_arquivos_do_plano` (integration) |
 | **Integridade do arquivo gravado** | `test_http_files_checks.py`: `test_ingestao_bronze__integridade_do_arquivo_gravado`; `test_bronze_collect.py`: `test_primeira_coleta_grava_bytes_e_manifesto`; `test_bronze_edge_cases.py`: `test_ingestao_bronze__integridade_do_arquivo_gravado__via_coleta_bytes_arbitrarios` (BOM/CRLF/acentos chegam ao disco intactos); `test_bronze_real.py`: `test_bronze_real__manifesto_confere_com_os_arquivos` (integration: sha256 e tamanho em disco = manifesto) |
 | **Gravação atômica** | `test_http_files_checks.py`: `test_ingestao_bronze__gravacao_atomica`, `test_gravacao_atomica_preserva_versao_anterior_em_erro`, `test_gravacao_com_hash_divergente_nao_toca_o_destino`, `test_sobrescrita_atomica_troca_conteudo`; `test_bronze_edge_cases.py`: `test_ingestao_bronze__gravacao_atomica__transferencia_interrompida_via_coleta` (`ChunkedEncodingError` em todas as tentativas), `test_ingestao_bronze__gravacao_atomica__erro_de_disco_via_coleta`, `test_ingestao_bronze__residuo_de_execucao_interrompida` (3: baixado/pulado/falhou) |
 | **Resíduo de execução interrompida** (cenário novo) | `test_bronze_edge_cases.py`: `test_ingestao_bronze__residuo_de_execucao_interrompida` (3: `.part` antigo some com o arquivo baixado, pulado ou falho; uma linha de WARNING nomeando o resíduo), `test_part_residual_varios_niveis_log_e_so_arquivos` (`.part` em subdiretórios e de fonte retirada do config; diretório `*.part`, `part.json`, `x.partial` e `.part` fora da Bronze intocados; log sem caminho absoluto), `test_part_residual_que_nao_pode_ser_removido_nao_derruba_a_coleta` (`unlink` com `PermissionError`: aviso e a coleta segue), `test_part_residual_sem_diretorio_da_bronze_nao_falha` |
@@ -148,12 +148,12 @@ Como a rede fica de fora:
 | **Arquivo sem entrada no manifesto** | `test_bronze_collect.py`: `test_ingestao_bronze__arquivo_sem_entrada_no_manifesto`, `test_manifesto_ilegivel_e_tratado_como_vazio`, `test_url_alterada_no_config_forca_nova_coleta`; `test_bronze_edge_cases.py`: `test_ingestao_bronze__arquivo_sem_entrada_no_manifesto__manifesto_apagado`, `test_manifesto_corrompido_ou_ilegivel_rebaixa_tudo_e_regrava` (6: vazio, JSON inválido, objeto, UTF-16, Latin-1, `null`), `test_manifesto_com_entradas_malformadas`, `test_entrada_sem_arquivo_em_disco_e_removida_ou_rebaixada`, `test_skip_exige_mesmo_formato_e_mesma_url_do_manifesto` (2: entrada com sha256 que confere mas outro formato ou outra URL → baixado de novo; mutante (b) da auditoria), `test_entrada_fora_do_plano_so_e_mantida_se_o_arquivo_continua_integro` (3: arquivo de fonte retirada do config intacto/apagado/alterado; mutante (a)), `test_entrada_fora_do_plano_com_sha256_que_nao_confere_desde_o_inicio_e_descartada` |
 | **Chave repetida no manifesto** (cenário novo) | `test_bronze_edge_cases.py`: `test_ingestao_bronze__chave_repetida_no_manifesto` (2: entrada certa primeiro e por último; mata "vale a primeira" e "vale a última", mutante (c)) |
 | **Recoleta falha com versão anterior válida** | `test_bronze_collect.py`: `test_ingestao_bronze__recoleta_falha_com_versao_anterior_valida`; `test_bronze_edge_cases.py`: `..._recoleta_falha_com_versao_anterior_valida__varios_motivos` (HTML 200, conexão recusada e erro de disco no `--refresh`: bytes, mtime e entrada antigos preservados), `test_recoleta_falha_sem_versao_anterior_valida_nao_mantem_entrada`; `test_bronze_real.py`: `..._recoleta_falha_com_versao_anterior_valida__bronze_real_em_copia` (integration) |
-| **Segunda execução** | `test_bronze_collect.py`: `test_ingestao_bronze__segunda_execucao`, `test_run_da_camada_com_refresh`; `test_bronze_edge_cases.py`: `test_ingestao_bronze__segunda_execucao__manifesto_byte_a_byte_e_sem_duplicar`; `test_bronze_real.py`: `test_ingestao_bronze__segunda_execucao__bronze_real_em_copia` (integration: 10 pulados, 0 requisições) |
+| **Segunda execução** | `test_bronze_collect.py`: `test_ingestao_bronze__segunda_execucao`, `test_run_da_camada_com_refresh`; `test_bronze_edge_cases.py`: `test_ingestao_bronze__segunda_execucao__manifesto_byte_a_byte_e_sem_duplicar`; `test_bronze_real.py`: `test_ingestao_bronze__segunda_execucao__bronze_real_em_copia` (integration: 11 pulados, 0 requisições; eram 10 antes da change `dashboard-streamlit`) |
 | **Arquivo corrompido localmente** | `test_bronze_collect.py`: `test_ingestao_bronze__arquivo_corrompido_localmente`; `test_bronze_edge_cases.py`: `..._arquivo_corrompido_localmente__truncado_para_zero_bytes`, `test_arquivo_ilegivel_em_disco_e_rebaixado` (pulado como root), `test_erro_de_leitura_ao_conferir_sha256_rebaixa_o_arquivo` (mesmo caso via `OSError` simulado; roda também como root) |
 | **Recoleta forçada** | `test_bronze_collect.py`: `test_ingestao_bronze__recoleta_forcada`, `test_run_da_camada_com_refresh`; `test_bronze_edge_cases.py`: `test_ingestao_bronze__recoleta_forcada__bytes_novos_substituem` |
 | **Benchmark de coleta** | `test_bronze_benchmark.py`: `test_benchmark_offline_estrutura_e_bronze_intocada`, `test_benchmark_grava_resultado_em_paths_benchmarks`, `test_benchmark_falha_se_algum_download_falhar`, `test_resumo_calcula_speedup_e_amdahl_com_tempos_controlados`; `test_bronze_edge_cases.py`: `test_benchmark_com_config_real_nao_toca_a_bronze_do_pipeline` (`config.yaml` real + servidor simulado: `data/bronze/` sem nenhuma alteração de mtime/tamanho; diretório temporário novo por execução e apagado), `test_benchmark_main_rejeita_config_invalida_e_workers_invalidos` (4: config inexistente, config inválida, `--workers 0`, `--workers -2` → código 1, motivo no log, `run_benchmark` não chamado, nada gravado), `test_benchmark_main_grava_resultado_e_load_result_le` (código 0; `load_result` devolve exatamente o JSON gravado; `--workers` repassado; Bronze do config intocada), `test_benchmark_main_falha_de_download_retorna_1_sem_gravar`. A medição real (rede) não roda em teste: o número está em `data/benchmarks/bronze_download.json` e `lauda/06_paralelismo.md` |
 | **Benchmark fora da suíte padrão** | `test_bronze_benchmark.py`: `test_benchmark_fora_da_suite_padrao`; `test_bronze_edge_cases.py`: `test_benchmark_fora_da_suite_padrao__nenhum_teste_unitario_acessa_a_rede` (confere que a guarda `_bloqueia_rede` está ativa, inclusive para o benchmark com a sessão HTTP real), `test_guarda_de_rede_resiste_a_proxy_em_loopback` (2: proxy falso escutando em `127.0.0.1` via variável de ambiente e via `proxies=`; a requisição é recusada e o proxy não recebe nenhuma conexão), `test_guarda_de_rede_deixa_passar_loopback` (servidor HTTP local responde: a guarda não bloqueia tudo), `test_makefile_test_exclui_integration_e_benchmark` |
-| **Notebook da Bronze executa** | `test_notebooks.py`: `test_ingestao_bronze__notebook_da_bronze_executa` (integration: executa uma cópia do notebook com a Bronze real; "0 baixados, 10 pulados, 0 falhos"; saídas com manifesto e prévias), `test_executa_em_ordem_e_salva_com_saidas` |
+| **Notebook da Bronze executa** | `test_notebooks.py`: `test_ingestao_bronze__notebook_da_bronze_executa` (integration: executa uma cópia do notebook com a Bronze real; "0 baixados, 11 pulados, 0 falhos" desde a change `dashboard-streamlit`; saídas com manifesto e prévias), `test_executa_em_ordem_e_salva_com_saidas` |
 | **Sem lógica duplicada no notebook** | `test_notebooks.py`: `test_ingestao_bronze__sem_logica_duplicada_no_notebook`, `test_notebook_da_bronze_explica_fontes_e_hipoteses` |
 | **Notebook com erro interrompe a execução** | `test_notebooks.py`: `test_notebook_com_erro_interrompe_a_execucao` (subprocesso: código ≠ 0, nomeia o notebook, não executa os seguintes, não regrava o que falhou), `test_notebook_inexistente_e_nomeado`, `test_makefile_tem_alvo_notebooks`; `test_bronze_edge_cases.py`: `test_notebook_ilegivel_e_nomeado`, `test_notebooks_main_com_config_invalida_retorna_1` (2: inexistente e inválida → código 1, erro logado, nenhum notebook executado), `test_notebooks_main_com_celula_com_erro_retorna_1_e_nomeia` (no próprio processo, para a cobertura), `test_notebooks_main_sem_notebooks_configurados_retorna_0_com_aviso` |
 
@@ -163,7 +163,7 @@ usuário de versionar `data/bronze/`):
 | Cenário | Testes (`tests/test_project_files.py`) |
 |---|---|
 | **data/ ignorado** (`data/*`, `!data/bronze/`, `data/bronze/**/*.part`) | `test_execucao_pipeline__data_ignorado__entradas` (as 3 entradas, nessa ordem; a entrada antiga `data/` não pode voltar, porque com ela o git não reinclui nada abaixo de `data/`) |
-| **Bronze versionada sem arquivos temporários** | `git check-ignore --no-index` com caminhos tirados do `config.yaml`: `test_execucao_pipeline__bronze_versionada_sem_arquivos_temporarios__banco_logs_benchmarks_ignorados` (banco, `.wal`, log, JSON do benchmark e um arquivo novo qualquer em `data/`), `..._manifesto_e_brutos_nao_ignorados` (manifesto + os 10 arquivos do plano real), `..._part_ignorado` (`.part` em qualquer profundidade; `part.json` não), `..._arquivos_reais_rastreados` (todo arquivo de `data/bronze/` em disco está no índice do git e nenhum `.part` está; pulado se a Bronze estiver vazia ou sem git) |
+| **Bronze versionada sem arquivos temporários** | `git check-ignore --no-index` com caminhos tirados do `config.yaml`: `test_execucao_pipeline__bronze_versionada_sem_arquivos_temporarios__banco_logs_benchmarks_ignorados` (banco, `.wal`, log, JSON do benchmark e um arquivo novo qualquer em `data/`), `..._manifesto_e_brutos_nao_ignorados` (manifesto + os 11 arquivos do plano real), `..._part_ignorado` (`.part` em qualquer profundidade; `part.json` não), `..._arquivos_reais_rastreados` (todo arquivo de `data/bronze/` em disco está no índice do git e nenhum `.part` está; pulado se a Bronze estiver vazia ou sem git) |
 
 Pacote `src.bronze`: `test_bronze_collect.py::test_submodulo_collect_nao_e_sombreado_pela_funcao` (`import
 src.bronze.collect` devolve o submódulo, ressalva da auditoria). O apoio `_patch_layer` passou a trocar
@@ -239,9 +239,9 @@ aponta a Bronze para `data/bronze/` (caminho absoluto, só leitura) e o resto pa
 
 | Requisito / cenário da spec | Testes |
 |---|---|
-| **Duas execuções seguidas** | `test_silver_run.py`: `test_limpeza_silver__duas_execucoes_seguidas` (conteúdo ordenado das 12 tabelas igual, sem linha duplicada, relatório igual exceto data e duração), `test_duas_execucoes_ids_substitutos_estaveis`, `test_pks_sem_duplicatas_no_banco`; `test_silver_real.py`: `test_limpeza_silver__duas_execucoes_seguidas__bronze_real` (sha256 dos arquivos de `data/bronze/` iguais antes e depois), `test_bronze_do_repositorio_sem_alteracoes_no_git` (`git status --porcelain -- data/bronze` vazio) |
+| **Duas execuções seguidas** | `test_silver_run.py`: `test_limpeza_silver__duas_execucoes_seguidas` (conteúdo ordenado das 13 tabelas igual — 12 antes da change `dashboard-streamlit` —, sem linha duplicada, relatório igual exceto data e duração), `test_duas_execucoes_ids_substitutos_estaveis`, `test_pks_sem_duplicatas_no_banco`; `test_silver_real.py`: `test_limpeza_silver__duas_execucoes_seguidas__bronze_real` (sha256 dos arquivos de `data/bronze/` iguais antes e depois), `test_bronze_do_repositorio_sem_alteracoes_no_git` (`git status --porcelain -- data/bronze` vazio) |
 | **Bronze ausente** | `test_silver_run.py`: `test_limpeza_silver__bronze_ausente` (3: arquivo ausente, sha256 divergente, sem entrada no manifesto; erro nomeia o arquivo; esquema e relatório anteriores intactos), `test_bronze_ausente_na_primeira_execucao_nao_cria_o_banco`, `test_bronze_ausente_lista_todos_os_arquivos_com_problema`, `test_erro_de_leitura_ao_conferir_sha256_nomeia_o_arquivo` |
-| **Catálogo de restrições** | `test_silver_schema.py`: `test_limpeza_silver__catalogo_de_restricoes__12_tabelas_com_pk`, `..._12_fks`, `..._indice_explicito_em_toda_fk` (12 índices, um por coluna de FK), `test_chave_natural_do_prestador_e_indice_unico_com_coalesce`, `test_unique_nas_descricoes_e_no_componente`, `test_ordem_de_carga_respeita_dependencias` |
+| **Catálogo de restrições** | `test_silver_schema.py`: `test_limpeza_silver__catalogo_de_restricoes__13_tabelas_com_pk`, `..._13_fks`, `..._indice_explicito_em_toda_fk` (13 índices, um por coluna de FK; eram 12 tabelas/FKs/índices antes da change `dashboard-streamlit`), `test_chave_natural_do_prestador_e_indice_unico_com_coalesce`, `test_unique_nas_descricoes_e_no_componente`, `test_ordem_de_carga_respeita_dependencias` |
 | **FK órfã rejeitada** | `test_silver_schema.py`: `test_limpeza_silver__fk_orfa_rejeitada` (`1599999` rejeitado; aceito depois de existir em `municipio`, prova de que foi a FK), `test_fk_orfa_rejeitada_em_todas_as_tabelas_de_fato` (8); `test_silver_run.py`: `test_nenhuma_fk_orfa_nos_dados` |
 | **PK duplicada rejeitada** | `test_silver_schema.py`: `test_limpeza_silver__pk_duplicada_rejeitada` |
 | Tipos (VARCHAR(7) + CHECK, DECIMAL, INTEGER, SMALLINT, BOOLEAN; nulos só onde o design permite) | `test_silver_schema.py`: `test_tipos_e_nulidade_das_colunas` (40 colunas), `test_schema_sql_usa_varchar_7_para_todo_codigo_de_municipio`, `test_check_not_null_e_unique_rejeitam` (23: outra UF, 6/8 dígitos, letras, espaço, anos fora, contagens negativas, componente inválido, idade mín > máx, percentual > 100 ou < 0, ano de referência ≠ 2023, NOT NULL, UNIQUE), `test_percentual_decimal_exato_e_nulo_permitido`, `test_dicionario_de_dados_da_lauda_bate_com_o_banco` (task 4.1) |
@@ -349,7 +349,7 @@ precários 72113, 92858, 72114, 72115, 92861; 5923/5935); nada passa por `src/si
 
 | Requisito / cenário da spec | Testes |
 |---|---|
-| **Tabelas da Gold** | `test_gold_schema.py`: `test_agregacao_gold__tabelas_da_gold__exatamente_tres_tabelas_e_colunas_do_design` (3 tabelas, nenhuma view, 15 colunas com tipo — `VARCHAR`, `SMALLINT`, `DECIMAL(5,2)`, `INTEGER`, `DECIMAL(7,2)` — e nulidade; ordem das colunas do fato), `..._pk_em_cada_tabela_e_duas_fks` (`duckdb_constraints()`: 3 PKs, 2 FKs com a coluna referenciada, UNIQUE da descrição), `..._indice_explicito_em_cada_fk_do_fato` (`duckdb_indexes()`: exatamente os 2 índices nomeados, não únicos), `test_schema_sql_declara_varchar_7_e_decimais_do_design`, `test_reaplicar_o_ddl_recria_o_esquema_vazio`; integridade: `test_fk_orfa_de_municipio_rejeitada_e_aceita_depois_de_existir`, `test_fk_orfa_de_tipo_prestador_rejeitada`, `test_pk_duplicada_rejeitada` (3 tabelas), `test_descricao_do_grupo_unica`, `test_check_do_codigo_do_municipio` (7: outra UF, 6/8 dígitos, letra O, espaços), `test_check_do_id_do_grupo` (3), `test_check_das_colunas_do_fato` (13: percentuais fora de 0–100, quartis 0/5, contagens e taxas negativas), `test_not_null_do_fato` (9), `test_decimal_guarda_duas_casas_exatas` (inclusive estouro do `DECIMAL(7,2)`) |
+| **Tabelas da Gold** | `test_gold_schema.py`: `test_agregacao_gold__tabelas_da_gold__exatamente_tres_tabelas_e_colunas_do_design` (3 tabelas, nenhuma view, 16 colunas com tipo — 15 antes da coluna `dim_municipio.geometria_geojson` da change `dashboard-streamlit` — `VARCHAR`, `SMALLINT`, `DECIMAL(5,2)`, `INTEGER`, `DECIMAL(7,2)` — e nulidade; ordem das colunas do fato), `..._pk_em_cada_tabela_e_duas_fks` (`duckdb_constraints()`: 3 PKs, 2 FKs com a coluna referenciada, UNIQUE da descrição), `..._indice_explicito_em_cada_fk_do_fato` (`duckdb_indexes()`: exatamente os 2 índices nomeados, não únicos), `test_schema_sql_declara_varchar_7_e_decimais_do_design`, `test_reaplicar_o_ddl_recria_o_esquema_vazio`; integridade: `test_fk_orfa_de_municipio_rejeitada_e_aceita_depois_de_existir`, `test_fk_orfa_de_tipo_prestador_rejeitada`, `test_pk_duplicada_rejeitada` (3 tabelas), `test_descricao_do_grupo_unica`, `test_check_do_codigo_do_municipio` (7: outra UF, 6/8 dígitos, letra O, espaços), `test_check_do_id_do_grupo` (3), `test_check_das_colunas_do_fato` (13: percentuais fora de 0–100, quartis 0/5, contagens e taxas negativas), `test_not_null_do_fato` (9), `test_decimal_guarda_duas_casas_exatas` (inclusive estouro do `DECIMAL(7,2)`) |
 | **Reconstrução idempotente** | `test_gold_run.py`: `test_agregacao_gold__reconstrucao_idempotente` (3 tabelas iguais; relatório igual exceto data e duração; Silver intocada); `test_gold_real.py`: `..._bronze_real` (sha256 de `data/bronze/` iguais antes e depois), `test_bronze_do_repositorio_sem_alteracoes_no_git` (`git status --porcelain -- data/bronze` vazio) |
 | **Uma linha por município** | `test_gold_run.py`: `test_agregacao_gold__uma_linha_por_municipio` (nomes com acento preservados); `test_gold_real.py`: `..._bronze_real` (144 = API de Localidades, sem repetição) |
 | **Percentual de água** / **Percentual de esgoto** | `test_gold_run.py`: `test_agregacao_gold__percentual_de_agua` (700/1.000 → 30.00), `test_agregacao_gold__percentual_de_esgoto` (250 + 50 + 10 → 31.00), `test_esgoto_precario_soma_os_cinco_tipos_e_nenhum_outro`, `test_percentual_de_agua_bordas_e_arredondamento` (6: 0, 100, 0,125 → 0,13, 33,33, 66,67, 0,0001 → 0,00), `test_percentual_de_esgoto_zero_e_cem`, `test_municipio_sem_domicilios_interrompe_nomeando_o_municipio` (2), `test_municipio_ausente_do_censo_interrompe`, `test_percentual_zero_sem_linhas_das_categorias_contadas` (2, `xfail` estrito: defeito latente G1 abaixo); `test_gold_real.py`: `test_percentuais_por_municipio_iguais_ao_oraculo` (144 × 2: \|Gold − oráculo\| ≤ 0,01 e igual ao arredondamento exato) |
@@ -477,14 +477,14 @@ num clone sem `rc_nascidos_2021.json`, `python -m src.pipeline --camadas bronze`
 | **Bronze diferente da referência** | `test_reprodutibilidade__bronze_diferente_da_referencia` (3: byte alterado, arquivo ausente, sha256 da referência alterado — código 1, arquivo nomeado, "possível revisão do IBGE"; banco e relatórios com o mesmo sha256 e mtime; reconstrução nunca chamada), `test_reproducao_com_caminho_fora_da_bronze_na_referencia` (`../config.yaml` na referência), `test_referencia_ausente_ou_malformada_falha_sem_apagar_nada` (10) |
 | **Falha da Gold durante a reprodução** | `test_reprodutibilidade__falha_da_gold_durante_a_reproducao` (subprocesso real com `sitecustomize` que derruba `src.gold.run` no neto: código ≠ 0, sem "idêntica", silver refeita, impressão anterior não reaparece), `test_reconstrucao_com_codigo_diferente_de_zero_nao_compara`, `test_falha_ao_calcular_a_impressao_digital_apos_reconstruir`, `test_falha_da_gold_nao_grava_impressao_digital` |
 | **Bronze, benchmarks e logs preservados** | `test_reprodutibilidade__bronze_benchmarks_e_logs_preservados` (sha256 da Bronze e dos benchmarks iguais; mesmos arquivos de log; o log antigo é prefixo do novo; arquivo alheio em `reports/` fica), `test_reset_outputs_remove_so_os_arquivos_da_reproducao`; e no clone (abaixo) com o alvo real `make reproduce` e `git status --porcelain data/bronze` vazio |
-| **make all a partir do estado limpo** / **Clone novo reproduz a referência** | `integration/test_reprodutibilidade_real.py`: `test_reprodutibilidade__clone_novo_reproduz_a_referencia` (`git clone --no-local` em `tmp_path`, `make setup`, `make clean`, `make all`, `make reproduce`: código 0 em todos; todo resumo de coleta é "0 baixados, 10 pulados, 0 falhos" (pipeline e célula do `01_bronze`) com as fontes inalcançáveis; os três notebooks terminam em ordem, depois da gold; hash global = referência, também pelo oráculo); `test_reprodutibilidade.py`: `test_makefile_all_e_reproduce` |
+| **make all a partir do estado limpo** / **Clone novo reproduz a referência** | `integration/test_reprodutibilidade_real.py`: `test_reprodutibilidade__clone_novo_reproduz_a_referencia` (`git clone --no-local` em `tmp_path`, `make setup`, `make clean`, `make all`, `make reproduce`: código 0 em todos; todo resumo de coleta é "0 baixados, 11 pulados, 0 falhos" (10 antes da change `dashboard-streamlit`; pipeline e célula do `01_bronze`) com as fontes inalcançáveis; os três notebooks terminam em ordem, depois da gold; hash global = referência, também pelo oráculo); `test_reprodutibilidade.py`: `test_makefile_all_e_reproduce` |
 | **Óbitos e nascidos conservados** | `integration/test_conservacao.py`: `test_reprodutibilidade__obitos_e_nascidos_conservados` (Bronze = Silver = Gold = 1.087 / 1.472 / 371.017), `test_obitos_menos_de_1_ano_conservados_por_municipio_e_ano` (Σ três faixas da Silver = "menos de 1 ano" da Bronze em 432 pares município × ano), `test_silver_por_componente_igual_ao_codigo_sidra` |
 | **Contagens e taxas por município** | `test_reprodutibilidade__contagens_e_taxas_por_municipio` (144 municípios: NV, pós-neonatal e neonatal precoce da Gold e da Silver = Bronze; \|taxa − recálculo\| ≤ 0,01 e = arredondamento exato da fração) |
 | **Domicílios conservados** | `test_reprodutibilidade__domicilios_conservados` (2: água 72129 e esgoto 46292 = soma das folhas da Silver, no estado e por município), `test_total_de_domicilios_igual_nas_duas_tabelas_do_censo` |
 | **Exposições recalculadas da fonte** | `test_reprodutibilidade__exposicoes_recalculadas_da_fonte` (144 × 2, ≤ 0,01 e igual ao arredondamento exato), `test_quartis_recalculados_da_fonte`; teste estático: `integration/test_oraculo_independente.py` (7) |
-| **Contagens por camada** | `test_reprodutibilidade__contagens_por_camada` (Silver: municipio 144, obito_infantil 1.296, nascido_vivo 432, prestador_agua 56, municipio_prestador_agua 117, sinisa_atendimento_agua 116, censo água 2.160, esgoto 1.152, dimensões 15/8/3/4; Gold 144/5/144; linhas da Bronze: óbitos 576/ano, nascidos 144/ano, água 2.592, esgoto 1.440 e a relação de cada uma com a Silver), `test_uma_linha_por_municipio_no_fato_e_na_dimensao` |
-| **Integridade genérica** | `integration/test_integridade.py`: `..._integridade_generica__catalogo` (Silver 12 PK / 12 FK, Gold 3 PK / 2 FK, toda tabela com PK), `..._sem_orfaos` (14 FKs do catálogo, cada uma exercida por linhas reais), `..._sem_duplicatas` (PKs e UNIQUEs, PK sem NULL), `test_pk_duplicada_e_recusada_em_todas_as_tabelas` (15) e `test_fk_orfa_e_recusada_em_todas_as_fks` (14; a mensagem do DuckDB cita a coluna referenciada e o valor órfão, e a mesma linha com a FK válida é aceita — controle), numa cópia do banco |
-| **Segunda execução de silver e gold** | `test_reprodutibilidade__segunda_execucao_de_silver_e_gold` (subprocesso `python -m src.pipeline --camadas silver gold` duas vezes, warehouse/reports/logs em `tmp_path`: 15 contagens e hash global iguais entre si e à referência; `git status --porcelain data/bronze` vazio antes e depois; `data/warehouse.duckdb` intocado) |
+| **Contagens por camada** | `test_reprodutibilidade__contagens_por_camada` (Silver: municipio 144, municipio_geometria 144 (desde a change `dashboard-streamlit`), obito_infantil 1.296, nascido_vivo 432, prestador_agua 56, municipio_prestador_agua 117, sinisa_atendimento_agua 116, censo água 2.160, esgoto 1.152, dimensões 15/8/3/4; Gold 144/5/144; linhas da Bronze: óbitos 576/ano, nascidos 144/ano, água 2.592, esgoto 1.440 e a relação de cada uma com a Silver), `test_uma_linha_por_municipio_no_fato_e_na_dimensao` |
+| **Integridade genérica** | `integration/test_integridade.py`: `..._integridade_generica__catalogo` (Silver 13 PK / 13 FK, Gold 3 PK / 2 FK, toda tabela com PK; Silver 12/12 antes da change `dashboard-streamlit`), `..._sem_orfaos` (15 FKs do catálogo, cada uma exercida por linhas reais), `..._sem_duplicatas` (PKs e UNIQUEs, PK sem NULL), `test_pk_duplicada_e_recusada_em_todas_as_tabelas` (16) e `test_fk_orfa_e_recusada_em_todas_as_fks` (15; a mensagem do DuckDB cita a coluna referenciada e o valor órfão, e a mesma linha com a FK válida é aceita — controle), numa cópia do banco |
+| **Segunda execução de silver e gold** | `test_reprodutibilidade__segunda_execucao_de_silver_e_gold` (subprocesso `python -m src.pipeline --camadas silver gold` duas vezes, warehouse/reports/logs em `tmp_path`: 16 contagens (15 antes da change `dashboard-streamlit`) e hash global iguais entre si e à referência; `git status --porcelain data/bronze` vazio antes e depois; `data/warehouse.duckdb` intocado) |
 
 Ressalvas das auditorias anteriores (rodada do coder, decisões 46–49), conferidas e com os testes atualizados:
 
@@ -518,7 +518,7 @@ Pulos (todos com motivo no `-rs`; nenhum em `tests/integration`):
 | `test_bronze_edge_cases.py::test_arquivo_ilegivel_em_disco_e_rebaixado` | o ambiente roda como root, que lê arquivo com permissão 000; o mesmo ramo é coberto como root por `test_erro_de_leitura_ao_conferir_sha256_rebaixa_o_arquivo` (`OSError` simulado) |
 | `test_config.py::test_arquivo_sem_permissao_de_leitura_vira_config_error` | idem (root); o ramo `OSError` de `_read_yaml` (`src/config.py:548`) fica sem cobertura neste ambiente; o ramo vizinho (`UnicodeDecodeError`, arquivo fora de UTF-8) é coberto |
 
-Os testes de `tests/integration/` pulam com motivo claro só se `data/warehouse.duckdb` não existir (rode `make run`),
+Os testes de `tests/integration/` pulam com motivo claro só se a Gold não existir no banco do projeto (rode `make run`; até a change `migracao-postgresql`, `data/warehouse.duckdb`),
 se a Bronze faltar ou se `git`/`make`/`uv` não estiverem no `PATH`; após `make run`, nenhum pula.
 
 Cobertura (`.venv/bin/python -m pytest --cov=src --cov-report=term-missing`, suíte completa): **99 %** de `src/`
@@ -559,3 +559,288 @@ Defeitos: nenhum defeito de produção encontrado nesta rodada. Observações (s
 - **F3.** Se o cálculo da impressão digital falhar depois do `commit` da Gold (tabela sem PK ou tipo não suportado
   num DDL futuro), a camada termina com erro, mas o esquema `gold` novo já foi gravado e o relatório diz `ok`. Hoje é
   inalcançável (o DDL tem PK em todas as tabelas e só tipos suportados, conferido pelos testes de esquema).
+
+### `dashboard-streamlit` (capabilities `dashboard`, `ingestao-bronze`, `modelo-silver`, `camada-gold`, `reprodutibilidade`)
+
+A suíte de aceitação desta change (cenários da spec `dashboard` e dos deltas) foi escrita e executada pelo tester
+(abaixo). Antes disso, o coder ajustou só os testes existentes que fixavam contagens que a
+change muda legitimamente (11 arquivos e 7 fontes na Bronze, 13 tabelas/FKs/índices e 12 validações bloqueantes na
+Silver, 3 colunas em `dim_municipio` e 16 colunas comentadas na Gold, 16 PKs no banco) e a infraestrutura de apoio
+(Bronze sintética com uma malha GeoJSON coerente; geometria sintética na Silver da Gold; seção `dashboard` na config de
+teste):
+
+- `conftest.py`, `bronze_support.py`, `silver_support.py`, `gold_support.py` (fonte `ibge_malha_municipal`, conteúdo
+  GeoJSON sintético, `silver.municipio_geometria`, seção `dashboard`);
+- `test_bronze_edge_cases.py`, `test_bronze_collect.py`, `test_bronze_benchmark.py`, `test_bronze_preview.py`,
+  `test_bronze_real.py`, `test_layers.py`, `test_reprodutibilidade.py`, `test_notebooks.py`,
+  `integration/test_reprodutibilidade_real.py` (10 → 11 arquivos; "11 pulados");
+- `test_bronze_config.py` (`test_config_do_repositorio_declara_as_6_fontes` → `..._7_fontes`; formato `geojson`);
+- `test_silver_schema.py` (`..._12_tabelas_com_pk` → `..._13_tabelas_com_pk`, `..._12_fks` → `..._13_fks`),
+  `test_silver_run.py` (`..._grava_as_12_tabelas` → `..._grava_as_13_tabelas`; validação
+  `geometria_uma_por_municipio`);
+- `test_gold_schema.py`, `test_gold_run.py` (coluna `geometria_geojson`), `integration/test_integridade.py` (15 → 16
+  PKs e tabelas), `test_project_files.py` (12 arquivos versionados conferidos);
+- `test_config.py::test_arquivo_fora_de_utf8_vira_config_error`: os textos da seção `dashboard` têm caracteres sem
+  equivalente em Latin-1 (Σ, travessões); o teste passou a codificar com `errors="replace"`, mantendo o "á" em Latin-1
+  que torna o arquivo UTF-8 inválido.
+
+(O teste `..._arquivos_reais_rastreados` de `test_project_files.py`, que falhava até a malha entrar no índice do git,
+passa desde o commit `f71b990`.)
+
+Arquivos escritos pelo tester: `tests/test_bronze_malha.py` (26), `tests/test_silver_geometria.py` (101),
+`tests/test_gold_geometria.py` (10), `tests/test_dashboard_data.py` (96), `tests/test_dashboard_app.py` (58),
+`tests/test_dashboard_config.py` (25), `tests/integration/test_dashboard_real.py` (13, `integration`) e o apoio
+`tests/dashboard_support.py`; ajustes: `tests/test_bronze_real.py` (`..._exatamente_os_10_arquivos_do_plano` →
+`..._exatamente_os_11_arquivos_do_plano`, agora conferindo 11 + manifesto) e `tests/conftest.py` (fixture
+`_restaura_mplbackend`, ver F1 abaixo). Total: **329 testes novos** (contados com os parâmetros).
+
+**Gold sintética do dashboard.** `tests/dashboard_support.py` monta uma Silver sintética (`tests/gold_support.py`) e roda
+a **camada Gold real** (`src.gold.run`) num diretório temporário: 12 municípios com nomes acentuados, os 5 grupos de
+prestador (um município com dois prestadores, um sem SINISA) e um município com 0 nascidos vivos (taxas `NULL` na
+Gold); outra com 144 municípios para o mapa. Os números esperados saem das definições dos municípios com
+`fractions.Fraction` e arredondamento meio para cima escrito no teste (não de `src.dashboard`); quartis e grupos
+esperados são os **gravados pela Gold**, já que o dashboard não os recalcula por definição. A tela é testada com
+`streamlit.testing.v1.AppTest.from_function(main, args=(config_path,))`; as figuras são lidas do proto do
+`st.plotly_chart` (spec e config do Plotly, com os vetores binários `bdata` decodificados) e o CSV baixado é capturado
+no armazenamento de mídia do AppTest. A guarda de rede do `conftest.py` (`_bloqueia_rede`) vale também para o AppTest:
+qualquer acesso fora do loopback reprova o teste.
+
+| Requisito / cenário da spec | Testes |
+|---|---|
+| **Conjunto completo de fontes** (11 arquivos) | `test_bronze_malha.py`: `test_ingestao_bronze__conjunto_completo_de_fontes__11_arquivos_com_a_malha` (os 11 caminhos, formato `geojson`, URL v3 com `qualidade=intermediaria`), `test_malha_versionada_tem_144_features_e_confere_com_o_manifesto`; `test_bronze_real.py::test_bronze_real__exatamente_os_11_arquivos_do_plano` (integration) |
+| **GeoJSON da malha válido** | `test_ingestao_bronze__geojson_da_malha_valido` (5: sintético, membro extra, BOM, 144 features indentado, acentos; bytes intocados), `test_geojson_valido_e_gravado_byte_a_byte_na_coleta` |
+| **GeoJSON da malha inválido** | `test_ingestao_bronze__geojson_da_malha_invalido` (12: HTML, JSON truncado, UTF-16, lista, `null`, Feature solta, `type` minúsculo, sem `type`, `features` vazia/ausente/objeto/`null`; mensagem com fonte e arquivo), `test_geojson_invalido_na_coleta_e_repetido_rejeitado_e_nao_gravado` (1 + `max_retries` tentativas, nada gravado nem no manifesto, os outros 10 gravados, `BronzeCollectionError` nomeia o arquivo), `..._seguido_de_valido_e_aceito_no_retry`, `..._nao_substitui_a_versao_anterior_no_refresh`, `test_json_com_aninhamento_profundo_vira_structure_error` (3 formatos; ressalva R2) |
+| **Uma geometria por município** | `test_silver_geometria.py`: `test_modelo_silver__uma_geometria_por_municipio__sintetica` (códigos = `silver.municipio`, texto canônico, validação `ok`), `test_ordem_das_features_na_fonte_nao_muda_a_silver`; `integration/test_dashboard_real.py`: `test_modelo_silver__uma_geometria_por_municipio__bronze_real` (144, mesmos códigos, Gold = Silver byte a byte, 137 Polygon e 7 MultiPolygon) |
+| **Município sem geometria ou código a mais** | `test_modelo_silver__municipio_sem_geometria_ou_codigo_a_mais` (6: sem geometria, código a mais do PA, de outra UF, repetido, repetido como inteiro, dois trocados: erro nomeia os códigos e `silver_qualidade.json`, relatório `falhou` com a lista certa em `sem_geometria`/`codigos_a_mais`/`codigos_repetidos`, esquema anterior intacto), `test_municipio_sem_geometria_na_primeira_execucao_nao_deixa_esquema` |
+| **Geometria inválida** | `test_modelo_silver__geometria_invalida__tipo` (8: Point, LineString, MultiPoint, GeometryCollection, `polygon`, sem `type`, `null`, WKT), `..._coordenadas_de_polygon` (17: fora da caixa nos 4 lados, lat/lon trocados, sinal trocado, `1e400`, 3D, posição curta, texto, booleano, `null`, anel com 3 posições, sem anéis), `..._nan_infinity_nomeia_o_municipio` (6: `NaN`, `Infinity`, `-Infinity` no primeiro e no último município; ressalva B2), `..._nan_em_multipolygon_nomeia_o_municipio`, `..._ponta_a_ponta` (3, esquema anterior intacto), `test_nan_na_malha_interrompe_a_camada_nomeando_o_municipio`, `test_nao_finito_fora_das_coordenadas_da_geometria_nomeia_o_municipio` (`NaN` num `bbox`), `test_nao_finito_nas_propriedades_nao_vai_para_a_silver`, `test_codigo_nao_finito_e_rejeitado`, `test_geometria_invalida_no_segundo_poligono_de_multipolygon`, `test_multipolygon_malformado_e_rejeitado` (3), `test_codigo_invalido_na_feature_e_rejeitado_nomeando_a_feature` (8), `test_feature_malformada_e_rejeitada` (5), `test_estrutura_de_topo_invalida_e_rejeitada` (8), `test_malha_com_aninhamento_profundo_vira_erro_de_formato` (R2); controles: `test_coordenada_na_borda_da_caixa_e_aceita` (4), `test_multipolygon_e_poligono_com_buraco_sao_aceitos`, `test_codigo_da_feature_normalizado_para_7_digitos` (4) |
+| **Malha acima do teto** | `test_modelo_silver__malha_acima_do_teto__sem_decodificar` (nem `open` nem `json.loads` chamados: só o `stat`), `..._ponta_a_ponta` (`max_bytes` da config de teste; nenhum `json.loads` da malha; banco não criado), `test_malha_exatamente_no_teto_e_lida`, `test_arquivo_que_cresce_depois_do_stat_tambem_e_barrado`, `test_teto_do_config_do_repositorio_cobre_a_malha_real_com_folga` |
+| **Serialização canônica** | `test_modelo_silver__serializacao_canonica__independe_da_formatacao_da_fonte` (chaves fora de ordem, indentação, BOM, CRLF → o mesmo texto), `..._duas_execucoes` (byte a byte, JSON válido, tipo Polygon/MultiPolygon), `test_serializacao_canonica_com_bronze_reformatada`, `test_canonical_json_ordena_chaves_sem_espacos_e_recusa_nan`; `integration/test_dashboard_real.py`: `test_modelo_silver__serializacao_canonica__malha_real_igual_a_bronze` |
+| **Catálogo de restrições** (13 tabelas) | `test_silver_schema.py` (coder: `..._13_tabelas_com_pk`, `..._13_fks`, índices); `test_silver_geometria.py`: `test_catalogo_municipio_geometria_pk_fk_indice_e_tipos`, `test_geometria_fk_orfa_rejeitada` (com controle), `test_geometria_pk_duplicada_rejeitada`, `test_geometria_not_null` (2) |
+| **Tabelas da Gold** (16 colunas) / **Reconstrução idempotente** | `test_gold_geometria.py`: `test_camada_gold__tabelas_da_gold__16_colunas_com_geometria` (tipo, NOT NULL e COMMENT da coluna nova), `test_geometria_null_e_rejeitada_na_gold`, `test_geometria_copiada_da_silver_byte_a_byte` (MultiPolygon na linha do próprio município), `test_camada_gold__reconstrucao_idempotente__com_geometria`, `test_municipio_sem_geometria_na_silver_interrompe_a_gold` (`GoldLoadError`, esquema gold não gravado) |
+| **Mapa no notebook** / **Somente Gold** (notebook) | `test_gold_geometria.py`: `test_camada_gold__mapa_no_notebook__le_a_geometria_so_da_gold`, `..._salvo_com_a_figura_e_sem_erro`, `..._coluna_no_mapa_coluna_hipotese_da_lauda_08`, `test_notebook_03_gold_continua_so_com_tabelas_gold`; `integration/test_dashboard_real.py::test_camada_gold__mapa_no_notebook__144_contornos` (cópia do `03_gold` executada sobre o banco real com uma célula a mais: 3 painéis × 144 contornos, `contornos` = códigos do fato, imagem salva, banco intocado) |
+| **Renderização sem erro** | `test_dashboard_app.py`: `test_dashboard__renderizacao_sem_erro__gold_sintetica` (sem exceção nem erro, título do `config.yaml` passado a `main`, abas H1/H2/H3, ficha e tabela, mapa, dataframe, download, KPIs), `test_variavel_de_ambiente_troca_o_config` (`AppTest.from_file` do `app.py` com `CONFIG_ENV_VAR`), `test_metrica_do_mapa_selecionavel` (3); `integration/test_dashboard_real.py::test_dashboard__renderizacao_sem_erro__gold_real` |
+| **Somente Gold** | `test_dashboard__somente_gold__sql_so_referencia_gold` (AST: toda string SQL só cita `gold.*` e `duckdb_tables()` filtrado por `gold`), `..._conexao_read_only_e_fechada` (único `connect`, com `read_only=True`, `close()` no `finally`), `..._sem_rede_e_sem_escrita` (imports de rede, `open`, `write_*`, `to_csv` com caminho, DML/DDL, URLs), `..._mapa_sem_tiles`, `..._streamlit_sem_telemetria_e_so_localhost`; `test_dashboard_data.py`: `test_load_gold_fecha_a_conexao_explicitamente` (2: conexão embrulhada registra o `close()` com e sem Gold), `test_load_gold_abre_em_somente_leitura` (com outro leitor `read_only` aberto), `test_load_gold_nao_altera_o_banco_e_fecha_a_conexao` |
+| **Banco ausente** | `test_dashboard__banco_ausente` (mensagem única com `make run`, sem `Traceback`, sem KPIs/abas/gráficos, arquivo e pasta não criados), `..._sem_esquema_gold` (3: só `silver`, `gold` vazio, arquivo que não é DuckDB; banco intocado), `test_banco_bloqueado_por_escrita_em_outro_processo_vira_mensagem` (outro processo com o banco aberto para escrita), `test_config_invalida_vira_mensagem`; `test_dashboard_data.py`: `test_load_gold_*` (ausente sem criar arquivo, sem esquema, Gold antiga sem a coluna, não DuckDB, geometria ilegível → `GoldIndisponivel`) |
+| **KPIs do Pará** | `test_dashboard_data.py::test_dashboard__kpis_do_para__sintetico` (oráculo; taxa agregada ≠ média das municipais), `test_kpis_conjunto_vazio_tem_taxa_none`, `test_taxa_agregada_arredonda_so_no_fim_meio_para_cima` (11), `test_arredondar_meio_para_cima` (8), `test_formatacao_pt_br` (9); `test_dashboard_app.py::test_dashboard__kpis_do_para__na_tela`; `integration/test_dashboard_real.py::test_dashboard__kpis_do_para__gold_real` (371.017 / 1.087 / 2,93 / 3,97 = `resumo_uf`) |
+| **Taxas por quartil e por grupo** | `test_dashboard__taxas_por_quartil_e_por_grupo__quartis` (2) e `..._grupos` (oráculo sobre a Gold sintética; mediana pela fração exata), `test_mediana_par_e_media_dos_centrais_meio_para_cima`, `test_diferenca_extremos_sobre_taxas_exatas` (Q4 − Q1 exato: 333,33, não 333,34); `integration/test_dashboard_real.py`: `..._quartis_iguais_a_lauda_08` (2: todas as linhas das tabelas de H1 e H2 — faixa, NV, as duas taxas; Q1/Q4 3,03/2,56 e 3,34/2,24; Q4 − Q1 −0,48/+0,68 e −1,10/−0,80) e `..._grupos_iguais_a_lauda_08` (5 linhas de H3; COSANPA n = 51 e 2,91) |
+| **Filtro não altera a Gold** | `test_dashboard_data.py`: `test_dashboard__filtro_nao_altera_a_gold__quartis_e_grupos_da_gold` (linhas idênticas às da Gold, quartis vazios aparecem, seleção é cópia, sha256 do banco e impressão digital iguais), `test_taxas_por_quartil_usa_o_quartil_gravado_mesmo_que_incoerente`, `test_filtrar` (7, limite inclusivo), `test_busca_sem_acento_e_sem_caixa` (6); `test_dashboard_app.py`: `test_dashboard__filtro_nao_altera_a_gold__na_tela` (grupos + mínimo de NV: "4 de 12", KPIs do topo inalterados, mapa com 4 na escala e 8 em cinza, n por quartil = quartis gravados, CSV de 4, banco e impressão digital iguais), `test_filtro_que_esvazia_a_selecao_nao_quebra`; `integration/test_dashboard_real.py::test_dashboard__renderizacao_sem_erro__gold_real` (filtro na Gold real; impressão digital = `lauda/reproducao.json` antes e depois) |
+| **Mapa com os 144 municípios** | `test_dashboard_data.py::test_dashboard__mapa_com_os_144_municipios` (4 métricas: 144 features, `id` = código, métrica da Gold, geometria da Gold, JSON sem NaN), `test_feature_collection_com_taxa_nula_vira_null`, `..._de_um_filtro_e_municipio_sem_geometria`, `test_orientacao_d3_externo_horario_buracos_anti_horarios` (Polygon com buraco e MultiPolygon; entrada intocada, mesmos vértices, idempotente), `test_orientacao_d3_nao_altera_as_geometrias_lidas_da_gold`; `test_dashboard_app.py`: `test_dashboard__mapa_na_tela_com_todos_os_municipios`, `test_dashboard__mapa_com_os_144_municipios__na_tela`; `integration/test_dashboard_real.py`: `..._gold_real` (4) e `test_orientacao_d3_na_malha_real_nao_altera_a_gold` |
+| Topologia local (decisão 62) | `test_mapa_usa_a_topologia_local_e_nao_a_cdn` (`topojsonURL` = `dashboard.topojson_url` = `app/static/`, sem CDN; o arquivo `<scope>_<resolution>m.json` que o plotly.js pediria existe em `src/dashboard/static/` e é uma topologia vazia), `test_streamlit_serve_a_pasta_static_do_app` (`enableStaticServing`, alvo `make dashboard`), `test_versao_do_plotly_js_do_streamlit_aceita_topojsonurl` (o bundle do Streamlit usa `_context.topojsonURL` e monta o nome assim; o padrão seria `cdn.plot.ly`) |
+| **Contraste neonatal precoce em H1 e H2** | `test_dashboard__contraste_neonatal_precoce_em_h1_e_h2` (2 figuras com as duas séries lado a lado, `barmode = group`, valores = oráculo por quartil), `test_h3_mostra_o_n_de_cada_grupo` |
+| **Ficha do município** | `test_dashboard_data.py::test_dashboard__ficha_do_municipio` (12 municípios × todas as colunas = Gold), `test_ficha_de_codigo_inexistente`, `test_municipio_padrao_e_o_de_mais_nascidos`; `test_dashboard_app.py::test_dashboard__ficha_do_municipio__na_tela` (nome, exposições, quartis, grupo, NV, óbitos e as duas taxas; aviso de taxa instável), `test_ficha_de_municipio_sem_nascidos_vivos`, `test_delta_da_ficha_compara_com_o_para` |
+| **Download da tabela** | `test_dashboard_data.py::test_dashboard__download_da_tabela` (cabeçalho = `COLUNAS_TABELA`, sem geometria, uma linha por município selecionado, UTF-8, NULL → vazio), `test_csv_de_selecao_vazia_tem_so_o_cabecalho`; `test_dashboard_app.py::test_dashboard__download_da_tabela__na_tela` (bytes entregues ao botão), `test_busca_na_tabela_filtra_o_csv` |
+| **Sem inferência** | `test_dashboard__sem_inferencia` (19 padrões: `scipy`, `statsmodels`, `sklearn`, `.corr(`, `corrcoef`, `polyfit`, `qcut`, `cut(`, `NTILE`, `trendline`, `linregress`, `lowess`, `ols(`, `.rank(`, `quantile(`, `percent_rank`, `spearman`, `pearson`, `kruskal`), `test_sem_inferencia_nas_figuras_renderizadas` (só choropleth, barras e pontos), `test_app_nao_calcula_taxas_por_conta_propria` |
+| **Aviso e análise seguinte** | `test_dashboard__aviso_e_analise_seguinte__na_tela` (aviso do config, H1–H3 com o texto extraído), `test_analise_seguinte_ausente_vira_aviso_e_nao_erro`; `test_dashboard_data.py`: `..._extraida_da_lauda_08` (não vazia, começo de cada parágrafo, parágrafo inteiro), `test_analise_seguinte_paragrafo_multilinha_e_fim_de_arquivo`, `..._arquivo_ausente_ou_invalido`; `test_rodape_mostra_o_hash_atual` |
+| Ressalvas R3/R4 (funções em `data.py`, escala) | `test_municipios_por_grupo`, `test_faixa_metrica` (5), `test_diferenca_para` (9), `test_filtro_de_grupos_mostra_o_n_de_cada_grupo`, `test_escala_do_mapa_e_do_ranking_comeca_em_escala_inicio`, `test_escalas_das_metricas_sem_cinza`; `test_dashboard_config.py` (25: seção do repositório, caminho relativo à raiz, `escala_inicio` aceita [0, 1) e recusa 1, negativos, booleanos, texto, `null`, NaN, infinito e lista; chaves obrigatórias; métrica fora do fato; hipótese a mais) |
+| **Referência coerente** / **Clone novo** / integridade e contagens (`reprodutibilidade`) | testes da change `testes-e-auditoria-final` com as contagens novas (11 arquivos, 13 PKs/FKs na Silver, 16 tabelas e PKs, `municipio_geometria` 144), todos `passed` abaixo |
+
+**Mutação dirigida** (cópia de `src/` e `tests/` no scratchpad, `src/` do repositório intocado): **13 mutantes, 13
+mortos** depois de dois testes novos. Mortos: `connect` sem `read_only`; sem `con.close()` (sobreviveu na 1.ª rodada —
+o coletor de lixo fecha a conexão ao sair da função —, morto por `test_load_gold_fecha_a_conexao_explicitamente`);
+`orientacao_d3` invertendo todos os anéis; desempate do ranking pela ordem da métrica; filtro de NV exclusivo; `round`
+do Python no lugar do meio para cima (sobreviveu: os casos não tinham empate binário; morto com 1/8.000 → 0,13 e
+2.675/10⁶ → 2,68); `topojsonURL` da CDN; aviso como `st.info`; teto de bytes desligado; caixa do Pará desligada;
+serialização não canônica; validação de cobertura sem repetidos; checagem `geojson` aceitando `features` vazia.
+
+#### Resultado (2026-12-03, Python 3.12, pytest 9.2.0, Streamlit 1.68.0, Plotly 7.2.0, DuckDB 2.0.1; árvore de trabalho sobre `188cc35`)
+
+| Comando | Resultado |
+|---|---|
+| `make test` | **1253 passed, 2 skipped, 95 deselected** (código 0) |
+| `.venv/bin/python -m pytest -m integration -rs` | **95 passed, 0 skipped** (código 0; 2 min 53 s, inclusive o clone novo com `make setup`/`make clean`/`make all`/`make reproduce`: 11 pulados, 0 requisições, hash = referência) |
+| `make test-all` (soma dos dois) | **1348 passed, 2 skipped (0 falhas)** |
+| `.venv/bin/python -m pytest --cov=src --cov-report=term-missing` | suíte completa (rodada antes dos 4 últimos testes de `test_dashboard_data.py`): 1344 passed, 2 skipped; **99 %** de `src/` (3.331 instruções, 37 não cobertas). `src/dashboard/data.py` **100 %** (184), `src/silver/readers/malha.py` **100 %** (95), `src/dashboard/__init__.py` 100 %, `src/dashboard/app.py` **99 %** (321; não cobertas: 20, o `sys.path` só usado por `streamlit run`, e 100/154, o `return`/`raise` depois de `st.stop()`, inalcançáveis), `src/bronze/checks.py` 97 % (92–93, zip ilegível depois de passar na assinatura, anterior a esta change) |
+
+Os 2 pulados são os mesmos de antes (root lê arquivo sem permissão). Nenhum teste de `tests/integration/` pula com o
+banco gerado.
+
+Defeitos e observações desta rodada:
+
+- **B2 (corrigido pelo coder em `edb7887`).** Na primeira versão, `NaN`/`Infinity` na malha eram recusados no
+  `json.loads` (`parse_constant`), antes de saber a feature: a mensagem citava só o arquivo, e a spec ("Geometria
+  inválida") exige nomear o município. Reprodução: malha sintética com `-2.5` trocado por `NaN` nas coordenadas de
+  Marabá → `ibge_malha_municipal/...geojson: não é um JSON válido (valor não finito no JSON: NaN)`. Depois da correção:
+  "feature 2, município 1504208 (Marabá): coordenada não finita" (testes acima, `passed`).
+- **R2 (corrigido em `edb7887`).** JSON aninhado demais (`[` × 200.000) levantava `RecursionError` cru no leitor da malha
+  e na checagem da Bronze; agora vira `MalhaFormatError`/`StructureError` (testes acima).
+- **F1 (só nos testes).** `import streamlit` faz `os.environ["MPLBACKEND"] = "Agg"` no processo inteiro
+  (`streamlit/__init__.py`). Como os testes do dashboard importam o Streamlit na coleta, os notebooks executados depois
+  na mesma sessão do pytest (kernels filhos herdam o ambiente) perdiam as figuras (`plt.show()` sem `image/png`),
+  o que reprovaria `test_gold_real.py::test_agregacao_gold__execucao_sem_erro__copia_do_notebook` (≥ 5 imagens) em
+  `make test-all`. Corrigido no `tests/conftest.py` (fixture autouse `_restaura_mplbackend`, que devolve o valor do
+  ambiente anterior à coleta). Sem efeito em produção: `make notebooks` e `make run` não importam o Streamlit.
+
+### `dashboard-apresentacao` (capability `dashboard`)
+
+Suíte de aceitação da change (tarefa 4.1), escrita e executada pelo tester sobre o commit `21e815b` do coder. As 6
+falhas esperadas de `test_dashboard_app.py` vinham das mudanças de interface:
+
+- o título passou do `st.title` para a barra de navegação (`<nav class="bs-navbar">`);
+- a primeira métrica da página passou a ser "Municípios selecionados" (cartão de filtros), e os KPIs do Pará foram
+  para a aba Introdução;
+- a ordem das métricas mudou (6 seções em abas);
+- as escalas em lista deixaram de ser recortadas por `escala_inicio` (D8);
+- `MetricaDashboard.escala` pode ser uma tupla de cores.
+
+Essas falhas foram corrigidas nos testes, sem afrouxar nenhuma conferência numérica (KPIs, quartis, grupos, CSV,
+impressão digital). Nenhum arquivo de `src/`, `config.yaml`, `Makefile` ou `notebooks/` foi alterado.
+
+**Arquivos (contagens com os parâmetros).**
+
+| Arquivo | Testes (antes → agora) | Observação |
+|---|---|---|
+| `tests/test_dashboard_app.py` | 58 → 127 | |
+| `tests/test_dashboard_data.py` | 96 → 269 | |
+| `tests/test_dashboard_config.py` | 25 → 131 | |
+| `tests/integration/test_dashboard_real.py` | 13 → 21 | `integration` |
+
+O apoio `tests/dashboard_support.py` ganhou um manifesto da Bronze sintético (`manifesto_sintetico`: 11 entradas,
+66.077 bytes) e os caminhos absolutos de `paths.bronze` e `dashboard.conteudo` (o `conteudo.yaml` do projeto) na
+config gravada em `tmp_path`. Ganhou também a Gold `muns_gradiente()`: 12 municípios com gradiente monotônico, em que
+os três critérios são atendidos. Valores esperados nessa Gold:
+
+- H1/H2: Q4 − Q1 = +9,00 na taxa pós-neonatal e 0,00 na neonatal precoce;
+- H3: COSANPA com taxa 10,50 e mediana 63,00; Empresa privada com 6,50 e 39,00.
+
+Total: **356 testes novos** (1.348 → 1.704).
+
+**Método.** É o mesmo da change `dashboard-streamlit`:
+
+- AppTest sobre a Gold sintética. As figuras são localizadas pela chave do `st.plotly_chart` (o id do elemento termina
+  em `-<chave>`).
+- Oráculo com `fractions.Fraction` e arredondamento meio para cima escrito no teste, com a formatação pt-BR (sinal
+  `−`/`+`) também escrita no teste.
+- Cores conferidas em HSL com `colorsys`.
+
+Três técnicas novas:
+
+- um espião de `open` (`io.open`/`builtins.open`) que registra arquivo, modo e chamador quando o chamador é código de
+  `src/`;
+- retratos de sha256 + mtime de pastas inteiras, para conferir que nada foi escrito;
+- o DOT do `st.graphviz_chart` lido do proto.
+
+| Requisito / cenário da spec | Testes |
+|---|---|
+| **Renderização sem erro** | `test_dashboard_app.py`: `test_dashboard__renderizacao_sem_erro__gold_sintetica` (título na barra de navegação; as 6 abas; mapa panorama; 2+2+1 mapas nas hipóteses; tabela e download; 5 KPIs), `test_variavel_de_ambiente_troca_o_config`, `test_metrica_do_mapa_selecionavel` (3; ranking com ausentes por último); `integration/test_dashboard_real.py::test_dashboard__renderizacao_sem_erro__gold_real` (KPIs da aba Introdução, rótulos novos das abas) |
+| **Somente Gold** | `test_dashboard__somente_gold__sql_so_referencia_gold`, `..._conexao_read_only_e_fechada`, `..._sem_rede_e_sem_escrita`, `..._sem_src_bronze_no_processo_do_dashboard` (subprocesso: importar o app não carrega `src.bronze`/`src.silver`; ressalva R10), `..._mapa_sem_tiles`, `..._streamlit_sem_telemetria_e_so_localhost`; `test_dashboard_data.py::test_arquivos_bronze_nao_importa_o_coletor` |
+| **Banco ausente** | `test_dashboard__banco_ausente`, `..._sem_esquema_gold` (3), `test_banco_bloqueado_por_escrita_em_outro_processo_vira_mensagem`, `test_config_invalida_vira_mensagem` |
+| **Mapa com os 144 municípios** | `test_dashboard__mapa_na_tela_com_todos_os_municipios`, `test_dashboard__mapa_com_os_144_municipios__na_tela`, `test_mapa_usa_a_topologia_local_e_nao_a_cdn` (7 mapas, todos com `topojsonURL` local); `integration`: `test_dashboard__conteudo_da_introducao__gold_real` (144 features) |
+| **Contraste neonatal precoce em H1 e H2** | `test_dashboard__contraste_neonatal_precoce_em_h1_e_h2` (figuras `quartis_H1`/`quartis_H2`: duas séries lado a lado = oráculo), `test_h3_mostra_o_n_de_cada_grupo` |
+| **Ficha do município** | `test_dashboard__ficha_do_municipio__na_tela` (7 métricas da aba Municípios), `test_ficha_ignora_os_filtros`, `test_ficha_de_municipio_sem_nascidos_vivos` |
+| **Download da tabela** | `test_dashboard__download_da_tabela__na_tela`, `test_busca_na_tabela_filtra_o_csv` |
+| **Filtros fora da barra lateral** | `test_dashboard__filtros_fora_da_barra_lateral` (barra lateral vazia; um multiselect e um slider, no mesmo bloco, antes das abas; nenhum filtro dentro das abas; nenhum `st.sidebar` no código), `..._valem_para_todas_as_secoes` (mapa, dispersões de H1–H3 com 6 pontos, "seleção atual: 6 de 12", "Municípios na seleção", mapa de H3 com "Fora do filtro (6)", CSV; KPIs da Introdução continuam os do Pará), `test_dashboard__filtro_nao_altera_a_gold__na_tela` ("4 de 12", 8 em cinza, sha256 e impressão digital iguais), `test_filtro_que_esvazia_a_selecao_nao_quebra` ("0 de 12"; os três critérios indisponíveis, sem erro) |
+| **Sem inferência** | `test_dashboard__sem_inferencia` (19 padrões), `test_app_nao_calcula_taxas_por_conta_propria` |
+| **Aviso e análise seguinte** | `test_dashboard__aviso_e_analise_seguinte__na_tela` (aviso na Introdução; H1–H3 com o texto de `lauda/08`), `test_analise_seguinte_ausente_vira_aviso_e_nao_erro`, `test_rodape_mostra_o_hash_atual` |
+| **Lista fechada de arquivos** | `test_dashboard__lista_fechada_de_arquivos` (espião de `open` com filtro, ficha e métrica trocados: só `config.yaml`, `conteudo.yaml`, `manifest.json`, `lauda/08`, `lauda/reproducao.json` e `gold_fingerprint.json`; todos em modo `"r"`; chamadores só `data.py`/`config.py`; árvore do ambiente e arquivos do projeto com sha256 + mtime iguais), `..._leituras_no_codigo` (AST: as únicas leituras de arquivo de `src/dashboard/` são as 5 conhecidas) |
+| **Ordem e rótulos das seções** | `test_dashboard__ordem_e_rotulos_das_secoes` (rótulos do `config.yaml` = abas = cabeçalhos "Seção i de 6"), `..._vem_do_config` (rótulos trocados no config, com `<e>` escapado; sem apresentador → "Sem apresentador") |
+| **Apresentador no cabeçalho** | `test_dashboard__apresentador_no_cabecalho` (Rafael em Introdução e Dados, Ramon em H1, Thiago em H2, Davi em H3, só um nome por cabeçalho; Municípios "Consulta livre"; rodapé dos cartões das hipóteses), `test_apresentador_vindo_do_config_e_escapado` (`<script>` e `&` escapados) |
+| **Configuração inválida das seções** | `test_dashboard_config.py`: `test_dashboard__configuracao_invalida_das_secoes__secao_ausente` (6), `..._secao_repetida` (2), `..._fora_de_ordem` (4), `..._apresentador_vazio` (21: 7 valores × 3 seções), `test_secoes_com_id_ou_rotulo_invalidos` (6), `test_secoes_que_nao_sao_lista_de_mapeamentos`, `test_apresentador_opcional_e_aparado`; `test_dashboard_app.py::test_dashboard__configuracao_invalida_das_secoes__na_tela` (mensagem "Configuração inválida" nomeando `dashboard.secoes[2].apresentador`, sem abas nem stack trace) |
+| **Pipeline independente dos textos do dashboard** | `test_dashboard__pipeline_independente_dos_textos_do_dashboard__load_config` (conteúdo inexistente, YAML inválido, diretório: `load_config` só abre o `config.yaml`), `..._run_e_reproduce` (`pipeline --camadas silver gold`, `--gravar-referencia` e `--reproduzir` com código 0 e "Reprodução idêntica", sem abrir nada com "conteudo"; o arquivo inválido intacto e o diretório ausente não criado), `test_pipeline_nao_referencia_o_conteudo_do_dashboard`, `test_conteudo_relativo_resolvido_contra_a_raiz_do_config`, `test_conteudo_precisa_ser_texto` |
+| **Conteúdo ausente ou inválido** | `test_dashboard_data.py`: `test_dashboard__conteudo_ausente_ou_invalido__arquivo` (7), `..._chave_obrigatoria` (13), `..._texto_vazio_ou_tipo_errado` (18), `..._marcador_desconhecido` (27: 9 marcadores, entre eles `{municipios.real}`, `{municipios[0]}`, `!r`, `:>9`, `{}`, `{0}`, × 3 lugares), `test_conteudo_com_chaves_malformadas`, `test_conteudo_com_chaves_literais_escapadas_e_aceito`, `test_carregar_conteudo_nunca_levanta_excecao`; `test_dashboard_app.py::test_dashboard__conteudo_ausente_ou_invalido` (6 casos na tela: um aviso nomeando o arquivo e a chave; nenhum texto longo; mesmas métricas, 15 figuras, tabelas e diagrama da renderização com o conteúdo do projeto; critério ainda avaliado), `test_conteudo_do_projeto_aparece_na_tela` (controle) |
+| **Conteúdo da introdução** | `test_dashboard__conteudo_da_introducao` (pergunta, enunciados de H1–H3, 5 KPIs, mapa + ranking horizontal, aviso de sub-registro, limitações, contexto); `integration`: `..._gold_real` (144 / 371.017 / 1.087 / 2,93 / 3,97; apresentadores; 144 features) |
+| **Arquivos da Bronze listados** | `test_dashboard_data.py::test_dashboard__arquivos_da_bronze_listados__manifesto_versionado` (11 arquivos, 7 fontes, 23.219.849 bytes, valores = manifesto; pula com motivo se `data/bronze/manifest.json` não existe, como na cópia limpa de `test_execucao_pipeline__instalacao_do_zero`), `test_arquivos_bronze_do_manifesto_sintetico`; `test_dashboard_app.py::test_dashboard__arquivos_da_bronze_listados` (7 / 11 / 66.077 na tela; uma tabela por fonte, sha256 abreviado); `integration::test_dashboard__arquivos_da_bronze_listados__na_tela_real` (7 / 11 / 23.219.849; sem avisos) |
+| **Ligação pelas chaves** | `test_dashboard_data.py`: `test_dashboard__ligacao_pelas_chaves__campo_do_codigo_lido_do_config`, `..._arestas_rotuladas_pela_chave`, `test_campos_codigo_seguem_o_config`; `test_dashboard_app.py::test_dashboard__ligacao_pelas_chaves` (tabela id / `properties.codarea` / `D1C` / `Codigo do IBGE`; "11 de 12" do SINISA calculado da Gold; arestas `"<campo> → cod_municipio"` no DOT; regras com marcadores) |
+| **Manifesto ausente ou inválido** | `test_dashboard_data.py::test_dashboard__manifesto_ausente_ou_invalido` (8); `test_dashboard_app.py::test_dashboard__manifesto_ausente_ou_invalido` (4: ausente, JSON inválido, binário, objeto: aviso, 0 arquivos, 7 cartões "Não há arquivo…", demais seções com as mesmas métricas e figuras, nada gravado) |
+| **Entrada malformada no manifesto** | `test_dashboard_data.py`: `..._campo_ausente` (7), `..._size_bytes_nao_inteiro` (8), `..._fonte_sem_arquivo`, `test_entrada_que_nao_e_objeto_cita_so_a_posicao` (4), `test_entrada_com_campo_de_texto_vazio_ou_de_outro_tipo` (18), `test_entrada_de_fonte_fora_do_config_e_omitida`, `test_varias_entradas_malformadas_e_lista_vazia`; `test_dashboard_app.py::test_dashboard__entrada_malformada_no_manifesto` (avisos "entrada nº 4 (índice 3)", nº 6 e nº 11 só pela posição; fontes sem arquivo; 8 arquivos), `test_textos_do_manifesto_nunca_vao_como_html` |
+| **Diagrama fiel ao esquema** | `test_dashboard__diagrama_fiel_ao_esquema` (toda tabela citada existe nos `CREATE TABLE` de `src/silver/schema.sql`/`src/gold/schema.sql`), `..._cobertura_calculada_da_gold`, `test_diagrama_escapa_aspas_e_barras_dos_nomes`, `test_diagrama_sem_ligacoes_ainda_mostra_todas_as_fontes` |
+| **Somente leitura do manifesto** | `test_dashboard__somente_leitura_do_manifesto` (sintético: pasta da Bronze igual); `test_dashboard__arquivos_da_bronze_listados__manifesto_versionado` (manifesto e arquivos reais com sha256 + mtime iguais); `integration`: `..._real` e a fixture `tela_real` (Bronze real igual antes e depois) |
+| **Blocos de cada hipótese** | `test_dashboard__blocos_de_cada_hipotese` (3: cartões 1–5 nessa ordem, com textos do `conteudo.yaml`; dois mapas em H1/H2; mapa categórico com os 5 grupos em H3) |
+| **Como medimos com as categorias da fonte** | `test_dashboard_data.py`: `test_dashboard__como_medimos_com_as_categorias_da_fonte`, `test_como_medimos_segue_o_config`, `test_desfecho_e_contraste_lidos_do_config`; `test_dashboard_app.py`: `test_dashboard__como_medimos_com_as_categorias_da_fonte` (6803/72144; 6805 e as 5 categorias precárias, sem 46290; 2654/2612/5935/5923; papéis de H3 com n), `test_como_medimos_segue_o_config_na_tela` (tirar 92858 do config tira a categoria da tela) |
+| **Critério descritivo avaliado sobre os números exibidos** | `test_dashboard_data.py`: `test_dashboard__criterio_descritivo__quartis` (6, inclusive empate e decisão sem arredondar), `..._gold_sintetica` (2), `test_criterio_quartis_diferencas_das_contagens_sem_arredondar_no_meio`, `test_criterio_atendido_na_gold_com_gradiente`; `test_dashboard_app.py`: `test_dashboard__criterio_descritivo_avaliado_sobre_os_numeros_exibidos` (2: estado e diferenças = oráculo e = KPIs; "Avaliado sobre os 12 municípios"; nota; sem "confirmad/refutad/significativ"), `test_dashboard__criterio_atendido_na_tela` (`alert-success`, "+9,00"/"0,00"); `integration::test_dashboard__criterio_descritivo__gold_real` (H1 −0,48/+0,68 e H2 −1,10/−0,80, "não atendida") |
+| **Critério de H3** | `test_dashboard_data.py`: `test_dashboard__criterio_de_h3` (8: maior dos outros dois, empates, valores exatos), `test_criterio_de_h3_valores_exibidos_e_maior_dos_outros`, `test_criterio_de_h3_na_gold_sintetica`, `test_ids_do_criterio_de_h3_vem_do_config`; `test_dashboard_app.py::test_dashboard__criterio_de_h3` (oráculo de taxa e mediana por grupo, métricas "Maior … entre os outros"); `integration::test_dashboard__criterio_de_h3__gold_real` (59,01/2,91 · 38,02/2,99 · 59,62/3,13; maior dos outros 3,13 e 59,62) |
+| **Critério com filtros** | `test_dashboard_data.py`: `..._quartil_vazio_indisponivel`, `..._grupo_vazio_indisponivel` (3), `test_criterio_quartis_tabela_vazia_e_os_dois_extremos_vazios`; `test_dashboard_app.py`: `test_dashboard__criterio_com_filtros__reavaliado_na_selecao` (mínimo de 500 NV: 10 de 12; oráculo recalculado na seleção; "Vale para a seleção atual (10 de 12 municípios)"), `..._quartil_ou_grupo_vazio` (só COSANPA: H1 "indisponível na seleção" citando Q4, H3 citando os grupos ausentes, KPIs "—") |
+| **Textos sem números da Gold digitados** | `test_dashboard__textos_sem_numeros_da_gold_digitados` (só anos, "14.026", "99", "90" fora de marcadores), `..._marcadores_do_conjunto_fechado`, `test_marcadores_da_gold_sintetica`, `test_preencher_usa_so_os_marcadores`; `integration::..._marcadores_reais` (3,02 e 3,04 = `lauda/08`; Belém 4,28; SINISA 116; sem informação 28) |
+| **Figuras renderizadas sem linhas** | `test_dashboard__figuras_renderizadas_sem_linhas` (4 estados de tela, 15 figuras: só choropleth, barras e scatter com `mode == "markers"`, sem `fill`, `shapes`, `yaxis2`), `..._detecta_violacao` (controle: a checagem reprova scatter sem `mode`, `lines+markers`, `fill`, shape, eixo duplo e pizza); `integration::..._gold_real` |
+| **Código sem linhas** | `test_dashboard__codigo_sem_linhas` (21 padrões: `px.line`, `px.area`, `px.pie`, `go.Pie`, `go.Indicator`, `add_hline`/`vline`/`shape`, `st.line_chart`/`area_chart`/`bar_chart`/`altair_chart`/`vega_lite_chart`, `secondary_y`, `yaxis2`, `mode` com `lines`, `fill=` etc.), `test_codigo_sem_linhas__todo_scatter_declara_mode_markers` (AST) |
+| **Estilo local** | `test_dashboard__estilo_local` (CSS sem `<link>`, `@import`, `<script>`, `url(`, http; literais do código sem isso — docstrings não contam; um único `<style>` injetado; paleta `#0d6efd`/`#f8f9fa`/`#212529`; pilha de fontes do sistema), `test_literais_sem_docstring_pega_o_codigo_e_ignora_a_documentacao` (controle), `..._tema_do_streamlit` |
+| **Barra de navegação** | `test_dashboard__barra_de_navegacao` (logo depois do `<style>`, antes dos filtros e das abas; título e subtítulo do config; sem `st.title`), `test_barra_de_navegacao_escapa_o_titulo` |
+| **Escala rosa do mapa** | `test_dashboard__escala_rosa_do_mapa__cores_do_config` (matiz 300°–350° em todas; primeira com L ≥ 80 % e S ≥ 50 %; clara → escura; cinza `fora` com S ≤ 10 % e L ≥ 5 pontos abaixo), `..._na_tela` (lista inteira, sem recorte; ranking com a mesma escala e faixa e contorno `desfecho`; mapas da taxa em H1/H2; traço "fora" cinza depois do filtro), `test_escala_nomeada_continua_recortada_em_escala_inicio` (Blues a partir de 0,3), `test_escalas_das_metricas_sem_cinza`; `test_dashboard_data.py::test_escala_nomeada_recortada_e_lista_usada_inteira`; `test_dashboard_config.py`: `test_escala_em_lista_invalida` (8), `..._com_duas_cores_e_aceita`, `test_cor_invalida_e_recusada_nomeando_a_chave` (32) |
+| **Mesma cor nas barras** | `test_dashboard__mesma_cor_nas_barras` (quartis de H1/H2: desfecho e contraste; `grupos_taxa` desfecho; `grupos_agua` água; destaque da ficha desfecho sobre `fora`; desfecho, contraste e fora distintos), `..._grupos_sem_rosa` (nenhum grupo com matiz em [300°, 360°]; mapa e dispersão de H3 com `cores.grupos` na ordem), `test_cores_dos_grupos_uma_por_grupo_de_prestador`, `test_cor_de_grupo_invalida_nomeia_o_indice` |
+
+**Mutação dirigida** (cópia do repositório no scratchpad; `src/` do repositório intocado): **5 mutantes, 5 mortos**.
+
+- scatter de H1/H2 com `mode="lines+markers"`;
+- contorno do ranking em preto em vez da cor do desfecho;
+- critério de H3 com `>=` (o empate passaria a atender);
+- critério de H1/H2 sem a comparação com o contraste neonatal precoce;
+- rodapé dos cartões das hipóteses sem o apresentador.
+
+#### Resultado (2026-12-03, Python 3.12, pytest 9.2.0, Streamlit 1.68.0, Plotly 7.2.0, DuckDB 2.0.1; sobre `21e815b`)
+
+| Comando | Resultado |
+|---|---|
+| `make test` | **1601 passed, 2 skipped, 103 deselected** (código 0; 3 min) |
+| `make test-all` | **1704 passed, 2 skipped (0 falhas)** (código 0; 6 min 47 s) |
+| `.venv/bin/python -m pytest -m "not integration" --cov=src --cov-report=term-missing` | 1601 passed, 2 skipped; **99 %** de `src/` (3.962 instruções, 38 não cobertas) |
+
+Detalhe da cobertura:
+
+- `src/dashboard/data.py` **100 %** (456 instruções); `estilo.py` e `__init__.py` 100 %.
+- `src/dashboard/app.py` **99 %** (608 instruções). Linhas não cobertas:
+  - 28: `sys.path`, só usado por `streamlit run`;
+  - 156 e 208: depois de `st.stop()`, inalcançáveis;
+  - 1226: rodapé "idêntica à referência", coberto só pela integração.
+- `src/config.py` 97 % (as linhas não cobertas são da Silver, anteriores a esta change).
+
+Os 2 pulados são os mesmos de antes (root lê arquivo sem permissão).
+
+Na primeira rodada de `make test-all`, `test_project_files.py::test_execucao_pipeline__instalacao_do_zero` falhou.
+A causa estava no teste novo, não no app: a cópia limpa do repositório não leva `data/`, e o teste novo
+`test_dashboard__arquivos_da_bronze_listados__manifesto_versionado` lia `data/bronze/manifest.json` sem checar se o
+arquivo existia. O teste passou a pular com motivo quando o manifesto não existe, e a segunda rodada passou. Conferido
+também numa cópia sem `data/`: 526 passed, 1 skipped.
+
+Observações sobre o código de produção (nenhuma corrigida pelo tester):
+
+- **O1 — divergência com o texto do requisito, sem cenário que a cubra.** O requisito "Cor do desfecho em rosa-claro"
+  e o D8 pedem a taxa pós-neonatal "com a mesma cor rosa nos gráficos de barras e de dispersão". Na implementação:
+  - em H1/H2 (`_figura_dispersao_quartis`), os pontos são coloridos pelo quartil de exposição (amostras de
+    Blues/Purples, `_cores_quartis`), mesmo com o eixo y na taxa pós-neonatal;
+  - em H3 (`_dispersao_grupos`), os pontos usam as cores dos grupos.
+
+  Nenhuma dispersão usa `cores.desfecho`. Reprodução: renderizar o app e ler `marker.color` dos traços de
+  `dispersao_H1`. São 4 tons de azul, nenhum `#D63384`.
+- **O2 — baixa severidade.** Entradas duplicadas no manifesto (mesmo `source_id` e `filename`) não são detectadas e
+  entram duas vezes em "Arquivos brutos" e no tamanho total. Reprodução: duplicar uma entrada do manifesto sintético
+  → `data.arquivos_bronze` devolve 12 linhas.
+- **O3 — informativa.** Com `conteudo.yaml` inválido, o diagrama de ligação continua com todas as fontes, mas sem as
+  arestas das regras, porque as ligações vêm do conteúdo. As tabelas e números continuam, como pede o cenário.
+
+### `migracao-postgresql` (capability nova `banco-de-dados`; ajustes em todas as outras)
+
+Todos os testes passaram a rodar contra um servidor PostgreSQL (decisão 80): a fixture autouse `_banco_temporario`
+(`tests/conftest.py`) põe em `PGDATABASE` um banco exclusivo por teste (`saneamento_teste_<pid>_<n>`), criado sob demanda
+e apagado no fim; fixtures de módulo (ambiente sintético do dashboard, Silver/Gold reais) usam bancos `…_env<n>`
+(`tests/db_support.banco_compartilhado`), apagados no fim da sessão. Sem servidor acessível, a sessão termina com
+"PostgreSQL indisponível" e a orientação do `.env`. Os testes de `tests/integration/` leem o banco do projeto
+(`tests/integration/banco_real.py`, só psycopg e stdlib) e pulam com motivo se a Gold não existir.
+
+O que mudou nos testes (o que eles verificam não mudou; nenhum foi removido):
+
+- catálogo: `duckdb_tables()`/`duckdb_columns()`/`duckdb_constraints()`/`duckdb_indexes()` → `information_schema`,
+  `pg_constraint`, `pg_index`, `pg_attribute` (`tests/db_support.catalogo`, que expõe o tipo canônico e o declarado,
+  `VARCHAR(7)`);
+- mensagens de erro do PostgreSQL ("violates check constraint", "not-null constraint", "duplicate key", "is not
+  present in table");
+- "o banco não mudou": sha256 do arquivo → `estado_do_banco` (OID e md5 do conteúdo de cada tabela); cópias do banco
+  por `CREATE DATABASE … TEMPLATE`;
+- dashboard: banco bloqueado = outro processo com `LOCK TABLE … ACCESS EXCLUSIVE` nas tabelas da Gold (a leitura desiste
+  após `lock_timeout`); sessão somente leitura recusa escrita; conexão fechada conferida em `pg_stat_activity`.
+
+Testes novos: `tests/test_db.py` (cenários "Banco criado uma vez" — UTF8 e ordenação `C`, sem recriar —, "Servidor
+inacessível" — código 1, rótulo `postgresql://…@localhost:9/…`, sem a senha no log —, `--limpar` só apaga `silver` e
+`gold`, config inválida, sessão somente leitura); em `tests/test_config.py`, precedência das variáveis `PG*` (vazias
+não valem), chave `password` recusada, porta inválida, nenhuma senha no `config.yaml`; em `tests/test_project_files.py`,
+`.env` ignorado, `.env.example` com as cinco variáveis e `PGPASSWORD` vazio, `Makefile` com `-include .env` e export só
+das `PG*` definidas, nenhuma senha em `src/`, alvo `db`.
+
+#### Resultado (2026-12-03, Python 3.12, pytest 9.2.0, PostgreSQL 16.15, psycopg 3.3.9; sobre `7fbdd0b`)
+
+- `make test-all`: **1.727 passed, 2 skipped** em 7 min 37 s (os 2 pulados são os de sempre: root lê arquivo sem
+  permissão). Inclui `test_execucao_pipeline__instalacao_do_zero` (cópia limpa do repositório, `make setup` + `make test`).
+- `make reproduce`: "Reprodução idêntica: hash global f9bc7e65…b014f igual ao de referência".
+- Primeira rodada de `make test-all`: 3 falhas, todas dos testes e corrigidas. (1) O subprocesso que bloqueia a Gold lia
+  `PGHOST`/`PGUSER` vazios exportados pelo `Makefile` e caía no socket local como `root`; o `Makefile` passou a exportar
+  só as `PG*` definidas e não vazias, e o subprocesso recebe host, porta e usuário explícitos. (2) A mesma causa
+  derrubava o `make test` da instalação do zero. (3) `test_integridade` não mapeava o tipo `UNIQUE` para o `contype`
+  `u`; agora confere as 6 restrições UNIQUE (5 na Silver, 1 na Gold) e que nenhuma tem duplicata.

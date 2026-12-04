@@ -59,7 +59,7 @@ def test_primeira_coleta_grava_bytes_e_manifesto(config: Config) -> None:
     report = _run(config, server)
 
     tasks = plan_downloads(config)
-    assert report.count(Outcome.DOWNLOADED) == 10 and not report.failures
+    assert report.count(Outcome.DOWNLOADED) == 11 and not report.failures
     for task in tasks:
         path = config.paths.bronze / task.source_id / task.filename
         assert path.read_bytes() == contents[task.url]
@@ -87,7 +87,7 @@ def test_ingestao_bronze__paralelo_igual_ao_sequencial(write_config, base_config
     (files_1, manifest_1), (files_n, manifest_n) = snapshots
     assert files_1 == files_n
     assert manifest_1 == manifest_n
-    assert len(manifest_1) == len({(e["source_id"], e["filename"]) for e in manifest_1}) == 10
+    assert len(manifest_1) == len({(e["source_id"], e["filename"]) for e in manifest_1}) == 11
 
 
 def test_paralelo_usa_varias_threads(config: Config) -> None:
@@ -107,10 +107,10 @@ def test_ingestao_bronze__falha_definitiva_de_um_arquivo(config: Config) -> None
 
     report = _run(config, server)
 
-    assert report.count(Outcome.DOWNLOADED) == 9 and report.count(Outcome.FAILED) == 1
+    assert report.count(Outcome.DOWNLOADED) == 10 and report.count(Outcome.FAILED) == 1
     assert server.calls_to(failing.url) == 1 + config.http.max_retries
     assert [e["filename"] for e in _manifest_raw(config)].count("rc_obitos_2022.json") == 0
-    assert len(_manifest_raw(config)) == 9
+    assert len(_manifest_raw(config)) == 10
     assert not (config.paths.bronze / "rc_obitos" / "rc_obitos_2022.json").exists()
     with pytest.raises(BronzeCollectionError, match=r"rc_obitos/rc_obitos_2022\.json"):
         raise_for_failures(report)
@@ -132,7 +132,7 @@ def test_run_da_camada_termina_com_erro_nomeando_todos_os_que_falharam(
     assert "2 arquivo(s)" in message
     assert "sinisa2023/sinisa2023.zip (falhou após 1 tentativa(s): HTTP 404" in message
     assert "ibge_municipios/ibge_municipios.json" in message
-    assert len(_manifest_raw(config)) == 8
+    assert len(_manifest_raw(config)) == 9
 
 
 def test_excecao_inesperada_numa_tarefa_fica_isolada(config: Config) -> None:
@@ -142,7 +142,7 @@ def test_excecao_inesperada_numa_tarefa_fica_isolada(config: Config) -> None:
 
     report = _run(config, server)
 
-    assert report.count(Outcome.FAILED) == 1 and report.count(Outcome.DOWNLOADED) == 9
+    assert report.count(Outcome.FAILED) == 1 and report.count(Outcome.DOWNLOADED) == 10
     assert "RuntimeError" in (report.failures[0].error or "")
 
 
@@ -155,7 +155,7 @@ def test_ingestao_bronze__segunda_execucao(config: Config) -> None:
     report = _run(config, server)
 
     assert len(server.calls) == calls_before
-    assert report.count(Outcome.SKIPPED) == 10
+    assert report.count(Outcome.SKIPPED) == 11
     assert _manifest_raw(config) == first_manifest
 
 
@@ -170,7 +170,7 @@ def test_ingestao_bronze__arquivo_corrompido_localmente(config: Config) -> None:
     report = _run(config, server)
 
     assert server.calls_to(task.url) == calls_before + 1
-    assert report.count(Outcome.DOWNLOADED) == 1 and report.count(Outcome.SKIPPED) == 9
+    assert report.count(Outcome.DOWNLOADED) == 1 and report.count(Outcome.SKIPPED) == 10
     assert path.read_bytes() == contents[task.url]
     entry = load_manifest(config.paths.bronze / MANIFEST_FILENAME)[task.key]
     assert entry.sha256 == sha256_file(path)
@@ -186,10 +186,10 @@ def test_ingestao_bronze__recoleta_forcada(config: Config) -> None:
 
     report = _run(config, server, refresh=True)
 
-    assert len(server.calls) == calls_before + 10
-    assert report.count(Outcome.DOWNLOADED) == 10
+    assert len(server.calls) == calls_before + 11
+    assert report.count(Outcome.DOWNLOADED) == 11
     assert all(e["collected_at_utc"] != "2000-01-01T00:00:00Z" for e in _manifest_raw(config))
-    assert len(_manifest_raw(config)) == 10
+    assert len(_manifest_raw(config)) == 11
 
 
 def test_ingestao_bronze__arquivo_sem_entrada_no_manifesto(config: Config) -> None:
@@ -219,7 +219,7 @@ def test_ingestao_bronze__recoleta_falha_com_versao_anterior_valida(config: Conf
     path = config.paths.bronze / task.source_id / task.filename
     assert path.read_bytes() == contents[task.url]
     assert next(e for e in _manifest_raw(config) if e["source_id"] == "sinisa2023") == old_entry
-    assert report.count(Outcome.FAILED) == 1 and report.count(Outcome.DOWNLOADED) == 9
+    assert report.count(Outcome.FAILED) == 1 and report.count(Outcome.DOWNLOADED) == 10
     assert not list(config.paths.bronze.rglob("*.part"))
     with pytest.raises(BronzeCollectionError, match=re.escape(task.relative_path)):
         raise_for_failures(report)
@@ -238,11 +238,11 @@ def test_ingestao_bronze__log_de_uma_coleta_com_um_arquivo_pulado(
 
     lines = [r.getMessage() for r in caplog.records if r.name == "src.bronze.collect"]
     per_file = [line for line in lines if re.match(r"^\[(baixado|pulado|falhou)\] ", line)]
-    assert len(per_file) == 10
+    assert len(per_file) == 11
     assert all(re.search(r" — \d+ bytes em \d+\.\d{3} s", line) for line in per_file)
     assert sum(line.startswith("[pulado] ibge_municipios/") for line in per_file) == 1
-    assert sum(line.startswith("[baixado] ") for line in per_file) == 9
-    assert any("9 baixados, 1 pulados, 0 falhos" in line for line in lines)
+    assert sum(line.startswith("[baixado] ") for line in per_file) == 10
+    assert any("10 baixados, 1 pulados, 0 falhos" in line for line in lines)
 
 
 def test_manifesto_ilegivel_e_tratado_como_vazio(config: Config) -> None:
@@ -252,7 +252,7 @@ def test_manifesto_ilegivel_e_tratado_como_vazio(config: Config) -> None:
 
     report = _run(config, server)
 
-    assert report.count(Outcome.DOWNLOADED) == 10 and len(_manifest_raw(config)) == 10
+    assert report.count(Outcome.DOWNLOADED) == 11 and len(_manifest_raw(config)) == 11
 
 
 def test_url_alterada_no_config_forca_nova_coleta(write_config, base_config) -> None:  # type: ignore[no-untyped-def]
@@ -275,9 +275,9 @@ def test_run_da_camada_com_refresh(config: Config, monkeypatch: pytest.MonkeyPat
 
     bronze.run(config, RunOptions())
     bronze.run(config, RunOptions())
-    assert len(server.calls) == 10
+    assert len(server.calls) == 11
     bronze.run(config, RunOptions(refresh=True))
-    assert len(server.calls) == 20
+    assert len(server.calls) == 22
 
 
 def _patch_layer(monkeypatch: pytest.MonkeyPatch, server: FakeServer) -> None:

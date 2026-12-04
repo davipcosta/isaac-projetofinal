@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,10 @@ def test_config_do_repositorio_carrega() -> None:
     assert config.paths.data == PROJECT_ROOT / "data"
     assert config.paths.bronze == PROJECT_ROOT / "data" / "bronze"
     assert config.paths.logs == PROJECT_ROOT / "data" / "logs"
-    assert config.paths.warehouse == PROJECT_ROOT / "data" / "warehouse.duckdb"
+    assert config.database.host == (os.environ.get("PGHOST") or "localhost")
+    assert config.database.port == int(os.environ.get("PGPORT") or 5432)
+    assert config.database.user == (os.environ.get("PGUSER") or "postgres")
+    assert config.database.dbname == os.environ["PGDATABASE"]  # banco temporário do teste (conftest)
     assert config.log_file == PROJECT_ROOT / "data" / "logs" / "pipeline.log"
     assert config.paths.benchmarks == PROJECT_ROOT / "data" / "benchmarks"
     assert config.http.max_workers >= 1
@@ -32,17 +36,71 @@ def test_caminhos_relativos_resolvidos_contra_diretorio_do_config(config_file: P
     config = load_config(config_file)
 
     assert config.root == tmp_path.resolve()
-    assert config.paths.warehouse == tmp_path.resolve() / "data" / "warehouse.duckdb"
     assert all(p.is_absolute() for p in dataclasses.astuple(config.paths))
 
 
 def test_caminho_absoluto_e_preservado(
     write_config: Callable[[dict[str, Any]], Path], base_config: dict[str, Any], tmp_path: Path
 ) -> None:
-    absolute = tmp_path / "outro" / "banco.duckdb"
-    base_config["paths"]["warehouse"] = str(absolute)
+    absolute = tmp_path / "outro" / "relatorios"
+    base_config["paths"]["reports"] = str(absolute)
 
-    assert load_config(write_config(base_config)).paths.warehouse == absolute
+    assert load_config(write_config(base_config)).paths.reports == absolute
+
+
+# --- Seção database (PostgreSQL) ----------------------------------------------------------------------------------
+
+
+def test_database__variaveis_pg_tem_precedencia_sobre_a_secao(
+    write_config: Callable[[dict[str, Any]], Path], base_config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PGHOST", "servidor.lab")
+    monkeypatch.setenv("PGPORT", "5433")
+    monkeypatch.setenv("PGDATABASE", "outro_banco")
+    monkeypatch.setenv("PGUSER", "aluno")
+
+    db = load_config(write_config(base_config)).database
+
+    assert (db.host, db.port, db.dbname, db.user) == ("servidor.lab", 5433, "outro_banco", "aluno")
+    assert db.label == "postgresql://aluno@servidor.lab:5433/outro_banco"  # sem senha
+
+
+def test_database__variavel_vazia_nao_sobrepoe_a_secao(
+    write_config: Callable[[dict[str, Any]], Path], base_config: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for variavel in ("PGHOST", "PGPORT", "PGDATABASE", "PGUSER"):
+        monkeypatch.setenv(variavel, "  ")
+    base_config["database"]["dbname"] = "da_secao"
+
+    db = load_config(write_config(base_config)).database
+
+    assert (db.host, db.port, db.dbname, db.user) == ("localhost", 5432, "da_secao", "postgres")
+
+
+def test_database__senha_no_arquivo_e_recusada(
+    write_config: Callable[[dict[str, Any]], Path], base_config: dict[str, Any]
+) -> None:
+    base_config["database"]["password"] = "segredo"
+
+    with pytest.raises(ConfigError, match=r"'database\.password'.*PGPASSWORD"):
+        load_config(write_config(base_config))
+
+
+@pytest.mark.parametrize("porta", ["0", "70000", "abc"])
+def test_database__porta_invalida_no_ambiente(
+    write_config: Callable[[dict[str, Any]], Path], base_config: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+    porta: str,
+) -> None:
+    monkeypatch.setenv("PGPORT", porta)
+
+    with pytest.raises(ConfigError, match=r"'database\.port'"):
+        load_config(write_config(base_config))
+
+
+def test_database__config_do_repositorio_nao_tem_senha() -> None:
+    texto = (PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8")
+
+    assert "password" not in texto.split("\ndatabase:", 1)[1].split("\nlogging:", 1)[0]
 
 
 def test_tipos_http(config_file: Path) -> None:
@@ -67,7 +125,8 @@ def test_config_e_congelada(config_file: Path) -> None:
         ("paths", "data"),
         ("paths", "bronze"),
         ("paths", "logs"),
-        ("paths", "warehouse"),
+        ("database", "maintenance_dbname"),
+        ("database", "connect_timeout"),
         ("paths", "benchmarks"),
         ("http", "timeout"),
         ("http", "max_workers"),
@@ -111,7 +170,8 @@ def test_secao_obrigatoria_ausente(
         ("http", "backoff_base", "rápido"),
         ("logging", "level", "VERBOSO"),
         ("logging", "filename", "sub/pipeline.log"),
-        ("paths", "warehouse", ""),
+        ("database", "maintenance_dbname", ""),
+        ("database", "connect_timeout", 0),
     ],
 )
 def test_valor_invalido_nomeia_a_chave(
@@ -202,7 +262,7 @@ def test_caminhos_independem_do_diretorio_corrente(
     config = load_config(config_file)
 
     assert config.paths.data == tmp_path.resolve() / "data"
-    assert outro not in config.paths.warehouse.parents
+    assert outro not in config.paths.reports.parents
 
 
 def test_caminho_do_config_relativo_ao_cwd(config_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -257,7 +317,9 @@ def test_arquivo_fora_de_utf8_vira_config_error(tmp_path: Path, base_config: dic
 
     base_config["project"]["name"] = "Pará"
     path = tmp_path / "config.yaml"
-    path.write_bytes(yaml.safe_dump(base_config, allow_unicode=True).encode("latin-1"))
+    # caracteres sem equivalente em Latin-1 (Σ e travessões dos textos da seção dashboard) viram "?"; o "á" de
+    # "Pará" continua em Latin-1 (0xE1), que não é UTF-8 válido
+    path.write_bytes(yaml.safe_dump(base_config, allow_unicode=True).encode("latin-1", errors="replace"))
 
     with pytest.raises(ConfigError):
         load_config(path)
@@ -297,9 +359,9 @@ def test_yaml_malformado_variantes(tmp_path: Path, conteudo: str) -> None:
 def test_chave_com_valor_nulo_conta_como_ausente(
     write_config: Callable[[dict[str, Any]], Path], base_config: dict[str, Any]
 ) -> None:
-    base_config["paths"]["warehouse"] = None
+    base_config["paths"]["reports"] = None
 
-    with pytest.raises(ConfigError, match=r"ausente.*'paths\.warehouse'"):
+    with pytest.raises(ConfigError, match=r"ausente.*'paths\.reports'"):
         load_config(write_config(base_config))
 
 
@@ -316,7 +378,8 @@ def test_secao_com_tipo_errado(
 @pytest.mark.parametrize(
     "secao, chave, valor",
     [
-        ("paths", "warehouse", 123),
+        ("paths", "reports", 123),
+        ("database", "connect_timeout", "10"),
         ("paths", "data", ["data"]),
         ("paths", "logs", "   "),
         ("project", "name", ""),
@@ -383,14 +446,15 @@ def test_fonte_com_parametros_que_nao_sao_mapeamento(
 
 
 def test_chave_obrigatoria_ausente_no_config_do_repositorio_copiado(tmp_path: Path) -> None:
-    """Remove `paths.warehouse` de uma cópia do config.yaml real (com comentários) e confere a mensagem."""
+    """Remove `database.maintenance_dbname` de uma cópia do config.yaml real (com comentários) e confere a mensagem."""
     original = (PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8")
-    sem_banco = "\n".join(line for line in original.splitlines() if not line.strip().startswith("warehouse:"))
+    sem_banco = "\n".join(line for line in original.splitlines()
+                           if not line.strip().startswith("maintenance_dbname:"))
     assert sem_banco != original
     path = tmp_path / "config.yaml"
     path.write_text(sem_banco, encoding="utf-8")
 
-    with pytest.raises(ConfigError, match=r"'paths\.warehouse'"):
+    with pytest.raises(ConfigError, match=r"'database\.maintenance_dbname'"):
         load_config(path)
 
 

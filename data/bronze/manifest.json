@@ -20,6 +20,16 @@
     "format": "sidra_json"
   },
   {
+    "source_id": "ibge_malha_municipal",
+    "filename": "ibge_malha_municipal.geojson",
+    "path": "ibge_malha_municipal/ibge_malha_municipal.geojson",
+    "url": "https://servicodados.ibge.gov.br/api/v3/malhas/estados/15?formato=application/vnd.geo%2Bjson&intrarregiao=municipio&qualidade=intermediaria",
+    "collected_at_utc": "2026-12-03T12:55:48Z",
+    "sha256": "88ec5a369b5e29c86bf6c9a71d1f77e9176f52d94e99f0b155dab851bed9a163",
+    "size_bytes": 755558,
+    "format": "geojson"
+  },
+  {
     "source_id": "ibge_municipios",
     "filename": "ibge_municipios.json",
     "path": "ibge_municipios/ibge_municipios.json",

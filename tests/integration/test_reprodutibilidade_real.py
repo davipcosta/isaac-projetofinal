@@ -6,7 +6,7 @@ referência" e "Bronze, benchmarks e logs preservados" (estes três num `git clo
 `Makefile`: `make setup`, `make clean`, `make all`, `make reproduce`).
 
 Além da implementação (`src.gold.fingerprint`), o hash da referência é recalculado por um **oráculo** escrito aqui a
-partir do texto do design (decisão 1), só com `duckdb`, `json` e `hashlib`.
+partir do texto do design (decisões 1 e 75), só com `psycopg`, `json` e `hashlib`.
 """
 
 from __future__ import annotations
@@ -22,10 +22,11 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-import duckdb
+import psycopg
 import pytest
 import yaml
 
+from tests.integration import banco_real
 from tests.integration import oraculo_bronze as ob
 
 pytestmark = pytest.mark.integration
@@ -41,18 +42,31 @@ def _referencia() -> dict[str, Any]:
     return json.loads(ob.REFERENCIA.read_text(encoding="utf-8"))
 
 
-def _impressao_oraculo(warehouse: Path) -> tuple[str, dict[str, str]]:
+_TIPO_CANONICO: dict[str, str] = {"character varying": "VARCHAR", "text": "VARCHAR", "integer": "INTEGER",
+                                   "smallint": "SMALLINT"}
+"""Vocabulário canônico de tipos do design (decisão 75): `numeric(p,s)` → `DECIMAL(p,s)`, sem comprimento no texto."""
+
+
+def _tipo(formatado: str) -> str:
+    base = formatado.split("(", 1)[0]
+    return _TIPO_CANONICO.get(base) or ("DECIMAL" + formatado[len("numeric"):] if base == "numeric" else formatado)
+
+
+def _impressao_oraculo(dbname: str = banco_real.BANCO) -> tuple[str, dict[str, str]]:
     """Hash global e por tabela da Gold, pela serialização canônica do design (independente de `src`)."""
-    con = duckdb.connect(str(warehouse), read_only=True)
-    try:
+    with banco_real.conectar(dbname) as con:
         tabelas = sorted(r[0] for r in con.execute(
-            "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'gold'").fetchall())
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'gold'").fetchall())
         hashes: dict[str, str] = {}
         for t in tabelas:
-            colunas = con.execute("SELECT column_name, data_type FROM duckdb_columns() WHERE schema_name = 'gold' "
-                                  "AND table_name = ? ORDER BY column_index", [t]).fetchall()
-            pk = con.execute("SELECT constraint_column_names FROM duckdb_constraints() WHERE schema_name = 'gold' "
-                             "AND table_name = ? AND constraint_type = 'PRIMARY KEY'", [t]).fetchone()[0]  # type: ignore[index]
+            colunas = [(c, _tipo(k)) for c, k in con.execute(
+                "SELECT a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+                "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
+                [f"gold.{t}"]).fetchall()]
+            pk = [r[0] for r in con.execute(
+                "SELECT a.attname FROM pg_index x, unnest(x.indkey) WITH ORDINALITY AS u(attnum, ord) "
+                "JOIN pg_attribute a ON a.attrelid = %s::regclass AND a.attnum = u.attnum "
+                "WHERE x.indrelid = %s::regclass AND x.indisprimary ORDER BY u.ord", [f"gold.{t}"] * 2).fetchall()]
             linhas = con.execute(f"SELECT {', '.join(c for c, _ in colunas)} FROM gold.{t} "
                                  f"ORDER BY {', '.join(pk)}").fetchall()
             texto = json.dumps([[c, k] for c, k in colunas]) + "\n" + "\n".join(
@@ -60,8 +74,6 @@ def _impressao_oraculo(warehouse: Path) -> tuple[str, dict[str, str]]:
                 for linha in linhas)
             hashes[t] = hashlib.sha256(texto.encode("utf-8")).hexdigest()
         return hashlib.sha256(json.dumps([[t, h] for t, h in hashes.items()]).encode("utf-8")).hexdigest(), hashes
-    finally:
-        con.close()
 
 
 def _manifesto() -> dict[str, str]:
@@ -73,7 +85,8 @@ def _manifesto() -> dict[str, str]:
 
 def test_reprodutibilidade__referencia_coerente_com_a_execucao() -> None:
     impressao_arquivo = ob.PROJECT_ROOT / "data" / "reports" / "gold_fingerprint.json"
-    _exige(ob.WAREHOUSE, impressao_arquivo, ob.BRONZE / "manifest.json")
+    _exige(impressao_arquivo, ob.BRONZE / "manifest.json")
+    banco_real.conectar_ou_pular().close()
     referencia = _referencia()
     impressao = json.loads(impressao_arquivo.read_text(encoding="utf-8"))
 
@@ -82,7 +95,7 @@ def test_reprodutibilidade__referencia_coerente_com_a_execucao() -> None:
     assert impressao["linhas_por_tabela"] == referencia["linhas_por_tabela"] == {
         "dim_municipio": 144, "dim_tipo_prestador_agua": 5, "fato_saneamento_mortalidade": 144}
     assert referencia["bronze_sha256"] == _manifesto()
-    assert len(referencia["bronze_sha256"]) == 10
+    assert len(referencia["bronze_sha256"]) == 11
     for relativo, sha in referencia["bronze_sha256"].items():
         assert hashlib.sha256((ob.BRONZE / relativo).read_bytes()).hexdigest() == sha, relativo
     assert impressao["fora_do_hash"]["manifesto_bronze_sha256"] == hashlib.sha256(
@@ -90,19 +103,19 @@ def test_reprodutibilidade__referencia_coerente_com_a_execucao() -> None:
 
 
 def test_hash_da_referencia_recalculado_pelo_oraculo_do_design() -> None:
-    _exige(ob.WAREHOUSE)
-    hash_global, por_tabela = _impressao_oraculo(ob.WAREHOUSE)
+    banco_real.conectar_ou_pular().close()
+    hash_global, por_tabela = _impressao_oraculo()
     referencia = _referencia()
 
     assert por_tabela == referencia["hashes_por_tabela"]
     assert hash_global == referencia["hash_global"]
 
 
-def test_referencia_cita_a_versao_do_duckdb_fixada() -> None:
-    requisitos = (ob.PROJECT_ROOT / "requirements.txt").read_text(encoding="utf-8")
-    versao = re.search(r"^duckdb==(\S+)$", requisitos, re.MULTILINE)
+def test_referencia_cita_a_versao_do_postgresql() -> None:
+    fora = _referencia()["fora_do_hash"]
 
-    assert versao and _referencia()["fora_do_hash"]["duckdb_versao"] == versao.group(1)
+    assert set(fora) == {"postgresql_versao", "gerado_em_utc"}
+    assert re.match(r"^\d+(\.\d+)?\b", fora["postgresql_versao"]), fora
 
 
 # --- Reprodução sobre a Bronze real, com --config em tmp_path ----------------------------------------------------
@@ -110,9 +123,9 @@ def test_referencia_cita_a_versao_do_duckdb_fixada() -> None:
 
 def _config_tmp(destino: Path) -> Path:
     dados = yaml.safe_load((ob.PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
-    dados["paths"].update(bronze=str(ob.BRONZE), warehouse=str(destino / "warehouse.duckdb"),
-                          reports=str(destino / "reports"), logs=str(destino / "logs"),
+    dados["paths"].update(bronze=str(ob.BRONZE), reports=str(destino / "reports"), logs=str(destino / "logs"),
                           benchmarks=str(destino / "benchmarks"))
+    dados["database"]["dbname"] = os.environ["PGDATABASE"]  # banco temporário do teste (conftest)
     dados["reproducao"]["referencia"] = str(ob.REFERENCIA)
     caminho = destino / "config.yaml"
     caminho.write_text(yaml.safe_dump(dados, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -129,7 +142,7 @@ def test_reprodutibilidade__reproducao_identica__bronze_real(tmp_path: Path) -> 
 
     assert resultado.returncode == 0, resultado.stderr[-3000:]
     assert f"Reprodução idêntica: hash global {_referencia()['hash_global']}" in resultado.stderr
-    assert _impressao_oraculo(tmp_path / "warehouse.duckdb")[0] == _referencia()["hash_global"]
+    assert _impressao_oraculo(os.environ["PGDATABASE"])[0] == _referencia()["hash_global"]
     assert ob.REFERENCIA.read_bytes() == referencia_antes  # a reprodução nunca regrava a referência
 
 
@@ -157,7 +170,8 @@ def test_reprodutibilidade__clone_novo_reproduz_a_referencia(tmp_path: Path) -> 
     subprocess.run(["git", "clone", "--quiet", "--no-local", str(ob.PROJECT_ROOT), str(clone)], check=True,
                    capture_output=True, text=True, timeout=600)
     assert (clone / "data" / "bronze" / "manifest.json").is_file()  # o clone já traz a Bronze
-    assert not (clone / "data" / "warehouse.duckdb").exists() and not (clone / ".venv").exists()
+    assert not (clone / ".env").exists() and not (clone / ".venv").exists()
+    assert os.environ["PGDATABASE"] != banco_real.BANCO  # os alvos do make usam o banco temporário do teste
     env_rede = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
 
     setup = _make("setup", clone, env_rede)
@@ -171,10 +185,10 @@ def test_reprodutibilidade__clone_novo_reproduz_a_referencia(tmp_path: Path) -> 
     tudo = _make("all", clone, sem_rede)
     assert tudo.returncode == 0, tudo.stdout[-3000:] + tudo.stderr[-3000:]
     log = (clone / "data" / "logs" / "pipeline.log").read_text(encoding="utf-8")
-    # a camada bronze do pipeline e a célula de coleta do notebook 01_bronze: as duas pulam os 10 arquivos
+    # a camada bronze do pipeline e a célula de coleta do notebook 01_bronze: as duas pulam os 11 arquivos
     resumos = re.findall(r"Resumo da coleta Bronze: (\d+) baixados, (\d+) pulados, (\d+) falhos", log)
-    assert resumos and set(resumos) == {("0", "10", "0")}, resumos
-    assert log.count("[pulado]") == 10 * len(resumos) and "[baixado]" not in log and "[falhou]" not in log
+    assert resumos and set(resumos) == {("0", "11", "0")}, resumos
+    assert log.count("[pulado]") == 11 * len(resumos) and "[baixado]" not in log and "[falhou]" not in log
     for camada in ("bronze", "silver", "gold"):
         assert f"Camada {camada}: fim" in log
     saida = tudo.stderr + log
@@ -204,4 +218,4 @@ def test_reprodutibilidade__clone_novo_reproduz_a_referencia(tmp_path: Path) -> 
     status = subprocess.run(["git", "status", "--porcelain", "--", "data/bronze"], cwd=clone, capture_output=True,
                             text=True, check=True).stdout
     assert status == ""
-    assert _impressao_oraculo(clone / "data" / "warehouse.duckdb")[0] == _referencia()["hash_global"]
+    assert _impressao_oraculo(os.environ["PGDATABASE"])[0] == _referencia()["hash_global"]

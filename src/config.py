@@ -1,7 +1,7 @@
 """Carregamento e validação do `config.yaml` do pipeline.
 
 Todos os parâmetros do pipeline (caminhos, HTTP, paralelismo, benchmark, notebooks, fontes, regras de limpeza da
-Silver e de agregação da Gold, impressão digital e referência de reprodução) vêm de um único arquivo
+Silver e de agregação da Gold, impressão digital e referência de reprodução, textos do dashboard) vêm de um único arquivo
 YAML. Este módulo o converte em dataclasses congeladas, resolve os caminhos relativos contra o diretório do
 arquivo (raiz do projeto) e valida as chaves obrigatórias, levantando `ConfigError` com o nome da chave
 ausente ou inválida.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ _LOG_LEVELS: frozenset[str] = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "C
 
 REQUIRED_SOURCE_IDS: tuple[str, ...] = (
     "ibge_municipios",
+    "ibge_malha_municipal",
     "censo2022_agua",
     "censo2022_esgoto",
     "rc_obitos",
@@ -34,7 +36,7 @@ REQUIRED_SOURCE_IDS: tuple[str, ...] = (
 )
 """Ids de fonte que o `config.yaml` deve declarar em `sources` (as camadas dependem deles)."""
 
-SOURCE_FORMATS: frozenset[str] = frozenset({"sidra_json", "json", "zip"})
+SOURCE_FORMATS: frozenset[str] = frozenset({"sidra_json", "json", "geojson", "zip"})
 """Formatos de arquivo bruto aceitos (cada um tem sua checagem estrutural na Bronze)."""
 
 YEAR_PLACEHOLDER: str = "{ano}"
@@ -57,7 +59,6 @@ class PathsConfig:
         data: Diretório raiz dos dados gerados (fora do versionamento).
         bronze: Diretório dos arquivos brutos da camada Bronze.
         logs: Diretório dos arquivos de log.
-        warehouse: Arquivo do banco DuckDB (schemas `silver` e `gold`).
         benchmarks: Diretório dos resultados de benchmark (por exemplo, o da coleta da Bronze).
         reports: Diretório dos relatórios gerados pelas camadas (por exemplo, o de qualidade da Silver).
     """
@@ -65,9 +66,42 @@ class PathsConfig:
     data: Path
     bronze: Path
     logs: Path
-    warehouse: Path
     benchmarks: Path
     reports: Path
+
+
+@dataclass(frozen=True)
+class DatabaseConfig:
+    """Conexão com o PostgreSQL que guarda os esquemas `silver` e `gold`.
+
+    A senha nunca fica no `config.yaml`: a libpq a lê de `PGPASSWORD` ou do `~/.pgpass` (`%APPDATA%\\postgresql\\pgpass.conf`
+    no Windows). As variáveis `PGHOST`, `PGPORT`, `PGDATABASE` e `PGUSER`, quando definidas e não vazias, têm
+    precedência sobre os valores do arquivo (`DATABASE_ENV`).
+
+    Attributes:
+        host: Servidor (nome ou IP).
+        port: Porta TCP.
+        dbname: Banco do projeto (criado pela camada silver se ainda não existir).
+        user: Usuário.
+        connect_timeout: Segundos de espera pela conexão.
+        maintenance_dbname: Banco usado só para criar o banco do projeto (`CREATE DATABASE`).
+    """
+
+    host: str
+    port: int
+    dbname: str
+    user: str
+    connect_timeout: int
+    maintenance_dbname: str
+
+    @property
+    def label(self) -> str:
+        """Identificação do banco sem senha (`postgresql://usuário@host:porta/banco`), para logs e relatórios."""
+        return f"postgresql://{self.user}@{self.host}:{self.port}/{self.dbname}"
+
+
+DATABASE_ENV: dict[str, str] = {"host": "PGHOST", "port": "PGPORT", "dbname": "PGDATABASE", "user": "PGUSER"}
+"""Variáveis de ambiente (as mesmas da libpq) que substituem as chaves da seção `database`."""
 
 
 @dataclass(frozen=True)
@@ -137,7 +171,7 @@ class SourceConfig:
         agency: Órgão produtor.
         description: O que a fonte contém.
         url: URL de download; contém `{ano}` quando a fonte tem `years`.
-        format: Formato do arquivo bruto (`sidra_json`, `json` ou `zip`).
+        format: Formato do arquivo bruto (`sidra_json`, `json`, `geojson` ou `zip`).
         filename: Nome do arquivo na Bronze; contém `{ano}` quando a fonte tem `years`.
         license: Licença ou termos de uso.
         page: Página pública da fonte (documentação/metadados).
@@ -315,6 +349,50 @@ class SinisaConfig:
     max_bytes_membro: int
 
 
+TIPOS_GEOMETRIA_SUPORTADOS: tuple[str, ...] = ("Polygon", "MultiPolygon")
+"""Tipos de geometria GeoJSON que o leitor da malha sabe validar (`silver.geometria.tipos_aceitos` ⊆ estes)."""
+
+
+@dataclass(frozen=True)
+class CaixaGeografica:
+    """Caixa de longitude/latitude (graus decimais, WGS 84) em que toda coordenada da malha precisa cair.
+
+    Attributes:
+        lon_min: Longitude mínima.
+        lon_max: Longitude máxima.
+        lat_min: Latitude mínima.
+        lat_max: Latitude máxima.
+    """
+
+    lon_min: float
+    lon_max: float
+    lat_min: float
+    lat_max: float
+
+    def contem(self, lon: float, lat: float) -> bool:
+        """Indica se o ponto (lon, lat) está dentro da caixa (bordas incluídas)."""
+        return self.lon_min <= lon <= self.lon_max and self.lat_min <= lat <= self.lat_max
+
+
+@dataclass(frozen=True)
+class GeometriaConfig:
+    """Regras de leitura e validação da malha municipal (seção `silver.geometria`).
+
+    Attributes:
+        fonte: Id da fonte em `sources` (formato `geojson`, arquivo único).
+        campo_codigo: Propriedade da feature com o código IBGE do município.
+        tipos_aceitos: Tipos de geometria aceitos (subconjunto de `TIPOS_GEOMETRIA_SUPORTADOS`).
+        bbox: Caixa em que toda coordenada precisa cair.
+        max_bytes: Teto do tamanho do arquivo, conferido antes de decodificar o JSON.
+    """
+
+    fonte: str
+    campo_codigo: str
+    tipos_aceitos: tuple[str, ...]
+    bbox: CaixaGeografica
+    max_bytes: int
+
+
 @dataclass(frozen=True)
 class SilverConfig:
     """Regras de limpeza e validação da camada Silver (seção `silver` do `config.yaml`).
@@ -331,6 +409,7 @@ class SilverConfig:
         obitos: Regras da tabela de óbitos infantis.
         nascidos: Regras da tabela de nascidos vivos.
         sinisa: Regras da planilha do SINISA.
+        geometria: Regras da malha municipal (GeoJSON).
     """
 
     relatorio_qualidade: str
@@ -344,6 +423,7 @@ class SilverConfig:
     obitos: ObitosConfig
     nascidos: NascidosConfig
     sinisa: SinisaConfig
+    geometria: GeometriaConfig
 
 
 REGRA_NATUREZA: str = "natureza"
@@ -433,6 +513,162 @@ class ReproducaoConfig:
     referencia: Path
 
 
+METRICAS_DASHBOARD: tuple[str, ...] = (
+    "tx_mort_pos_neonatal",
+    "tx_mort_neonatal_precoce",
+    "pct_dom_sem_rede_agua",
+    "pct_dom_esgoto_precario",
+)
+"""Colunas do fato da Gold aceitas como métrica do mapa/ranking do dashboard (`dashboard.metricas`)."""
+
+HIPOTESES: tuple[str, ...] = ("H1", "H2", "H3")
+"""Hipóteses do projeto (`lauda/01_objetivo_e_recorte.md`); `dashboard.hipoteses` tem um enunciado para cada uma."""
+
+SECOES_DASHBOARD: tuple[str, ...] = ("intro", "dados", "H1", "H2", "H3", "municipios")
+"""Ids das seções da apresentação no dashboard (`dashboard.secoes`), na ordem obrigatória."""
+
+_COR_HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+"""Cor aceita nas chaves de cor do dashboard: `#RRGGBB`."""
+
+_MIN_CORES_ESCALA: int = 2
+"""Mínimo de cores de uma escala de métrica dada como lista."""
+
+
+@dataclass(frozen=True)
+class MetricaDashboard:
+    """Métrica selecionável no mapa e no ranking do dashboard.
+
+    Attributes:
+        coluna: Coluna do fato da Gold (uma de `METRICAS_DASHBOARD`).
+        rotulo: Rótulo exibido.
+        unidade: Unidade exibida (ex.: "por 1.000 nascidos vivos").
+        escala: Nome de uma escala de cores sequencial do Plotly (ex.: `Blues`) **ou** uma tupla de cores `#RRGGBB`
+            (pelo menos 2), da mais clara para a mais escura (ex.: a escala rosa do desfecho).
+    """
+
+    coluna: str
+    rotulo: str
+    unidade: str
+    escala: str | tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SecaoDashboard:
+    """Seção da apresentação no dashboard (uma aba da navegação).
+
+    Attributes:
+        id: Um de `SECOES_DASHBOARD`.
+        rotulo: Rótulo exibido na navegação e no cabeçalho da seção.
+        apresentador: Integrante da equipe que apresenta a seção, ou `None` (seção sem apresentador).
+    """
+
+    id: str
+    rotulo: str
+    apresentador: str | None = None
+
+
+@dataclass(frozen=True)
+class CoresDashboard:
+    """Cores fixas do dashboard (`dashboard.cores`), todas `#RRGGBB`.
+
+    Attributes:
+        desfecho: Cor da taxa pós-neonatal nas barras, na dispersão e no destaque da ficha.
+        contraste: Cor da taxa neonatal precoce (contraste de H1 e H2).
+        agua: Cor da exposição de água nas barras de H3 (mediana do % sem rede).
+        fora: Preenchimento dos municípios fora do filtro nos mapas.
+        grupos: Uma cor por grupo de prestador de água (na ordem de `gold.grupos_prestador`).
+    """
+
+    desfecho: str
+    contraste: str
+    agua: str
+    fora: str
+    grupos: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DashboardConfig:
+    """Textos fixos e parâmetros do dashboard Streamlit (seção `dashboard`).
+
+    Attributes:
+        titulo: Título da página.
+        subtitulo: Linha de fontes sob o título.
+        pergunta: Pergunta central do projeto.
+        aviso: Aviso de leitura descritiva e de sub-registro.
+        resultados_gold: Caminho absoluto de `lauda/08_resultados_gold.md` (fonte da "Análise seguinte").
+        nv_minimo_padrao: Valor inicial do filtro de mínimo de nascidos vivos no triênio.
+        nv_minimo_maximo: Limite superior do controle desse filtro.
+        nv_minimo_passo: Passo do controle desse filtro.
+        ranking_n: Municípios exibidos no ranking.
+        topojson_url: Endereço (relativo à página) da topologia-base local do Plotly (`config.topojsonURL`).
+        nv_alerta_instavel: Abaixo deste número de nascidos vivos, a ficha avisa que a taxa municipal é instável.
+        escala_inicio: Fração (0 a <1) da escala sequencial em que começam as cores do mapa e do ranking; corta o
+            trecho quase branco do começo das escalas, que some sobre o fundo e se confunde com o cinza "fora do
+            filtro".
+        metricas: Métricas do mapa, na ordem do seletor.
+        hipoteses: Enunciado de cada hipótese (H1, H2, H3).
+        limitacoes: Limitações exibidas no dashboard.
+        secoes: Seções da apresentação, na ordem de `SECOES_DASHBOARD`, com rótulo e apresentador.
+        conteudo: Caminho absoluto do arquivo de textos longos do dashboard (`src/dashboard/conteudo.yaml`). Só o
+            caminho é resolvido aqui: o arquivo **não** é aberto pelo `load_config` (o pipeline não depende dele); o
+            dashboard o lê e valida (`src.dashboard.data.carregar_conteudo`).
+        cores: Cores fixas (desfecho, contraste, água, fora do filtro e grupos de prestador).
+    """
+
+    titulo: str
+    subtitulo: str
+    pergunta: str
+    aviso: str
+    resultados_gold: Path
+    nv_minimo_padrao: int
+    nv_minimo_maximo: int
+    nv_minimo_passo: int
+    ranking_n: int
+    topojson_url: str
+    nv_alerta_instavel: int
+    escala_inicio: float
+    metricas: tuple[MetricaDashboard, ...]
+    hipoteses: dict[str, str]
+    limitacoes: tuple[str, ...]
+    secoes: tuple[SecaoDashboard, ...]
+    conteudo: Path
+    cores: CoresDashboard
+
+    def secao(self, secao_id: str) -> SecaoDashboard:
+        """Devolve a seção com o id dado.
+
+        Args:
+            secao_id: Um de `SECOES_DASHBOARD`.
+
+        Returns:
+            A seção correspondente.
+
+        Raises:
+            KeyError: Se o id não for uma seção configurada.
+        """
+        for item in self.secoes:
+            if item.id == secao_id:
+                return item
+        raise KeyError(secao_id)
+
+    def metrica(self, coluna: str) -> MetricaDashboard:
+        """Devolve a métrica da coluna dada.
+
+        Args:
+            coluna: Coluna do fato.
+
+        Returns:
+            A métrica correspondente.
+
+        Raises:
+            KeyError: Se a coluna não for uma métrica configurada.
+        """
+        for item in self.metricas:
+            if item.coluna == coluna:
+                return item
+        raise KeyError(coluna)
+
+
 @dataclass(frozen=True)
 class Config:
     """Configuração completa e validada do pipeline.
@@ -441,6 +677,7 @@ class Config:
         root: Raiz do projeto (diretório do `config.yaml`).
         project_name: Nome do projeto.
         paths: Caminhos absolutos.
+        database: Conexão com o PostgreSQL (esquemas `silver` e `gold`).
         logging: Parâmetros de logging.
         http: Parâmetros de HTTP e paralelismo.
         benchmark: Parâmetros do benchmark de coleta.
@@ -449,11 +686,13 @@ class Config:
         silver: Regras de limpeza e validação da camada Silver.
         gold: Regras de agregação e validação da camada Gold.
         reproducao: Arquivo da impressão digital da Gold e referência de reprodução.
+        dashboard: Textos e parâmetros do dashboard Streamlit.
     """
 
     root: Path
     project_name: str
     paths: PathsConfig
+    database: DatabaseConfig
     logging: LoggingConfig
     http: HttpConfig
     benchmark: BenchmarkConfig
@@ -462,6 +701,7 @@ class Config:
     silver: SilverConfig
     gold: GoldConfig
     reproducao: ReproducaoConfig
+    dashboard: DashboardConfig
 
     @property
     def log_file(self) -> Path:
@@ -512,24 +752,28 @@ def load_config(path: str | Path) -> Config:
 
     Raises:
         ConfigError: Se o arquivo não existir, não for YAML válido ou faltar/for inválida alguma chave
-            obrigatória (a mensagem nomeia a chave, por exemplo `paths.warehouse`).
+            obrigatória (a mensagem nomeia a chave, por exemplo `database.host`). As variáveis `PGHOST`,
+            `PGPORT`, `PGDATABASE` e `PGUSER` substituem as chaves da seção `database`.
     """
     config_path = Path(path).resolve()
     raw = _read_yaml(config_path)
     root = config_path.parent
     sources = _parse_sources(_section(raw, "sources"))
+    gold = _parse_gold(_section(raw, "gold"))
     config = Config(
         root=root,
         project_name=_str(_section(raw, "project"), "name", "project"),
         paths=_parse_paths(_section(raw, "paths"), root),
+        database=_parse_database(_section(raw, "database")),
         logging=_parse_logging(_section(raw, "logging")),
         http=_parse_http(_section(raw, "http")),
         benchmark=_parse_benchmark(_section(raw, "benchmark")),
         notebooks=_parse_notebooks(_section(raw, "notebooks"), root),
         sources=sources,
         silver=_parse_silver(_section(raw, "silver"), sources),
-        gold=_parse_gold(_section(raw, "gold")),
+        gold=gold,
         reproducao=_parse_reproducao(_section(raw, "reproducao"), root),
+        dashboard=_parse_dashboard(_section(raw, "dashboard"), root, n_grupos=len(gold.grupos_prestador)),
     )
     logger.debug("Configuração carregada de %s", config_path)
     return config
@@ -593,6 +837,14 @@ def _positive_float(section: Mapping[str, Any], key: str, prefix: str) -> float:
     return float(value)
 
 
+def _fraction(section: Mapping[str, Any], key: str, prefix: str) -> float:
+    """Lê uma fração: número (int ou float, não booleano) finito em [0, 1)."""
+    value = _require(section, key, prefix)
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or not 0 <= value < 1:
+        raise ConfigError(f"A chave '{prefix}.{key}' deve ser um número em [0, 1), recebido: {value!r}")
+    return float(value)
+
+
 def _path(section: Mapping[str, Any], key: str, root: Path) -> Path:
     """Lê um caminho e o resolve contra a raiz do projeto quando relativo."""
     candidate = Path(_str(section, key, "paths"))
@@ -605,9 +857,30 @@ def _parse_paths(section: Mapping[str, Any], root: Path) -> PathsConfig:
         data=_path(section, "data", root),
         bronze=_path(section, "bronze", root),
         logs=_path(section, "logs", root),
-        warehouse=_path(section, "warehouse", root),
         benchmarks=_path(section, "benchmarks", root),
         reports=_path(section, "reports", root),
+    )
+
+
+def _parse_database(section: Mapping[str, Any]) -> DatabaseConfig:
+    """Converte a seção `database`, aplicando as variáveis `PGHOST`, `PGPORT`, `PGDATABASE` e `PGUSER`."""
+    merged: dict[str, Any] = dict(section)
+    for key, variable in DATABASE_ENV.items():
+        value = os.environ.get(variable, "").strip()
+        if value:
+            merged[key] = int(value) if key == "port" and value.isdigit() else value
+    if "password" in merged:
+        raise ConfigError("A chave 'database.password' não é permitida: use PGPASSWORD ou o arquivo ~/.pgpass")
+    port = _int(merged, "port", "database", 1)
+    if port > 65535:
+        raise ConfigError(f"A chave 'database.port' deve estar entre 1 e 65535, recebido: {port}")
+    return DatabaseConfig(
+        host=_str(merged, "host", "database"),
+        port=port,
+        dbname=_str(merged, "dbname", "database"),
+        user=_str(merged, "user", "database"),
+        connect_timeout=_int(merged, "connect_timeout", "database", 1),
+        maintenance_dbname=_str(merged, "maintenance_dbname", "database"),
     )
 
 
@@ -833,6 +1106,7 @@ def _parse_silver(section: Mapping[str, Any], sources: tuple[SourceConfig, ...])
         obitos=_parse_obitos(_section_of(section, "obitos", prefix), f"{prefix}.obitos", sources),
         nascidos=_parse_nascidos(_section_of(section, "nascidos", prefix), f"{prefix}.nascidos", sources),
         sinisa=_parse_sinisa(_section_of(section, "sinisa", prefix), f"{prefix}.sinisa", sources),
+        geometria=_parse_geometria(_section_of(section, "geometria", prefix), f"{prefix}.geometria", sources),
     )
 
 
@@ -969,6 +1243,43 @@ def _parse_sinisa(section: Mapping[str, Any], prefix: str, sources: tuple[Source
     )
 
 
+def _parse_geometria(
+    section: Mapping[str, Any], prefix: str, sources: tuple[SourceConfig, ...]
+) -> GeometriaConfig:
+    """Converte `silver.geometria`: fonte GeoJSON, campo do código, tipos aceitos, caixa do Pará e teto de bytes."""
+    raw_types = _require(section, "tipos_aceitos", prefix)
+    if not isinstance(raw_types, list) or not raw_types or not all(isinstance(t, str) for t in raw_types):
+        raise ConfigError(f"A chave '{prefix}.tipos_aceitos' deve ser uma lista não vazia de tipos de geometria")
+    unsupported = sorted(set(raw_types) - set(TIPOS_GEOMETRIA_SUPORTADOS))
+    if unsupported:
+        raise ConfigError(
+            f"A chave '{prefix}.tipos_aceitos' só aceita {list(TIPOS_GEOMETRIA_SUPORTADOS)}, recebido: {unsupported}"
+        )
+    _check_unique(list(raw_types), f"{prefix}.tipos_aceitos", "tipos")
+    return GeometriaConfig(
+        fonte=_source_ref(section, prefix, sources, "geojson", annual=False),
+        campo_codigo=_str(section, "campo_codigo", prefix),
+        tipos_aceitos=tuple(raw_types),
+        bbox=_parse_bbox(_section_of(section, "bbox", prefix), f"{prefix}.bbox"),
+        max_bytes=_int(section, "max_bytes", prefix, minimum=1),
+    )
+
+
+def _parse_bbox(section: Mapping[str, Any], prefix: str) -> CaixaGeografica:
+    """Converte a caixa de longitude/latitude, exigindo mínimos < máximos e valores geográficos válidos."""
+    values: dict[str, float] = {}
+    for key in ("lon_min", "lon_max", "lat_min", "lat_max"):
+        value = _require(section, key, prefix)
+        if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+            raise ConfigError(f"A chave '{prefix}.{key}' deve ser um número finito, recebido: {value!r}")
+        values[key] = float(value)
+    if not -180 <= values["lon_min"] < values["lon_max"] <= 180:
+        raise ConfigError(f"A chave '{prefix}' exige -180 <= lon_min < lon_max <= 180, recebido: {values}")
+    if not -90 <= values["lat_min"] < values["lat_max"] <= 90:
+        raise ConfigError(f"A chave '{prefix}' exige -90 <= lat_min < lat_max <= 90, recebido: {values}")
+    return CaixaGeografica(**values)
+
+
 # --- Seção `gold` ----------------------------------------------------------------------------------------------
 
 
@@ -1069,3 +1380,140 @@ def _parse_reproducao(section: Mapping[str, Any], root: Path) -> ReproducaoConfi
         impressao_digital=fingerprint,
         referencia=reference if reference.is_absolute() else (root / reference).resolve(),
     )
+
+
+# --- Seção `dashboard` -----------------------------------------------------------------------------------------
+
+
+def _parse_dashboard(section: Mapping[str, Any], root: Path, *, n_grupos: int) -> DashboardConfig:
+    """Converte a seção `dashboard`: textos, caminhos (`lauda/08`, conteúdo), filtro, métricas, seções e cores.
+
+    Args:
+        section: Seção `dashboard` do YAML.
+        root: Raiz do projeto (diretório do `config.yaml`).
+        n_grupos: Número de grupos de prestador (`gold.grupos_prestador`); `dashboard.cores.grupos` tem uma cor
+            por grupo.
+
+    Returns:
+        A configuração do dashboard.
+    """
+    prefix = "dashboard"
+    results = Path(_str(section, "resultados_gold", prefix))
+    conteudo = Path(_str(section, "conteudo", prefix))
+    hipoteses_raw = _section_of(section, "hipoteses", prefix)
+    hipoteses = {h: _str(hipoteses_raw, h, f"{prefix}.hipoteses") for h in HIPOTESES}
+    nv_padrao = _int(section, "nv_minimo_padrao", prefix, minimum=0)
+    nv_maximo = _int(section, "nv_minimo_maximo", prefix, minimum=1)
+    if nv_padrao > nv_maximo:
+        raise ConfigError(f"A chave '{prefix}.nv_minimo_padrao' ({nv_padrao}) deve ser <= 'nv_minimo_maximo' ({nv_maximo})")
+    extras = sorted(str(k) for k in hipoteses_raw if k not in HIPOTESES)
+    if extras:
+        raise ConfigError(f"A chave '{prefix}.hipoteses' só aceita {list(HIPOTESES)}, recebido também: {extras}")
+    return DashboardConfig(
+        titulo=_str(section, "titulo", prefix),
+        subtitulo=_str(section, "subtitulo", prefix),
+        pergunta=_str(section, "pergunta", prefix),
+        aviso=_str(section, "aviso", prefix),
+        resultados_gold=results if results.is_absolute() else (root / results).resolve(),
+        nv_minimo_padrao=nv_padrao,
+        nv_minimo_maximo=nv_maximo,
+        nv_minimo_passo=_int(section, "nv_minimo_passo", prefix, minimum=1),
+        ranking_n=_int(section, "ranking_n", prefix, minimum=1),
+        topojson_url=_str(section, "topojson_url", prefix),
+        nv_alerta_instavel=_int(section, "nv_alerta_instavel", prefix, minimum=0),
+        escala_inicio=_fraction(section, "escala_inicio", prefix),
+        metricas=_parse_metricas(_mapping(section, "metricas", prefix), f"{prefix}.metricas"),
+        hipoteses=hipoteses,
+        limitacoes=_parse_textos(section, "limitacoes", prefix),
+        secoes=_parse_secoes(section, prefix),
+        conteudo=conteudo if conteudo.is_absolute() else (root / conteudo).resolve(),
+        cores=_parse_cores(_section_of(section, "cores", prefix), f"{prefix}.cores", n_grupos),
+    )
+
+
+def _parse_textos(section: Mapping[str, Any], key: str, prefix: str) -> tuple[str, ...]:
+    """Lê uma lista não vazia de textos não vazios."""
+    value = _require(section, key, prefix)
+    if not isinstance(value, list) or not value or not all(isinstance(t, str) and t.strip() for t in value):
+        raise ConfigError(f"A chave '{prefix}.{key}' deve ser uma lista não vazia de textos")
+    return tuple(t.strip() for t in value)
+
+
+def _parse_metricas(section: Mapping[Any, Any], prefix: str) -> tuple[MetricaDashboard, ...]:
+    """Lê as métricas do mapa: colunas de `METRICAS_DASHBOARD`, cada uma com rótulo, unidade e escala."""
+    metricas: list[MetricaDashboard] = []
+    for coluna, params in section.items():
+        key = f"{prefix}.{coluna}"
+        if coluna not in METRICAS_DASHBOARD:
+            raise ConfigError(f"A chave '{key}' não é uma métrica aceita; use uma de {list(METRICAS_DASHBOARD)}")
+        if not isinstance(params, Mapping):
+            raise ConfigError(f"A chave '{key}' deve ser um mapeamento com 'rotulo', 'unidade' e 'escala'")
+        metricas.append(MetricaDashboard(
+            coluna=coluna, rotulo=_str(params, "rotulo", key), unidade=_str(params, "unidade", key),
+            escala=_parse_escala(params, key),
+        ))
+    _check_unique([m.rotulo for m in metricas], prefix, "rótulos")
+    return tuple(metricas)
+
+
+def _parse_escala(params: Mapping[str, Any], prefix: str) -> str | tuple[str, ...]:
+    """Lê a escala de uma métrica: nome de escala do Plotly (texto) ou lista de pelo menos 2 cores `#RRGGBB`."""
+    value = _require(params, "escala", prefix)
+    if isinstance(value, list):
+        if len(value) < _MIN_CORES_ESCALA:
+            raise ConfigError(
+                f"A chave '{prefix}.escala' deve ter pelo menos {_MIN_CORES_ESCALA} cores, recebido: {value!r}"
+            )
+        return tuple(_cor(item, f"{prefix}.escala[{i}]") for i, item in enumerate(value))
+    return _str(params, "escala", prefix)
+
+
+def _cor(value: Any, key: str) -> str:
+    """Valida uma cor `#RRGGBB`."""
+    if not isinstance(value, str) or not _COR_HEX_RE.match(value):
+        raise ConfigError(f"A chave '{key}' deve ser uma cor no formato #RRGGBB, recebido: {value!r}")
+    return value
+
+
+def _parse_cores(section: Mapping[str, Any], prefix: str, n_grupos: int) -> CoresDashboard:
+    """Lê `dashboard.cores`: desfecho, contraste, água, fora do filtro e uma cor por grupo de prestador."""
+    simples = {nome: _cor(_require(section, nome, prefix), f"{prefix}.{nome}")
+               for nome in ("desfecho", "contraste", "agua", "fora")}
+    grupos = _require(section, "grupos", prefix)
+    if not isinstance(grupos, list) or len(grupos) != n_grupos:
+        raise ConfigError(f"A chave '{prefix}.grupos' deve ser uma lista com uma cor por grupo de prestador "
+                          f"({n_grupos}), recebido: {grupos!r}")
+    return CoresDashboard(**simples, grupos=tuple(_cor(c, f"{prefix}.grupos[{i}]") for i, c in enumerate(grupos)))
+
+
+def _parse_secoes(section: Mapping[str, Any], prefix: str) -> tuple[SecaoDashboard, ...]:
+    """Lê `dashboard.secoes`: exatamente as seções de `SECOES_DASHBOARD`, nesta ordem, cada uma com rótulo.
+
+    Raises:
+        ConfigError: Se faltar, sobrar, repetir ou estiver fora de ordem alguma seção, ou se um rótulo ou um
+            apresentador informado for vazio (a mensagem nomeia a chave).
+    """
+    key = f"{prefix}.secoes"
+    value = _require(section, "secoes", prefix)
+    if not isinstance(value, list) or not all(isinstance(item, Mapping) for item in value):
+        raise ConfigError(f"A chave '{key}' deve ser uma lista de mapeamentos com 'id' e 'rotulo'")
+    secoes = [_parse_secao(item, f"{key}[{i}]") for i, item in enumerate(value)]
+    ids = [s.id for s in secoes]
+    _check_unique(ids, key, "ids de seção")
+    faltam = [s for s in SECOES_DASHBOARD if s not in ids]
+    sobram = [s for s in ids if s not in SECOES_DASHBOARD]
+    if faltam or sobram:
+        raise ConfigError(f"A chave '{key}' deve ter exatamente as seções {list(SECOES_DASHBOARD)}; "
+                          f"faltam {faltam}, sobram {sobram}")
+    if tuple(ids) != SECOES_DASHBOARD:
+        raise ConfigError(f"A chave '{key}' está fora de ordem: {ids}; a ordem é {list(SECOES_DASHBOARD)}")
+    return tuple(secoes)
+
+
+def _parse_secao(item: Mapping[str, Any], key: str) -> SecaoDashboard:
+    """Lê uma seção: `id`, `rotulo` e `apresentador` opcional (se presente, texto não vazio)."""
+    apresentador = item.get("apresentador")
+    if "apresentador" in item and (not isinstance(apresentador, str) or not apresentador.strip()):
+        raise ConfigError(f"A chave '{key}.apresentador' deve ser um texto não vazio (ou ser omitida)")
+    return SecaoDashboard(id=_str(item, "id", key), rotulo=_str(item, "rotulo", key),
+                          apresentador=apresentador.strip() if isinstance(apresentador, str) else None)

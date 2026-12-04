@@ -18,8 +18,8 @@ Responda com veredito **✅ aprovado / ⚠️ aprovado com ressalvas (liste-as) 
 ## Modo 2 — Auditoria completa (depois de implementado e testado)
 Audite tudo, sem exceção, **rodando comandos e olhando dados reais**:
 1. **Código**: legibilidade, duplicação, performance, tratamento de erros, logging, type hints/docstrings, segurança (nada de credencial/caminho hardcoded; dados baixados nunca executados).
-2. **Dados**: consulte amostras reais de cada camada no DuckDB/arquivos (`.venv/bin/python -c ...` ou `duckdb`); confira se as transformações fazem sentido estatístico e de negócio (ordens de grandeza, totais do PA, distribuição, extremos, nulos).
-3. **Modelagem**: 3FN na Silver, PK em toda tabela, FK declarada em todo relacionamento (confira no catálogo `duckdb_constraints()`), tipos corretos, índices nas FKs, nomes consistentes; star schema coerente na Gold.
+2. **Dados**: consulte amostras reais de cada camada no PostgreSQL/arquivos (`.venv/bin/python -c ...` ou `psql`); confira se as transformações fazem sentido estatístico e de negócio (ordens de grandeza, totais do PA, distribuição, extremos, nulos).
+3. **Modelagem**: 3FN na Silver, PK em toda tabela, FK declarada em todo relacionamento (confira no catálogo `pg_constraint`/`information_schema`), tipos corretos, índices nas FKs, nomes consistentes; star schema coerente na Gold.
 4. **Specs**: implementado = spec, exatamente — nada a mais, nada a menos. Cada requisito/cenário tem implementação e teste.
 5. **Testes**: audite os testes do tester — cobrem o que importa? podem falhar de verdade? há teste "de mentira"? Rode `make test` (ou pytest) você mesmo.
 6. **Documentação**: `lauda/` está atualizada e coerente com o código e com os dados (números citados batem com o que o pipeline produz).

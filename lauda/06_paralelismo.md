@@ -5,10 +5,10 @@ correto (ordem determinística, sem duplicação, erro isolado por tarefa) e qua
 
 ## Onde há paralelismo
 
-Na **coleta da Bronze** (`src/bronze/collect.py`): os 10 arquivos (API de Localidades, SIDRA 6803 e 6805, SIDRA 2654 e
-2612 para 2021, 2022 e 2023, e o zip do SINISA) são independentes entre si, então cada um vira uma tarefa submetida a um
-`concurrent.futures.ThreadPoolExecutor`. O resto do pipeline (Silver e Gold no DuckDB) é sequencial: os volumes são
-pequenos e o próprio DuckDB já paraleliza as consultas internamente (medição e decisão da Silver em "Silver: sem
+Na **coleta da Bronze** (`src/bronze/collect.py`): os 11 arquivos (API de Localidades, malha municipal da API de
+Malhas, SIDRA 6803 e 6805, SIDRA 2654 e 2612 para 2021, 2022 e 2023, e o zip do SINISA) são independentes entre si, então cada um vira uma tarefa submetida a um
+`concurrent.futures.ThreadPoolExecutor`. O resto do pipeline (Silver e Gold no PostgreSQL) é sequencial: os volumes são
+pequenos e cabem numa única transação por camada (medição e decisão da Silver em "Silver: sem
 paralelismo", abaixo).
 
 ## Escolha do modelo (threads × processos)
@@ -16,7 +16,7 @@ paralelismo", abaixo).
 O trabalho é **espera de rede** (I/O): enquanto uma thread espera a resposta do IBGE ou do gov.br, ela não usa CPU e o
 GIL fica livre para as outras. Threads bastam e são baratas; processos (`ProcessPoolExecutor`) só ajudariam em trabalho
 de CPU e trariam o custo de serializar os bytes baixados entre processos. `asyncio`/`aiohttp` também resolveria, mas
-acrescentaria uma dependência e reescreveria o cliente HTTP sem ganho para 10 arquivos.
+acrescentaria uma dependência e reescreveria o cliente HTTP sem ganho para 11 arquivos.
 
 Cada thread usa a **sua própria** `requests.Session` (`SessionPool` em `src/utils/http.py`, com `threading.local`),
 porque o `requests` não garante que uma sessão seja segura entre threads. Todas as sessões são fechadas ao fim.
@@ -27,7 +27,7 @@ Tudo vem de `config.yaml` (`http.*`):
 
 | Parâmetro | Valor | Efeito |
 |---|---|---|
-| `max_workers` | 6 | Threads de download. 10 arquivos → duas "ondas"; mais workers não ajudariam (ver Amdahl, abaixo) e só aumentariam a carga simultânea sobre a API do IBGE. |
+| `max_workers` | 6 | Threads de download. 11 arquivos → duas "ondas"; mais workers não ajudariam (ver Amdahl, abaixo) e só aumentariam a carga simultânea sobre a API do IBGE. |
 | `timeout` | 60 s | Timeout de conexão e de leitura de cada requisição. |
 | `max_retries` | 3 | No máximo 1 + 3 = 4 tentativas por arquivo. |
 | `backoff_base` / `backoff_max` | 1 s / 30 s | Espera antes da tentativa *n* + 1: `min(30, 1 × 2^(n−1))` → 1 s, 2 s, 4 s. Num HTTP 429 com `Retry-After`, espera o valor pedido (limitado a 30 s). |
@@ -59,7 +59,8 @@ com o motivo e a espera.
 
 ## Ganho medido
 
-Comando: `.venv/bin/python -m src.bronze.benchmark`. Ele baixa o plano completo (10 arquivos, 22.464.291 bytes) num
+Comando: `.venv/bin/python -m src.bronze.benchmark`. Ele baixa o plano completo (hoje 11 arquivos, 23.219.849 bytes; 10
+arquivos e 22.464.291 bytes nas medições abaixo, feitas antes da malha municipal) num
 diretório temporário descartável — a Bronze do pipeline não é tocada —, com 1 worker e com 6 workers, 3 repetições
 cada, alternando sequencial e paralelo a cada repetição para que a variação da rede no tempo afete os dois igualmente.
 Resultado em `data/benchmarks/bronze_download.json`.
@@ -163,7 +164,12 @@ levou de 0,7 a 20,2 s), por isso o tempo fora do zip pesou mais e o teto subiu.
    não identificamos. Por isso 2,09 fica registrado como **medição bruta**, não como ganho.
 3. **Mais workers não ajudariam.** Com 6 workers os 9 arquivos pequenos terminam muito antes do zip; o único jeito de
    ganhar mais seria baixar o zip mais rápido (o que não depende do pipeline) ou não precisar dele. Na reexecução normal
-   (`make run` com a Bronze já coletada) nada é baixado: o pulo por sha256 leva ~0,06 s para os 10 arquivos.
+   (`make run` com a Bronze já coletada) nada é baixado: o pulo por sha256 leva ~0,06 s para os 10 arquivos (0,024 s para os 11 em 2026-12-03, no log).
+
+**Malha municipal (change `dashboard-streamlit`).** O 11.º arquivo é pequeno (755.558 bytes, do mesmo servidor do
+IBGE): baixado sozinho em 2026-12-03 (os outros 10 pulados pelo sha256), a coleta levou 1,6 s. Ele cabe na primeira
+"onda" dos 6 workers e termina muito antes do zip do SINISA, que continua definindo o tempo total; por isso o
+benchmark não foi refeito e as medições acima, com 10 arquivos, continuam valendo como estimativa do ganho.
 
 ## Silver: sem paralelismo
 
@@ -176,16 +182,21 @@ Bronze de 2026-12-01 (log `data/logs/pipeline.log` e `duracao_s` do relatório `
 | DDL + carga das 12 tabelas (5.503 linhas) + 15 validações, numa transação | ~0,2 s |
 | **Camada inteira** | **~0,6 s** (0,9 s com a importação dos módulos, no log do orquestrador) |
 
+Com a malha municipal (change `dashboard-streamlit`, 2026-12-03): 11 arquivos conferidos e lidos (a leitura e
+validação da malha em `json` leva centésimos de segundo), 13 tabelas (5.647 linhas) e 16 validações; `duracao_s` do
+relatório: 0,43 s de leitura e transformação e **0,68 s** no total. A conclusão não muda. No PostgreSQL (change
+`migracao-postgresql`, 2026-12-03, servidor local) os tempos ficam iguais: 0,48 s de leitura e **0,68 s** no total.
+
 Paralelizar não compensa: as leituras do SIDRA levam centésimos de segundo e a planilha é um único arquivo (dividi-la
 entre processos exigiria abri-la em cada um ou serializar as linhas, o que custa mais do que os ~0,3 s da leitura). A
-transformação é vetorizada (pandas e SQL do DuckDB, que já paraleliza internamente as consultas). `ProcessPoolExecutor`
+transformação é vetorizada (pandas e SQL no banco, numa única transação, que conexões paralelas não poderiam dividir). `ProcessPoolExecutor`
 foi avaliado e descartado por esse motivo.
 
 ## Gold: sem paralelismo
 
 A Gold também é sequencial (decisão 45 em `09_registro_decisoes.md`): são 3 tabelas e 293 linhas geradas por
 `INSERT … SELECT` sobre a Silver, mais 8 validações, numa transação. Medição em `make run` (relatório
-`data/reports/gold_qualidade.json`, `duracao_s`): **~0,1 s** a camada inteira. Não há trabalho que valha dividir; o
-DuckDB já paraleliza internamente as agregações. A impressão digital da Gold (change `testes-e-auditoria-final`),
+`data/reports/gold_qualidade.json`, `duracao_s`): **~0,1 s** a camada inteira. Não há trabalho que valha dividir (medido no
+DuckDB e, depois da change `migracao-postgresql`, no PostgreSQL: 0,05 s de carga e validação, 0,10 s com a impressão digital). A impressão digital da Gold (change `testes-e-auditoria-final`),
 calculada depois do `COMMIT` sobre as 293 linhas, acrescenta ~0,03–0,05 s (fim da camada gold no log do orquestrador:
 0,14–0,18 s).

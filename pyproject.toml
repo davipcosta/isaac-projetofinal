@@ -7,7 +7,7 @@ requires-python = ">=3.12,<3.13"
 # Dependências diretas. As versões exatas (inclusive transitivas) ficam em requirements.txt,
 # gerado com: uv pip compile pyproject.toml --extra dev --python-version 3.12 -o requirements.txt
 dependencies = [
-    "duckdb",
+    "psycopg[binary]",
     "pandas",
     "openpyxl",
     "requests",
@@ -17,6 +17,8 @@ dependencies = [
     "nbclient",
     "jupyter-client",
     "ipykernel",
+    "streamlit",
+    "plotly",
 ]
 
 [project.optional-dependencies]

@@ -8,11 +8,11 @@ e mortalidade pós-neonatal no Pará, com integridade declarada e apresentação
 ## Requirements
 
 ### Requirement: Star schema mínimo
-O esquema `gold` SHALL conter exatamente três tabelas: `dim_municipio`, `dim_tipo_prestador_agua` e `fato_saneamento_mortalidade`, com exatamente as colunas, tipos, chaves e restrições da tabela "Esquema gold" do `design.md` desta change, e com índice explícito em cada FK do fato.
+O esquema `gold` SHALL conter exatamente três tabelas: `dim_municipio`, `dim_tipo_prestador_agua` e `fato_saneamento_mortalidade`, com exatamente as colunas, tipos, chaves e restrições da tabela "Esquema gold" do design da change `agregacao-gold` acrescidas da coluna `dim_municipio.geometria_geojson` (`VARCHAR NOT NULL`, design da change `dashboard-streamlit`), e com índice explícito em cada FK do fato.
 
 #### Scenario: Tabelas da Gold
-- **WHEN** o catálogo do DuckDB é consultado para o esquema `gold`
-- **THEN** existem exatamente as três tabelas e as colunas listadas no design, cada tabela com PK, e o fato tem FKs para as duas dimensões, com índice explícito em `cod_municipio` e em `id_tipo_prestador`
+- **WHEN** o catálogo do PostgreSQL é consultado para o esquema `gold`
+- **THEN** existem exatamente as três tabelas e as colunas listadas nos designs (16 colunas no total), cada tabela com PK, e o fato tem FKs para as duas dimensões, com índice explícito em `cod_municipio` e em `id_tipo_prestador`
 
 #### Scenario: Reconstrução idempotente
 - **WHEN** a camada gold é executada duas vezes sobre a mesma Silver
@@ -93,7 +93,7 @@ Toda coluna das tabelas da Gold SHALL ser usada num gráfico ou tabela de result
 - **THEN** cada coluna tem uma linha no mapa coluna → hipótese → gráfico/tabela de `lauda/08_resultados_gold.md`, e o gráfico/tabela citado existe no notebook e usa a coluna
 
 #### Scenario: Dicionário com fonte única
-- **WHEN** as descrições das colunas da Gold são lidas de `duckdb_columns()`
+- **WHEN** as descrições das colunas da Gold são lidas do catálogo do PostgreSQL (`col_description`)
 - **THEN** toda coluna tem comentário não vazio, igual à descrição do dicionário da Gold em `lauda/04_modelagem_dados.md`
 
 ### Requirement: Validações e relatório da Gold
@@ -104,7 +104,7 @@ Ao final, a camada gold SHALL validar contagem de linhas, conservação de totai
 - **THEN** o relatório lista cada validação com status e detalhe numérico
 
 ### Requirement: Notebook reexecutável
-`make notebooks` SHALL executar `notebooks/03_gold.ipynb` do início ao fim lendo apenas o esquema `gold`, e o notebook SHALL apresentar as tabelas, o dicionário de dados, o mapa hipótese → tabela/colunas, ao menos um gráfico descritivo por hipótese (com o contraste neonatal precoce em H1/H2 e o n de cada grupo em H3) e, para cada hipótese, a análise estatística que viria em seguida, sem executá-la.
+`make notebooks` SHALL executar `notebooks/03_gold.ipynb` do início ao fim lendo apenas o esquema `gold`, e o notebook SHALL apresentar as tabelas, o dicionário de dados, o mapa hipótese → tabela/colunas, ao menos um gráfico descritivo por hipótese (com o contraste neonatal precoce em H1/H2 e o n de cada grupo em H3), um mapa coroplético dos municípios a partir de `dim_municipio.geometria_geojson` e, para cada hipótese, a análise estatística que viria em seguida, sem executá-la.
 
 #### Scenario: Execução sem erro
 - **WHEN** o usuário roda `make notebooks` depois de `make run`
@@ -113,3 +113,7 @@ Ao final, a camada gold SHALL validar contagem de linhas, conservação de totai
 #### Scenario: Somente Gold
 - **WHEN** o código do notebook é inspecionado
 - **THEN** ele consulta apenas tabelas do esquema `gold` e não faz requisições de rede
+
+#### Scenario: Mapa no notebook
+- **WHEN** o notebook é executado
+- **THEN** ele desenha um mapa coroplético dos 144 municípios usando `geometria_geojson`, e a coluna consta no mapa coluna → hipótese de `lauda/08_resultados_gold.md`

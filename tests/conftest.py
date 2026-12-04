@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -15,9 +16,16 @@ import yaml
 
 from src.config import load_config
 from src.utils import logging_setup
+from src.utils.db import DatabaseError, connect, fetch_all, scalar
 from tests.bronze_support import populate_bronze
+from tests.db_support import PADRAO, PREFIXO, banco_do_teste
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
+
+_MPLBACKEND_ORIGINAL: str | None = os.environ.get("MPLBACKEND")
+"""`MPLBACKEND` do ambiente antes da coleta. `import streamlit` (testes do dashboard) faz
+`os.environ["MPLBACKEND"] = "Agg"` no processo inteiro; os kernels dos notebooks executados depois pelos testes herdariam
+a variável e o `plt.show()` deixaria de gravar as figuras (saídas `image/png`)."""
 
 SINISA_MEMBER: str = (
     "SINISA_Resultados_Ref2023/Água - Base Municipal/SINISA_AGUA_Indicadores_Base Municipal_2023.xlsx"
@@ -31,7 +39,7 @@ TEST_BASE_URL: str = "https://fontes.invalid"
 def _source(source_id: str, fmt: str, *, years: list[int] | None = None, member: str | None = None) -> dict[str, Any]:
     """Fonte mínima válida para os testes (URL em `fontes.invalid`)."""
     suffix = "/{ano}" if years else ""
-    extension = "zip" if fmt == "zip" else "json"
+    extension = {"zip": "zip", "geojson": "geojson"}.get(fmt, "json")
     filename = f"{source_id}_{{ano}}.{extension}" if years else f"{source_id}.{extension}"
     source: dict[str, Any] = {
         "agency": "Órgão de teste",
@@ -66,10 +74,11 @@ BASE_CONFIG: dict[str, Any] = {
         "data": "data",
         "bronze": "data/bronze",
         "logs": "data/logs",
-        "warehouse": "data/warehouse.duckdb",
         "benchmarks": "data/benchmarks",
         "reports": "data/reports",
     },
+    # Banco dos testes: PGDATABASE (fixture `_banco_temporario`) troca o nome por um banco temporário por teste.
+    "database": dict(PADRAO),
     "logging": {"level": "INFO", "filename": "pipeline.log"},
     "http": {
         "timeout": 5,
@@ -83,6 +92,7 @@ BASE_CONFIG: dict[str, Any] = {
     "notebooks": {"camadas": [], "timeout": 60},
     "sources": {
         "ibge_municipios": _source("ibge_municipios", "json"),
+        "ibge_malha_municipal": _source("ibge_malha_municipal", "geojson"),
         "censo2022_agua": _source("censo2022_agua", "sidra_json"),
         "censo2022_esgoto": _source("censo2022_esgoto", "sidra_json"),
         "rc_obitos": _source("rc_obitos", "sidra_json", years=[2021, 2022, 2023]),
@@ -95,6 +105,8 @@ BASE_CONFIG: dict[str, Any] = {
     "gold": _repository_section("gold"),
     # Impressão digital e referência de reprodução: as mesmas do config.yaml do repositório (testes-e-auditoria-final).
     "reproducao": _repository_section("reproducao"),
+    # Textos e parâmetros do dashboard: os mesmos do config.yaml do repositório (change dashboard-streamlit).
+    "dashboard": _repository_section("dashboard"),
 }
 
 
@@ -236,3 +248,79 @@ def _reset_pipeline_logging() -> Iterator[None]:
     """Remove e fecha os handlers instalados por `setup_logging` ao fim de cada teste."""
     yield
     logging_setup._remove_pipeline_handlers(logging.getLogger())
+
+
+@pytest.fixture(autouse=True)
+def _restaura_mplbackend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Desfaz, em cada teste, o `MPLBACKEND=Agg` que o `import streamlit` deixa no ambiente do processo."""
+    if _MPLBACKEND_ORIGINAL is None:
+        monkeypatch.delenv("MPLBACKEND", raising=False)
+    else:
+        monkeypatch.setenv("MPLBACKEND", _MPLBACKEND_ORIGINAL)
+
+
+# --- PostgreSQL: um banco temporário por teste --------------------------------------------------------------------
+
+_POSTGRES: dict[str, str | None] = {"erro": None, "servidor": None}
+"""Resultado da conexão de teste feita no início da sessão (`pytest_sessionstart`)."""
+
+_CONTADOR: list[int] = [0]
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Confere uma vez se o PostgreSQL dos testes aceita conexão (o resultado vai para o cabeçalho e o resumo)."""
+    db = banco_do_teste()
+    try:
+        with connect(db, dbname=db.maintenance_dbname, autocommit=True) as con:
+            _POSTGRES["servidor"] = f"{db.user}@{db.host}:{db.port} (PostgreSQL {scalar(con, 'SHOW server_version')})"
+    except DatabaseError as exc:
+        _POSTGRES["erro"] = f"{db.user}@{db.host}:{db.port}: {str(exc).strip().splitlines()[0]}"
+
+
+def pytest_report_header(config: pytest.Config) -> str:
+    """Mostra no cabeçalho do pytest qual PostgreSQL os testes usam, ou por que ele está indisponível."""
+    if _POSTGRES["erro"]:
+        return f"PostgreSQL INDISPONÍVEL ({_POSTGRES['erro']}): os testes que usam banco vão falhar"
+    return f"PostgreSQL dos testes: {_POSTGRES['servidor']}; bancos temporários {PREFIXO}_*"
+
+
+def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pytest.Config) -> None:
+    """Repete, no fim, o aviso de PostgreSQL indisponível com a orientação de configuração."""
+    if _POSTGRES["erro"]:
+        terminalreporter.write_sep("=", "PostgreSQL indisponível", red=True)
+        terminalreporter.write_line(
+            f"Não foi possível conectar ao PostgreSQL ({_POSTGRES['erro']}). Os testes que usam banco falharam por "
+            "isso. Inicie o servidor e configure PGHOST, PGPORT, PGUSER e PGPASSWORD no .env (modelo: .env.example; "
+            "o usuário precisa da permissão CREATEDB) e rode `make test` de novo."
+        )
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Apaga os bancos compartilhados (`tests.db_support.banco_compartilhado`) criados por esta sessão."""
+    if _POSTGRES["erro"]:
+        return
+    db = banco_do_teste()
+    with connect(db, dbname=db.maintenance_dbname, autocommit=True) as con:
+        for (banco,) in fetch_all(con, "SELECT datname FROM pg_database WHERE datname LIKE %s",
+                                  [f"{PREFIXO}_{os.getpid()}_env".replace("_", r"\_") + "%"]):
+            con.execute(f'DROP DATABASE IF EXISTS "{banco}" WITH (FORCE)')
+
+
+@pytest.fixture(autouse=True)
+def _banco_temporario(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """Põe em `PGDATABASE` o nome de um banco exclusivo do teste e, no fim, apaga esse banco e seus irmãos.
+
+    O banco só é criado se o teste usar banco (a camada silver ou `tests.db_support.abrir` o criam). A limpeza usa
+    uma conexão ao banco de manutenção; se o PostgreSQL estiver indisponível, nenhum banco pode ter sido criado.
+    """
+    _CONTADOR[0] += 1
+    nome = f"{PREFIXO}_{os.getpid()}_{_CONTADOR[0]}"
+    monkeypatch.setenv("PGDATABASE", nome)
+    db = banco_do_teste()  # fixado antes do teste: ele pode trocar as variáveis PG* (desfeitas só depois daqui)
+    yield nome
+    if _POSTGRES["erro"]:
+        return
+    with connect(db, dbname=db.maintenance_dbname, autocommit=True) as con:
+        for (banco,) in fetch_all(con, "SELECT datname FROM pg_database WHERE datname = %s OR datname LIKE %s",
+                                  [nome, nome.replace("_", r"\_") + r"\_%"]):
+            con.execute(f'DROP DATABASE IF EXISTS "{banco}" WITH (FORCE)')

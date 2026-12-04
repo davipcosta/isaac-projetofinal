@@ -11,6 +11,8 @@ Tudo aqui é puro (sem banco e sem disco) e determinístico. As regras vêm da s
   (nome normalizado, município atendido) para naturezas locais e só o nome para as demais; indicador numérico vira
   percentual, texto "Não Calc." vira NULL com o texto no status.
 - Todo código de município precisa existir na API de Localidades; senão, erro que lista os códigos desconhecidos.
+  Exceção: a malha municipal, cuja cobertura (código a menos, a mais ou repetido) é uma validação bloqueante da camada
+  (`src.silver.quality`), com relatório; aqui ela só separa as linhas gravadas das usadas na validação.
 """
 
 from __future__ import annotations
@@ -84,6 +86,40 @@ class SinisaTables:
     vinculos: pd.DataFrame
     atendimento: pd.DataFrame
     municipios: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class GeometriaTables:
+    """Linhas derivadas da malha municipal.
+
+    Attributes:
+        geometrias: `cod_municipio`, `geometria_geojson` — primeira feature de cada código de `silver.municipio`,
+            ordenada pelo código (o que a carga grava).
+        codigos: `cod_municipio` de todas as features, na ordem do arquivo (referência da validação de cobertura).
+    """
+
+    geometrias: pd.DataFrame
+    codigos: pd.DataFrame
+
+
+def geometria_tables(frame: pd.DataFrame, *, known: set[str]) -> GeometriaTables:
+    """Separa as geometrias a gravar (códigos conhecidos, sem repetição) dos códigos usados na validação.
+
+    Códigos fora de `silver.municipio` ou repetidos não interrompem aqui: a validação bloqueante
+    `geometria_uma_por_municipio` os aponta no relatório e a transação é desfeita.
+
+    Args:
+        frame: Saída de `read_malha` (`cod_municipio`, `geometria_geojson`).
+        known: Códigos de `silver.municipio`.
+
+    Returns:
+        As geometrias a gravar e os códigos de todas as features.
+    """
+    gravaveis = frame[frame["cod_municipio"].isin(known)].drop_duplicates("cod_municipio", keep="first")
+    return GeometriaTables(
+        geometrias=gravaveis.sort_values("cod_municipio", ignore_index=True),
+        codigos=frame[["cod_municipio"]].reset_index(drop=True),
+    )
 
 
 def check_known_municipios(codes: Iterable[str], known: set[str], label: str) -> None:

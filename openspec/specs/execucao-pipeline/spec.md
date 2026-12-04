@@ -66,5 +66,5 @@ Os dados gerados (brutos, banco, logs e benchmarks) SHALL ficar no diretório `d
 - **THEN** ele ignora o conteúdo de `data/` (`data/*`), reinclui `data/bronze/` e ignora `data/bronze/**/*.part`
 
 #### Scenario: Bronze versionada sem arquivos temporários
-- **WHEN** o git avalia `data/bronze/manifest.json`, um arquivo bruto em `data/bronze/<fonte>/`, um `<arquivo>.part` em `data/bronze/<fonte>/`, `data/warehouse.duckdb`, `data/logs/pipeline.log` e `data/benchmarks/bronze_download.json`
-- **THEN** só o manifesto e o arquivo bruto não são ignorados; o `.part`, o banco, o log e o benchmark são ignorados
+- **WHEN** o git avalia `data/bronze/manifest.json`, um arquivo bruto em `data/bronze/<fonte>/`, um `<arquivo>.part` em `data/bronze/<fonte>/`, `data/reports/gold_qualidade.json`, `.env`, `data/logs/pipeline.log` e `data/benchmarks/bronze_download.json`
+- **THEN** só o manifesto e o arquivo bruto não são ignorados; o `.part`, o relatório, o `.env` (credenciais locais), o log e o benchmark são ignorados

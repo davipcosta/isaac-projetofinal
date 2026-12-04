@@ -2,18 +2,28 @@
 -- junto com a carga: se qualquer passo falhar, o esquema anterior fica intacto.
 -- Entidades de referência: municipio, forma_abastecimento_agua, tipo_esgotamento, faixa_idade_obito,
 -- natureza_juridica, prestador_agua. Fatos: censo_domicilio_agua, censo_domicilio_esgoto, obito_infantil,
--- nascido_vivo, municipio_prestador_agua, sinisa_atendimento_agua.
--- Toda coluna de FK tem um CREATE INDEX explícito (duckdb_indexes() só lista índices criados assim).
+-- nascido_vivo, municipio_prestador_agua, sinisa_atendimento_agua. Atributo 1:1 com fonte própria (change
+-- dashboard-streamlit): municipio_geometria.
+-- Toda coluna de FK tem um CREATE INDEX explícito (o PostgreSQL não indexa FKs sozinho; pg_indexes lista os índices).
 
 DROP SCHEMA IF EXISTS silver CASCADE;
 CREATE SCHEMA silver;
 
 -- Municípios do Pará (API de Localidades do IBGE). Única fonte dos nomes.
 CREATE TABLE silver.municipio (
-    cod_municipio  VARCHAR(7) NOT NULL CHECK (regexp_full_match(cod_municipio, '15[0-9]{5}')),
+    cod_municipio  VARCHAR(7) NOT NULL CHECK (cod_municipio ~ '^15[0-9]{5}$'),
     nome_municipio VARCHAR    NOT NULL,
     PRIMARY KEY (cod_municipio)
 );
+
+-- Geometria de cada município (malha municipal do IBGE, API de Malhas v3): objeto GeoJSON `geometry` (Polygon ou
+-- MultiPolygon) serializado de forma canônica. Tabela 1:1 com municipio por ter fonte e proveniência próprias.
+CREATE TABLE silver.municipio_geometria (
+    cod_municipio     VARCHAR(7) NOT NULL REFERENCES silver.municipio (cod_municipio),
+    geometria_geojson VARCHAR    NOT NULL,
+    PRIMARY KEY (cod_municipio)
+);
+CREATE INDEX ix_municipio_geometria_municipio ON silver.municipio_geometria (cod_municipio);
 
 -- Categorias-folha da SIDRA 6803 (Censo 2022, abastecimento de água).
 CREATE TABLE silver.forma_abastecimento_agua (

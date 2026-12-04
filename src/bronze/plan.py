@@ -21,7 +21,7 @@ class DownloadTask:
         source_id: Id da fonte (também o subdiretório em `paths.bronze`).
         filename: Nome do arquivo na Bronze.
         url: URL de download (já com o ano substituído).
-        format: Formato do arquivo (`sidra_json`, `json` ou `zip`), que define a checagem estrutural.
+        format: Formato do arquivo (`sidra_json`, `json`, `geojson` ou `zip`), que define a checagem estrutural.
         expected_member: Membro que o zip deve conter (só para `zip`).
         year: Ano do arquivo, quando a fonte é anual.
     """

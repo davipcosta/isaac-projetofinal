@@ -24,14 +24,14 @@ WriteConfig = Callable[[dict[str, Any]], Path]
 # --- 1.1 Configuração das fontes ---------------------------------------------------------------------------
 
 
-def test_config_do_repositorio_declara_as_6_fontes() -> None:
+def test_config_do_repositorio_declara_as_7_fontes() -> None:
     config = load_config(PROJECT_ROOT / "config.yaml")
 
     assert sorted(s.id for s in config.sources) == sorted(REQUIRED_SOURCE_IDS)
     for source in config.sources:
         assert source.url.startswith("https://")
         assert source.agency and source.description and source.license and source.page
-        assert source.format in {"sidra_json", "json", "zip"}
+        assert source.format in {"sidra_json", "json", "geojson", "zip"}
     anual = {s.id: s.years for s in config.sources if s.years}
     assert anual == {"rc_obitos": (2021, 2022, 2023), "rc_nascidos": (2021, 2022, 2023)}
     assert config.http.user_agent and config.http.backoff_max >= config.http.backoff_base
@@ -152,6 +152,7 @@ def test_ingestao_bronze__conjunto_completo_de_fontes() -> None:
     assert [t.relative_path for t in tasks] == [
         "censo2022_agua/censo2022_agua.json",
         "censo2022_esgoto/censo2022_esgoto.json",
+        "ibge_malha_municipal/ibge_malha_municipal.geojson",
         "ibge_municipios/ibge_municipios.json",
         "rc_nascidos/rc_nascidos_2021.json",
         "rc_nascidos/rc_nascidos_2022.json",
@@ -163,6 +164,7 @@ def test_ingestao_bronze__conjunto_completo_de_fontes() -> None:
     ]
     formats = {t.source_id: t.format for t in tasks}
     assert formats["sinisa2023"] == "zip" and formats["ibge_municipios"] == "json"
+    assert formats["ibge_malha_municipal"] == "geojson"
     assert [t.expected_member for t in tasks if t.format == "zip"] == [REAL_SINISA_MEMBER]
 
 

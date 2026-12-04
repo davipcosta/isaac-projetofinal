@@ -16,7 +16,7 @@ Cada arquivo a coletar SHALL ser derivado da seção `sources` do `config.yaml` 
 
 #### Scenario: Conjunto completo de fontes
 - **WHEN** a camada bronze é planejada com o `config.yaml` do repositório
-- **THEN** o plano contém exatamente 10 arquivos: municípios do PA, Censo água, Censo esgoto, 3 de óbitos, 3 de nascidos vivos e o zip do SINISA
+- **THEN** o plano contém exatamente 11 arquivos: municípios do PA, malha municipal do PA, Censo água, Censo esgoto, 3 de óbitos, 3 de nascidos vivos e o zip do SINISA
 
 ### Requirement: Bytes preservados e proveniência registrada
 A Bronze SHALL gravar cada arquivo exatamente com os bytes recebidos e SHALL registrar no manifesto o id da fonte, o caminho, a URL, a data/hora UTC da coleta, o sha256, o tamanho em bytes e o formato.
@@ -51,6 +51,14 @@ A Bronze SHALL rejeitar arquivos que não tenham a estrutura mínima esperada pa
 #### Scenario: Zip do SINISA sem o membro esperado
 - **WHEN** o zip baixado não contém o membro configurado (planilha de indicadores de água por município)
 - **THEN** o arquivo é rejeitado com erro que nomeia o membro ausente
+
+#### Scenario: GeoJSON da malha válido
+- **WHEN** a resposta da malha municipal é um JSON com `type` igual a `FeatureCollection` e uma lista `features` não vazia
+- **THEN** o arquivo é aceito
+
+#### Scenario: GeoJSON da malha inválido
+- **WHEN** a resposta da malha não é JSON, não é uma `FeatureCollection` ou não tem features
+- **THEN** o arquivo é rejeitado com erro que identifica a fonte e o arquivo, e não é gravado
 
 ### Requirement: Coleta paralela determinística
 A Bronze SHALL baixar os arquivos em paralelo com número de workers configurável e SHALL produzir o mesmo conjunto de arquivos e o mesmo manifesto (ordenado por id da fonte e nome do arquivo) que uma execução sequencial.

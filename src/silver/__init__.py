@@ -1,10 +1,11 @@
-"""Camada Silver: modelo relacional (3FN) limpo e validado no esquema `silver` do DuckDB.
+"""Camada Silver: modelo relacional (3FN) limpo e validado no esquema `silver` do PostgreSQL.
 
 Ponto de entrada da camada para o orquestrador (`src.pipeline`): `run(config, options)`
 
 1. confere cada arquivo da Bronze contra o manifesto (existência e sha256) — falha antes de tocar no banco;
 2. lê e transforma as fontes em memória (`src.silver.build`), com as regras da seção `silver` do `config.yaml`;
-3. numa única transação: recria o esquema (`schema.sql`), insere as 12 tabelas em ordem de dependência e roda as
+3. cria o banco do projeto se ele ainda não existir (`database` do `config.yaml`) e, numa única transação: recria o
+   esquema (`schema.sql`), insere as 13 tabelas em ordem de dependência e roda as
    validações (`src.silver.quality`);
 4. grava o relatório de qualidade em `paths.reports`; se alguma validação bloqueante falhou, desfaz a transação
    (o esquema anterior fica intacto) e termina com erro que nomeia as validações; senão, confirma.
@@ -17,8 +18,6 @@ from __future__ import annotations
 import logging
 import time
 from typing import Any
-
-import duckdb
 
 from src.bronze.manifest import utc_timestamp
 from src.config import Config
@@ -33,8 +32,9 @@ from src.silver.quality import (
     table_counts,
     unregister_references,
 )
+from src.utils.db import Connection, DatabaseError, connect, ensure_database
 from src.utils.files import display_path
-from src.utils.quality import CheckResult, blocking_failures, write_report
+from src.utils.quality import CheckResult, blocking_failures, failure_summary, write_report
 from src.utils.run_options import RunOptions
 
 logger = logging.getLogger(__name__)
@@ -49,8 +49,8 @@ def run(config: Config, options: RunOptions) -> None:
 
     Raises:
         BronzeInputError: Arquivo da Bronze ausente ou com sha256 diferente do manifesto (nada é alterado).
-        SidraFormatError, LocalidadesFormatError, SinisaFormatError, SilverDataError: Dados que contrariam as
-            regras configuradas (nada é alterado).
+        SidraFormatError, LocalidadesFormatError, SinisaFormatError, MalhaFormatError, SilverDataError: Dados que
+            contrariam as regras configuradas (nada é alterado).
         SilverQualityError: Validação bloqueante falhou (relatório gravado; esquema anterior mantido).
     """
     start = time.perf_counter()
@@ -63,8 +63,8 @@ def run(config: Config, options: RunOptions) -> None:
         naturezas_locais=config.silver.sinisa.naturezas_locais,
         limiar_nomes_parecidos=config.silver.sinisa.limiar_nomes_parecidos,
     )
-    config.paths.warehouse.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(config.paths.warehouse))
+    ensure_database(config.database)
+    con = connect(config.database)
     try:
         results, counts = _load_and_validate(con, config, data, context)
         failed = blocking_failures(results)
@@ -83,7 +83,8 @@ def run(config: Config, options: RunOptions) -> None:
     report_path = display_path(config.silver_report_file, config.root)
     if failed:
         raise SilverQualityError(
-            f"Validação(ões) bloqueante(s) da Silver falharam: {', '.join(failed)}. Esquema silver anterior mantido; "
+            f"Validação(ões) bloqueante(s) da Silver falharam: {', '.join(failure_summary(results))}. "
+            "Esquema silver anterior mantido; "
             f"detalhes em {report_path}"
         )
     logger.info(
@@ -93,10 +94,9 @@ def run(config: Config, options: RunOptions) -> None:
 
 
 def _load_and_validate(
-    con: duckdb.DuckDBPyConnection, config: Config, data: SilverInput, context: QualityContext
+    con: Connection, config: Config, data: SilverInput, context: QualityContext
 ) -> tuple[list[CheckResult], dict[str, int]]:
-    """Abre a transação, recria o esquema, carrega as tabelas e roda as validações (sem confirmar)."""
-    con.begin()
+    """Recria o esquema, carrega as tabelas e roda as validações na transação aberta pela 1.ª instrução (sem confirmar)."""
     apply_schema(con)
     load_tables(con, data, ano_referencia=config.silver.sinisa.ano_referencia)
     register_references(con, data)
@@ -105,11 +105,11 @@ def _load_and_validate(
     return results, table_counts(con)
 
 
-def _rollback_quietly(con: duckdb.DuckDBPyConnection) -> None:
+def _rollback_quietly(con: Connection) -> None:
     """Desfaz a transação aberta, se houver, sem mascarar o erro original."""
     try:
         con.rollback()
-    except duckdb.Error as exc:
+    except DatabaseError as exc:
         logger.debug("Rollback sem transação ativa: %s", exc)
 
 
@@ -128,7 +128,7 @@ def _report(
         "gerado_em_utc": utc_timestamp(),
         "status": "falhou" if failed else "ok",
         "bloqueantes_que_falharam": failed,
-        "banco": display_path(config.paths.warehouse, config.root).as_posix(),
+        "banco": config.database.label,
         "esquema_gravado": not failed,
         "duracao_s": {"leitura_e_transformacao": round(read_seconds, 3), "total": round(elapsed, 3)},
         "bronze_lida": [item.relative_path for item in data.bronze],

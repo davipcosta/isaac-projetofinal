@@ -1,7 +1,7 @@
 """Leitura e transformação das fontes da Bronze em memória, antes de qualquer escrita no banco.
 
 `build_input` lê os arquivos já conferidos por `verify_bronze`, aplica os leitores e as transformações e devolve
-tudo o que a carga precisa. Como nada aqui toca o DuckDB, qualquer erro nos dados interrompe a camada com o esquema
+tudo o que a carga precisa. Como nada aqui toca o banco, qualquer erro nos dados interrompe a camada com o esquema
 `silver` anterior intacto.
 """
 
@@ -15,13 +15,16 @@ import pandas as pd
 from src.config import Config
 from src.silver.bronze_input import BronzeFile, files_of
 from src.silver.readers.localidades import read_municipios
+from src.silver.readers.malha import read_malha
 from src.silver.readers.sidra import read_sidra
 from src.silver.readers.sinisa import read_atendimento, read_member
 from src.silver.transform import (
     CensoTables,
+    GeometriaTables,
     ObitosTables,
     SinisaTables,
     censo_tables,
+    geometria_tables,
     nascidos_table,
     obitos_tables,
     sidra_names,
@@ -42,6 +45,7 @@ class SilverInput:
         obitos: Tabelas de óbitos infantis.
         nascidos: `cod_municipio`, `ano`, `nascidos_vivos`.
         sinisa: Tabelas do SINISA.
+        geometria: Geometrias da malha municipal e códigos de todas as features (validação de cobertura).
         nomes_fontes: `fonte`, `cod_municipio`, `nome` — nomes de município como cada fonte escreve (conferência).
         anos_registro_civil: Anos dos arquivos do Registro Civil (para a validação de cobertura).
         bronze: Arquivos da Bronze lidos, com caminho relativo.
@@ -53,6 +57,7 @@ class SilverInput:
     obitos: ObitosTables
     nascidos: pd.DataFrame
     sinisa: SinisaTables
+    geometria: GeometriaTables
     nomes_fontes: pd.DataFrame
     anos_registro_civil: tuple[int, ...]
     bronze: tuple[BronzeFile, ...]
@@ -69,8 +74,8 @@ def build_input(config: Config, files: list[BronzeFile]) -> SilverInput:
         As linhas de todas as tabelas e as referências de validação.
 
     Raises:
-        SidraFormatError, LocalidadesFormatError, SinisaFormatError, SilverDataError: Quando os dados contrariam
-            as regras configuradas (a mensagem nomeia arquivo e célula).
+        SidraFormatError, LocalidadesFormatError, SinisaFormatError, MalhaFormatError, SilverDataError: Quando os
+            dados contrariam as regras configuradas (a mensagem nomeia arquivo e célula ou município).
     """
     silver = config.silver
     municipios_file = files_of(files, "ibge_municipios")[0]
@@ -96,6 +101,12 @@ def build_input(config: Config, files: list[BronzeFile]) -> SilverInput:
     sinisa_label = f"{sinisa_file.relative_path} › {member.rsplit('/', 1)[-1]} › {silver.sinisa.aba}"
     sinisa_raw = read_atendimento(content, silver.sinisa, uf_sigla=silver.uf_sigla, label=sinisa_label)
 
+    malha_file = files_of(files, silver.geometria.fonte)[0]
+    nomes = dict(zip(municipios["cod_municipio"], municipios["nome_municipio"], strict=True))
+    malha = read_malha(malha_file.path, label=malha_file.relative_path, regras=silver.geometria, nomes=nomes)
+    logger.info("%s: %d features (geometrias validadas e serializadas de forma canônica)",
+                malha_file.relative_path, len(malha))
+
     return SilverInput(
         municipios=municipios,
         agua=censo_tables(agua_raw, silver.censo_agua, label=_label(silver.censo_agua.tabela_sidra,
@@ -107,6 +118,7 @@ def build_input(config: Config, files: list[BronzeFile]) -> SilverInput:
         nascidos=nascidos_table(nascidos_raw, label=_label(silver.nascidos.tabela_sidra, silver.nascidos.fonte),
                                 known=known),
         sinisa=sinisa_tables(sinisa_raw, silver.sinisa, label=sinisa_label, known=known),
+        geometria=geometria_tables(malha, known=known),
         nomes_fontes=_names(agua_raw, sinisa_raw, silver.censo_agua.fonte, silver.sinisa.fonte, silver.uf_sigla),
         anos_registro_civil=tuple(year for year, _ in obitos_raw),
         bronze=tuple(files),

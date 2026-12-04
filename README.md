@@ -5,7 +5,7 @@ Projeto final de Ciência de Dados: pesquisa orientada a dados paraenses.
 **Tema designado:** 3 — Saúde e saneamento
 
 O projeto vai da pergunta de pesquisa até uma camada **Gold** pronta para análise, por um pipeline reexecutável
-Bronze → Silver → Gold (Python 3.12 + DuckDB). Testes estatísticos e modelos ficam fora do escopo: a Gold mostra os
+Bronze → Silver → Gold (Python 3.12 + PostgreSQL). Testes estatísticos e modelos ficam fora do escopo: a Gold mostra os
 dados de cada hipótese de forma descritiva e indica qual análise viria em seguida.
 
 ## Pergunta
@@ -30,12 +30,13 @@ O que sustentaria e o que refutaria cada uma: [`lauda/01_objetivo_e_recorte.md`]
 ## Datasets
 
 Fontes públicas do IBGE e do Ministério das Cidades (nenhuma do DATASUS, por decisão da equipe), ligadas pelo código
-IBGE de 7 dígitos do município. Os 10 arquivos brutos (22,5 MB, coletados em 2026-12-01) estão versionados em
+IBGE de 7 dígitos do município. Os 11 arquivos brutos (23,2 MB, coletados em 2026-12-01; a malha municipal, em 2026-12-03) estão versionados em
 `data/bronze/` com o manifesto de proveniência (URL, data de coleta, sha256).
 
 | Dataset | Órgão | Uso |
 |---|---|---|
 | API de Localidades — municípios do PA | IBGE | Cadastro dos 144 municípios |
+| API de Malhas v3 — malha municipal do PA (qualidade intermediária) | IBGE | Só para desenhar os mapas (notebook e dashboard) |
 | SIDRA 6803 — Censo 2022, abastecimento de água | IBGE | Exposição de H1 e H3 |
 | SIDRA 6805 — Censo 2022, esgotamento sanitário | IBGE | Exposição de H2 |
 | SIDRA 2654 e 2612 — Registro Civil 2021–2023, óbitos infantis e nascidos vivos por residência | IBGE | Desfecho (taxas) |
@@ -67,26 +68,32 @@ notebook [`notebooks/03_gold.ipynb`](notebooks/03_gold.ipynb).
 | Camada | O que guarda | Onde |
 |---|---|---|
 | **Bronze** | Arquivos brutos byte a byte + manifesto; coleta paralela com retry | `data/bronze/`, `src/bronze/`, `notebooks/01_bronze.ipynb` |
-| **Silver** | 12 tabelas em 3FN, com PK, FK, índices e validações de qualidade | schema `silver`, `src/silver/`, `notebooks/02_silver.ipynb` |
-| **Gold** | `dim_municipio`, `dim_tipo_prestador_agua`, `fato_saneamento_mortalidade` (1 linha por município) | schema `gold`, `src/gold/`, `notebooks/03_gold.ipynb` |
+| **Silver** | 13 tabelas em 3FN, com PK, FK, índices e validações de qualidade | schema `silver`, `src/silver/`, `notebooks/02_silver.ipynb` |
+| **Gold** | `dim_municipio` (com o contorno do município), `dim_tipo_prestador_agua`, `fato_saneamento_mortalidade` (1 linha por município) | schema `gold`, `src/gold/`, `notebooks/03_gold.ipynb` |
+| **Dashboard** | Apresentação interativa e só descritiva da Gold, em seis seções com apresentador (Introdução, Dados e ligações, H1, H2, H3 com o critério descritivo de cada hipótese, Municípios com ficha e tabela CSV) e filtros numa barra no topo | `src/dashboard/`, `make dashboard` |
 
 ## Como reproduzir
 
-Requisitos: `make` e [`uv`](https://docs.astral.sh/uv/) (o `uv` instala o Python 3.12).
+Requisitos: `make`, [`uv`](https://docs.astral.sh/uv/) (o `uv` instala o Python 3.12) e um servidor PostgreSQL
+(padrão `localhost:5432`, usuário `postgres`; ver "Banco de dados" em [`lauda/README.md`](lauda/README.md)).
 
 ```bash
 make setup      # cria .venv/ com as versões exatas de requirements.txt
+cp .env.example .env  # preencha PGPASSWORD (a senha nunca vai para o código)
+make db         # cria o banco saneamento_para no PostgreSQL
 make all        # Bronze → Silver → Gold e os 3 notebooks (a Bronze versionada é pulada pelo sha256)
 make reproduce  # refaz Silver e Gold do zero e compara com lauda/reproducao.json
+make dashboard  # abre o dashboard em http://localhost:8501 (somente leitura da Gold; Ctrl+C encerra)
 make test-all   # todos os testes
 ```
 
-`make reproduce` deve terminar com "Reprodução idêntica" (hash global da Gold `1d8dd5be…2237`). Instalação sem `uv`,
+`make reproduce` deve terminar com "Reprodução idêntica" (hash global da Gold `f9bc7e65…b014f`). Instalação sem `uv`,
 recoleta das fontes e como interpretar cada falha: [`lauda/README.md`](lauda/README.md).
 
 ## Qualidade
 
-- `make test-all`: 1.017 testes passando, 0 falhas (2 pulados: testes de permissão que não se reproduzem como root).
+- `make test-all`: 1.727 testes passando, 0 falhas (2 pulados: testes de permissão que não se reproduzem como root), com um
+  servidor PostgreSQL acessível (cada teste usa um banco temporário próprio).
 - Cobertura de `src/`: 99 %. Testes de ponta a ponta recalculam tudo da Bronze com um oráculo independente do código.
 - Cada camada foi especificada com OpenSpec e auditada por um revisor:
   [`lauda/auditoria/AUDITORIA_FINAL.md`](lauda/auditoria/AUDITORIA_FINAL.md) (aprovada, com ressalvas opcionais).

@@ -31,6 +31,14 @@ def localidades_bytes(marker: str = "") -> bytes:
     return json.dumps([{"id": 1500107, "nome": f"Abaetetuba{marker}"}], ensure_ascii=False).encode("utf-8")
 
 
+def geojson_bytes(marker: str = "") -> bytes:
+    """GeoJSON no formato da API de Malhas (FeatureCollection com um polígono em `properties.codarea`)."""
+    ring = [[-48.5, -1.5], [-48.4, -1.5], [-48.4, -1.4], [-48.5, -1.4], [-48.5, -1.5]]
+    feature = {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
+               "properties": {"codarea": f"1500107{marker}"}}
+    return json.dumps({"type": "FeatureCollection", "features": [feature]}, ensure_ascii=False).encode("utf-8")
+
+
 _ZIP_DATE_TIME: tuple[int, int, int, int, int, int] = (2024, 1, 1, 0, 0, 0)
 
 
@@ -53,6 +61,8 @@ def content_for(task: DownloadTask, marker: str = "") -> bytes:
         return sidra_bytes(marker=f"{task.filename}{marker}")
     if task.format == "json":
         return localidades_bytes(marker)
+    if task.format == "geojson":
+        return geojson_bytes(marker)
     return zip_bytes([task.expected_member or "membro.xlsx", "outro/arquivo.txt"], marker)
 
 

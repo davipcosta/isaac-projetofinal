@@ -30,7 +30,7 @@ def test_camada_bronze_com_tudo_coletado_so_pula(config_file: Path, caplog: pyte
         result = module.run(load_config(config_file), RunOptions(refresh=False))
 
     assert result is None
-    assert any("0 baixados, 10 pulados, 0 falhos" in r.getMessage() for r in caplog.records)
+    assert any("0 baixados, 11 pulados, 0 falhos" in r.getMessage() for r in caplog.records)
 
 
 def test_run_options_padrao_e_congelado() -> None:

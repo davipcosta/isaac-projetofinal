@@ -3,7 +3,7 @@
 Spec `reprodutibilidade`, requisito "Conservação de totais de ponta a ponta": cenários "Óbitos e nascidos
 conservados", "Contagens e taxas por município", "Domicílios conservados", "Exposições recalculadas da fonte" e
 "Contagens por camada". A Bronze é relida por `oraculo_bronze` (biblioteca padrão, códigos SIDRA como constantes); a
-Silver e a Gold são lidas de `data/warehouse.duckdb` em modo somente leitura, só com `duckdb` (sem importar `src`).
+Silver e a Gold são lidas do banco PostgreSQL de `make run` (`banco_real`, psycopg direto, sem importar `src`).
 """
 
 from __future__ import annotations
@@ -13,9 +13,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from typing import Any
 
-import duckdb
+import psycopg
 import pytest
 
+from tests.integration import banco_real
 from tests.integration import oraculo_bronze as ob
 
 pytestmark = pytest.mark.integration
@@ -31,27 +32,25 @@ def oraculo() -> ob.Oraculo:
 
 
 @pytest.fixture(scope="module")
-def con() -> Iterator[duckdb.DuckDBPyConnection]:
-    if not ob.WAREHOUSE.is_file():
-        pytest.skip("data/warehouse.duckdb não existe: rode `make run` antes de `pytest tests/integration`")
-    conexao = duckdb.connect(str(ob.WAREHOUSE), read_only=True)
+def con() -> Iterator[psycopg.Connection]:
+    conexao = banco_real.conectar_ou_pular()
     yield conexao
     conexao.close()
 
 
-def _um(con: duckdb.DuckDBPyConnection, sql: str) -> tuple[Any, ...]:
+def _um(con: psycopg.Connection, sql: str) -> tuple[Any, ...]:
     linha = con.execute(sql).fetchone()
     assert linha is not None
     return linha
 
 
-def _por_municipio(con: duckdb.DuckDBPyConnection, sql: str) -> dict[str, Any]:
+def _por_municipio(con: psycopg.Connection, sql: str) -> dict[str, Any]:
     return {str(c): v for c, v in con.execute(sql).fetchall()}
 
 
-def _fato(con: duckdb.DuckDBPyConnection) -> dict[str, dict[str, Any]]:
+def _fato(con: psycopg.Connection) -> dict[str, dict[str, Any]]:
     cursor = con.execute(f"SELECT * FROM {FATO}")
-    nomes = [d[0] for d in cursor.description]
+    nomes = [d.name for d in cursor.description or ()]
     return {r[0]: dict(zip(nomes, r, strict=True)) for r in cursor.fetchall()}
 
 
@@ -62,7 +61,7 @@ def _meio_para_cima(x: Fraction) -> Decimal:
 # --- Óbitos e nascidos ------------------------------------------------------------------------------------------
 
 
-def test_reprodutibilidade__obitos_e_nascidos_conservados(oraculo: ob.Oraculo, con: duckdb.DuckDBPyConnection) -> None:
+def test_reprodutibilidade__obitos_e_nascidos_conservados(oraculo: ob.Oraculo, con: psycopg.Connection) -> None:
     bronze = (sum(oraculo.pos_neonatal.values()), sum(oraculo.neonatal_precoce.values()), sum(oraculo.nascidos.values()))
     silver = _um(con, f"""
         SELECT (SELECT SUM(obitos) FROM silver.obito_infantil WHERE cod_faixa = {ob.POS_NEONATAL}),
@@ -74,7 +73,7 @@ def test_reprodutibilidade__obitos_e_nascidos_conservados(oraculo: ob.Oraculo, c
     assert bronze == tuple(int(v) for v in silver) == tuple(int(v) for v in gold) == (1087, 1472, 371017)
 
 
-def test_silver_por_componente_igual_ao_codigo_sidra(con: duckdb.DuckDBPyConnection) -> None:
+def test_silver_por_componente_igual_ao_codigo_sidra(con: psycopg.Connection) -> None:
     # a marcação `componente` da Silver aponta para os códigos SIDRA certos (o fato soma por componente)
     assert dict(con.execute("SELECT componente, cod_faixa FROM silver.faixa_idade_obito").fetchall()) == {
         "neonatal_precoce": int(ob.NEONATAL_PRECOCE), "neonatal_tardio": int(ob.NEONATAL_TARDIO),
@@ -82,10 +81,10 @@ def test_silver_por_componente_igual_ao_codigo_sidra(con: duckdb.DuckDBPyConnect
 
 
 def test_obitos_menos_de_1_ano_conservados_por_municipio_e_ano(oraculo: ob.Oraculo,
-                                                               con: duckdb.DuckDBPyConnection) -> None:
+                                                               con: psycopg.Connection) -> None:
     # a Silver guarda só as três faixas; a soma delas é o "menos de 1 ano" da Bronze em cada município e ano
     silver = {(str(c), int(a)): int(v) for c, a, v in con.execute(
-        "SELECT cod_municipio, ano, SUM(obitos) FROM silver.obito_infantil GROUP BY ALL").fetchall()}
+        "SELECT cod_municipio, ano, SUM(obitos) FROM silver.obito_infantil GROUP BY 1, 2").fetchall()}
     bronze = {(linha["D1C"], ano): ob.valor(linha["V"]) for ano in ob.ANOS for linha in ob.linhas_obitos(ano)
               if linha["D7C"] == ob.OBITO_MENOS_1_ANO}
 
@@ -94,7 +93,7 @@ def test_obitos_menos_de_1_ano_conservados_por_municipio_e_ano(oraculo: ob.Oracu
 
 
 def test_reprodutibilidade__contagens_e_taxas_por_municipio(oraculo: ob.Oraculo,
-                                                           con: duckdb.DuckDBPyConnection) -> None:
+                                                           con: psycopg.Connection) -> None:
     fato = _fato(con)
     silver_nv = _por_municipio(con, "SELECT cod_municipio, SUM(nascidos_vivos) FROM silver.nascido_vivo GROUP BY 1")
     silver_pos = _por_municipio(con, f"SELECT cod_municipio, SUM(obitos) FROM silver.obito_infantil "
@@ -119,7 +118,7 @@ def test_reprodutibilidade__contagens_e_taxas_por_municipio(oraculo: ob.Oraculo,
     ("censo_domicilio_agua", ob.AGUA_TOTAL, "agua"),
     ("censo_domicilio_esgoto", ob.ESGOTO_TOTAL, "esgoto"),
 ], ids=["agua", "esgoto"])
-def test_reprodutibilidade__domicilios_conservados(oraculo: ob.Oraculo, con: duckdb.DuckDBPyConnection, tabela: str,
+def test_reprodutibilidade__domicilios_conservados(oraculo: ob.Oraculo, con: psycopg.Connection, tabela: str,
                                                   total: str, atributo: str) -> None:
     categorias: dict[str, dict[str, int]] = getattr(oraculo, atributo)
     bronze = {c: cats[total] for c, cats in categorias.items()}
@@ -136,7 +135,7 @@ def test_total_de_domicilios_igual_nas_duas_tabelas_do_censo(oraculo: ob.Oraculo
 
 
 def test_reprodutibilidade__exposicoes_recalculadas_da_fonte(oraculo: ob.Oraculo,
-                                                            con: duckdb.DuckDBPyConnection) -> None:
+                                                            con: psycopg.Connection) -> None:
     fato = _fato(con)
     for c, linha in fato.items():
         agua, esgoto = oraculo.pct_sem_rede_agua(c), oraculo.pct_esgoto_precario(c)
@@ -146,7 +145,7 @@ def test_reprodutibilidade__exposicoes_recalculadas_da_fonte(oraculo: ob.Oraculo
         assert linha["pct_dom_esgoto_precario"] == _meio_para_cima(esgoto), c
 
 
-def test_quartis_recalculados_da_fonte(oraculo: ob.Oraculo, con: duckdb.DuckDBPyConnection) -> None:
+def test_quartis_recalculados_da_fonte(oraculo: ob.Oraculo, con: psycopg.Connection) -> None:
     fato = _fato(con)
     for coluna, medida in (("quartil_sem_rede_agua", oraculo.pct_sem_rede_agua),
                            ("quartil_esgoto_precario", oraculo.pct_esgoto_precario)):
@@ -159,7 +158,7 @@ def test_quartis_recalculados_da_fonte(oraculo: ob.Oraculo, con: duckdb.DuckDBPy
 
 
 SILVER_ESPERADO = {
-    "municipio": 144, "obito_infantil": 1296, "nascido_vivo": 432, "prestador_agua": 56,
+    "municipio": 144, "municipio_geometria": 144, "obito_infantil": 1296, "nascido_vivo": 432, "prestador_agua": 56,
     "municipio_prestador_agua": 117, "sinisa_atendimento_agua": 116,
     "censo_domicilio_agua": 2160, "censo_domicilio_esgoto": 1152, "forma_abastecimento_agua": 15,
     "tipo_esgotamento": 8, "faixa_idade_obito": 3, "natureza_juridica": 4,
@@ -167,13 +166,14 @@ SILVER_ESPERADO = {
 GOLD_ESPERADO = {"dim_municipio": 144, "dim_tipo_prestador_agua": 5, "fato_saneamento_mortalidade": 144}
 
 
-def _contagens(con: duckdb.DuckDBPyConnection, esquema: str) -> dict[str, int]:
+def _contagens(con: psycopg.Connection, esquema: str) -> dict[str, int]:
     tabelas = [r[0] for r in con.execute(
-        "SELECT table_name FROM duckdb_tables() WHERE schema_name = ? ORDER BY 1", [esquema]).fetchall()]
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = %s AND table_type = 'BASE TABLE' "
+        "ORDER BY 1", [esquema]).fetchall()]
     return {t: int(_um(con, f"SELECT COUNT(*) FROM {esquema}.{t}")[0]) for t in tabelas}
 
 
-def test_reprodutibilidade__contagens_por_camada(oraculo: ob.Oraculo, con: duckdb.DuckDBPyConnection) -> None:
+def test_reprodutibilidade__contagens_por_camada(oraculo: ob.Oraculo, con: psycopg.Connection) -> None:
     assert _contagens(con, "silver") == SILVER_ESPERADO
     assert _contagens(con, "gold") == GOLD_ESPERADO
     # Bronze (linhas de dados, sem o cabeçalho) → Silver
@@ -193,7 +193,7 @@ def test_reprodutibilidade__contagens_por_camada(oraculo: ob.Oraculo, con: duckd
     assert len(oraculo.municipios) == SILVER_ESPERADO["municipio"] == GOLD_ESPERADO["dim_municipio"]
 
 
-def test_uma_linha_por_municipio_no_fato_e_na_dimensao(oraculo: ob.Oraculo, con: duckdb.DuckDBPyConnection) -> None:
+def test_uma_linha_por_municipio_no_fato_e_na_dimensao(oraculo: ob.Oraculo, con: psycopg.Connection) -> None:
     dim = dict(con.execute("SELECT cod_municipio, nome_municipio FROM gold.dim_municipio").fetchall())
     fato = [r[0] for r in con.execute(f"SELECT cod_municipio FROM {FATO}").fetchall()]
 
