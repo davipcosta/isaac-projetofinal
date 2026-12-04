@@ -1002,8 +1002,8 @@ def test_dashboard__conteudo_ausente_ou_invalido(at_padrao: AppTest, tmp_path: P
     assert [t.label for t in at.tabs] == ROTULOS_SECOES
     tudo = _todo_texto(at)
     c = _conteudo()
-    for texto in (c["introducao"]["contexto"][1], c["hipoteses"]["H1"]["mecanismo"], c["dados"]["regras_ligacao"][0],
-                  c["criterio"]["nota"]):
+    for texto in (c["introducao"]["contexto"][1], c["hipoteses"]["H1"]["onde"], c["dados"]["regras_ligacao"][0],
+                  c["criterio"]["quartis"]):
         assert _inicio(texto) not in _compacto(tudo)
     # … e números, gráficos e tabelas continuam (os mesmos da renderização com o conteúdo do projeto)
     assert _metricas(at) == _metricas(at_padrao)
@@ -1018,8 +1018,8 @@ def test_conteudo_do_projeto_aparece_na_tela(at_padrao: AppTest) -> None:
     """Controle do teste acima: com o conteúdo válido, os textos longos aparecem (marcadores preenchidos)."""
     tudo = _compacto(_todo_texto(at_padrao))
     c = _conteudo()
-    for texto in (c["introducao"]["contexto"][1], c["hipoteses"]["H1"]["mecanismo"], c["dados"]["regras_ligacao"][0],
-                  c["criterio"]["nota"]):
+    for texto in (c["introducao"]["contexto"][1], c["hipoteses"]["H1"]["onde"], c["dados"]["regras_ligacao"][0],
+                  c["criterio"]["quartis"]):
         assert _inicio(texto) in tudo
     assert "{" not in "".join(m.value for m in at_padrao.markdown if "<style>" not in m.value)  # nada sem preencher
     assert not any("Textos das seções indisponíveis" in w.value for w in at_padrao.warning)
@@ -1190,11 +1190,9 @@ def test_dashboard__blocos_de_cada_hipotese(at_padrao: AppTest, aba: int, hipote
     corpo = [_texto_puro(_todo_texto(b)).split(TITULOS_BLOCOS[i], 1)[1] for i, b in enumerate(blocos)]
     assert all(len(corpo[i]) > 60 for i in (0, 1, 2, 4)), [len(c) for c in corpo]  # textos não vazios
     corpo = ["".join(c.split()) for c in corpo]
-    assert _inicio(textos_hip["mecanismo"]) in corpo[0] and _inicio(textos_hip["sustentaria"]) in corpo[0]
-    assert _inicio(textos_hip["como_medimos"]) in corpo[1]
-    assert _inicio(textos_hip["onde"]) in corpo[2]
+    assert _inicio(textos_hip["onde"]) in corpo[2]  # o resto do roteiro é falado, não fica na tela
     assert blocos[3].metric and blocos[3].dataframe and len(blocos[3].get("plotly_chart")) >= 2
-    assert _inicio(textos_hip["limitacao"]) in corpo[4] and "Análiseseguinte" in corpo[4]
+    assert "Análiseseguinte" in corpo[4]
     mapas = _mapas(blocos[2])
     if hipotese == "H3":
         assert len(mapas) == 1 and all(t.get("showlegend") for t in mapas[0]["data"])  # mapa dos grupos
@@ -1287,8 +1285,7 @@ def test_dashboard__criterio_descritivo_avaliado_sobre_os_numeros_exibidos(
     assert metricas["Q4 − Q1, taxa pós-neonatal"] == _sinal(half_up(dif_pos))  # o mesmo número exibido no KPI
     assert metricas["Q4 − Q1, taxa neonatal precoce"] == _sinal(half_up(dif_pre))
     assert "Avaliado sobre os 12 municípios do Pará (sem filtro)." in alerta
-    nota = _texto_puro(_html_de(at_padrao.tabs[aba].children[5]))
-    assert "Spearman" in nota and "Análise seguinte" in nota
+    assert "Análise seguinte" in _todo_texto(at_padrao.tabs[aba].children[5])
     for palavra in PALAVRAS_PROIBIDAS:
         assert palavra not in _todo_texto(at_padrao.tabs[aba]).lower(), palavra
 
@@ -1477,9 +1474,8 @@ def test_dashboard__estilo_local(at_padrao: AppTest) -> None:
 
 def test_dashboard__estilo_local__tema_do_streamlit() -> None:
     tema = tomllib.loads(STREAMLIT_TOML.read_text(encoding="utf-8"))["theme"]
-    assert tema["primaryColor"].lower() == "#0d6efd"
-    assert tema["secondaryBackgroundColor"].lower() == "#f8f9fa"
-    assert tema["textColor"].lower() == "#212529"
+    assert tema["base"] == "dark" and tema["primaryColor"].lower() == "#0d6efd"
+    assert tema["backgroundColor"].lower() == "#0e1014" and tema["textColor"].lower() == "#e6e8eb"
     assert not any("http" in str(v) for v in tema.values())  # nenhuma fonte baixada
 
 

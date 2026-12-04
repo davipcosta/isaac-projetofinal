@@ -447,8 +447,8 @@ def test_dashboard__textos_sem_numeros_da_gold_digitados__marcadores_reais(gold:
     assert (valores["sinisa_cobertos"], valores["sem_informacao"], valores["mais_de_um"]) == ("116", "28", "1")
     lauda = LAUDA_08.read_text(encoding="utf-8")
     assert "Sem Belém a taxa do Q2 cai para 3,02" in lauda and "sem Belém a taxa do Q1 cai para 3,04" in lauda
-    h1 = " ".join(_html(tela_real.tabs[H1]).split())
-    assert "para 3,02" in h1 and "{" not in h1.replace("{ ", "")
+    dados = " ".join(_html(tela_real.tabs[DADOS]).split())  # regras de ligação: marcadores preenchidos
+    assert "(28 municípios)" in dados and "116 de 144 municípios" in dados and "{" not in dados.replace("{ ", "")
 
 
 def test_dashboard__figuras_renderizadas_sem_linhas__gold_real(tela_real: Any) -> None:

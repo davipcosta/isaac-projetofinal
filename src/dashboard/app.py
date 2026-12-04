@@ -60,14 +60,17 @@ DEFAULT_CONFIG: Path = _RAIZ / "config.yaml"
 DOC_CRITERIO: str = "lauda/01_objetivo_e_recorte.md"
 """Documento em que o critério de cada hipótese foi fixado antes da análise (citado no cartão "Leitura")."""
 
-COR_CONTORNO_FORA: str = "#ADB5BD"
-"""Contorno dos municípios fora do filtro no mapa (gray-500 do Bootstrap)."""
+COR_CONTORNO_FORA: str = "#5C6370"
+"""Contorno dos municípios fora do filtro no mapa (cinza do tema escuro)."""
 
-COR_TEXTO: str = "#212529"
-"""Cor do texto das figuras (body color do Bootstrap)."""
+COR_TEXTO: str = "#C9D1D9"
+"""Cor do texto das figuras (texto claro do tema escuro)."""
 
-COR_GRADE: str = "#E9ECEF"
-"""Cor das linhas de grade dos eixos (gray-200 do Bootstrap)."""
+COR_GRADE: str = "#262B35"
+"""Cor das linhas de grade dos eixos (borda dos cartões do tema escuro)."""
+
+COR_FUNDO_CARTAO: str = "#171A21"
+"""Fundo dos cartões: contorno dos municípios nos mapas e dos pontos, e fundo do tooltip."""
 
 PONTOS_ESCALA: int = 11
 """Pontos amostrados de uma escala nomeada do Plotly ao recortá-la a partir de `dashboard.escala_inicio`."""
@@ -332,10 +335,11 @@ def _sinal(valor: float | None) -> str:
 
 
 def _layout_base(fig: go.Figure, **layout: Any) -> go.Figure:
-    """Fonte, separadores pt-BR, fundo transparente e grade clara (paleta do Bootstrap) em qualquer figura."""
+    """Fonte, separadores pt-BR, fundo transparente e grade discreta (tema escuro) em qualquer figura."""
     fig.update_layout(separators=SEPARADORES, font={"family": estilo.FONTE, "color": COR_TEXTO},
                       plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-                      hoverlabel={"bgcolor": "#FFFFFF", "font_size": 13, "bordercolor": "#ADB5BD"}, **layout)
+                      hoverlabel={"bgcolor": COR_FUNDO_CARTAO, "font_size": 13, "bordercolor": "#3A404B",
+                                  "font": {"color": "#FFFFFF"}}, **layout)
     return fig
 
 
@@ -388,8 +392,9 @@ def _kpis_para(ctx: Contexto) -> None:
         ("Taxa neonatal precoce", data.fmt_num(para["tx_neonatal_precoce"]),
          "Σ óbitos de 0 a 6 dias ÷ Σ nascidos vivos × 1.000 — contraste de H1 e H2."),
     ]
-    for coluna, (rotulo, valor, ajuda) in zip(st.columns(5), cartoes, strict=True):
-        coluna.metric(rotulo, valor, help=ajuda, border=True)
+    with st.container(key="kpis_intro"):  # ícones e cores por posição (estilo.ICONES_KPIS)
+        for coluna, (rotulo, valor, ajuda) in zip(st.columns(5), cartoes, strict=True):
+            coluna.metric(rotulo, valor, help=ajuda, border=True)
     st.caption("Pará, triênio 2021–2023 · taxas por 1.000 nascidos vivos, registradas no Registro Civil.")
     if ctx.filtrado:
         sel = data.kpis(ctx.selecao, mult)
@@ -546,7 +551,7 @@ def _figura_mapa(ctx: Contexto, metrica: MetricaDashboard, *, destaque: str | No
             geojson=_geojson(ctx, foco, metrica.coluna), locations=foco["cod_municipio"], z=foco[metrica.coluna],
             colorscale=[[0, cor], [1, cor]] if destaque is not None else _escala(ctx, metrica),
             showscale=destaque is None,
-            marker={"line": {"color": "#FFFFFF", "width": 0.5}}, customdata=_hover(foco, metrica),
+            marker={"line": {"color": COR_FUNDO_CARTAO, "width": 0.5}}, customdata=_hover(foco, metrica),
             hovertemplate=_template_hover(metrica),
             colorbar={"title": {"text": metrica.unidade, "side": "right"}, "thickness": 14, "len": 0.8,
                       "tickformat": ",.1f", "outlinewidth": 0},
@@ -571,12 +576,12 @@ def _figura_mapa_grupos(ctx: Contexto) -> go.Figure:
         fig.add_trace(go.Choropleth(
             geojson=_geojson(ctx, parte, metrica.coluna), locations=parte["cod_municipio"], z=[1] * len(parte),
             colorscale=[[0, cor], [1, cor]], showscale=False, showlegend=True,
-            marker={"line": {"color": "#FFFFFF", "width": 0.5}}, customdata=_hover(parte, metrica),
+            marker={"line": {"color": COR_FUNDO_CARTAO, "width": 0.5}}, customdata=_hover(parte, metrica),
             hovertemplate=_template_hover(None), name=f"{descricao} ({len(parte)})",
         ))
     return _layout_mapa(fig, ALTURA_MAPA, legend={"title": {"text": "Prestador de água (n na seleção)"},
                                                   "x": 0.0, "y": 0.0, "xanchor": "left", "yanchor": "bottom",
-                                                  "bgcolor": "rgba(255,255,255,0.85)", "bordercolor": "#DEE2E6",
+                                                  "bgcolor": "rgba(23,26,33,0.9)", "bordercolor": "#262B35",
                                                   "borderwidth": 1})
 
 
@@ -650,7 +655,6 @@ def _secao_dados(ctx: Contexto, secao: SecaoDashboard) -> None:
     """Dados e ligações: arquivos brutos da Bronze (manifesto), chave comum, diagrama e regras de ligação."""
     config = ctx.config
     _cabecalho_secao(ctx, secao, "fontes, arquivos brutos e como se ligam")
-    _paragrafos([_texto(ctx, "dados", "lead")], "lead")
     arquivos, avisos = data.arquivos_bronze(config)
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Fontes", data.fmt_int(len(config.sources)), border=True, help="Fontes declaradas no config.yaml.")
@@ -705,15 +709,12 @@ def _cartao_chave(ctx: Contexto, arquivos: pd.DataFrame, campos: dict[str, str |
 
 
 def _cartao_fonte(ctx: Contexto, fonte: Any, arquivos: pd.DataFrame, campo: str | None) -> None:
-    """Cartão de uma fonte: descrição e página (config), uso no projeto (conteúdo), campo do código e arquivos."""
+    """Cartão de uma fonte: uso no projeto (conteúdo), campo do código, página da fonte (config) e arquivos."""
     cobertura = data.cobertura_fontes(ctx.gold, ctx.config)[fonte.id]
     badges = [_badge(fonte.format, "text-bg-primary"),
               _badge(f"{len(arquivos)} arquivo{'s' if len(arquivos) != 1 else ''}", "text-bg-secondary")]
     with _cartao(f"fonte_{fonte.id}", fonte.id, sub=fonte.agency.split(" — ")[0], badges=badges):
-        _paragrafos([fonte.description])
-        uso = _texto(ctx, "dados", "fontes", fonte.id, "uso")
-        if uso:
-            _paragrafos([f"**Uso no projeto.** {uso}"])
+        _paragrafos([_texto(ctx, "dados", "fontes", fonte.id, "uso")])
         st.markdown(f"Código IBGE no campo `{campo or '—'}` · municípios cobertos: **{cobertura} de "
                     f"{len(ctx.gold.municipios)}** · [página da fonte]({fonte.page})")
         if arquivos.empty:
@@ -768,15 +769,9 @@ def _sub_selecao(ctx: Contexto) -> str:
 
 
 def _bloco_hipotese(ctx: Contexto, hipotese: str) -> None:
-    """Cartão 1: enunciado, mecanismo esperado e o que sustentaria ou refutaria a hipótese (`lauda/01`)."""
+    """Cartão 1: o enunciado da hipótese (`dashboard.hipoteses`); o mecanismo e o critério ficam para a fala."""
     with _cartao(f"{hipotese}_hipotese", f"1 · {TITULOS_BLOCOS[0]}", badges=[_badge(hipotese, "text-bg-primary")]):
         _paragrafos([ctx.config.dashboard.hipoteses[hipotese]], "lead")
-        _paragrafos([_texto(ctx, "hipoteses", hipotese, "mecanismo")])
-        sustenta, refuta = st.columns(2, gap="medium")
-        with sustenta:
-            _alerta("alert-success", "O que a sustentaria", _md_html(_texto(ctx, "hipoteses", hipotese, "sustentaria")))
-        with refuta:
-            _alerta("alert-light", "O que a contrariaria", _md_html(_texto(ctx, "hipoteses", hipotese, "refutaria")))
 
 
 def _medida_censo(ctx: Contexto, hipotese: str, quartil: str) -> None:
@@ -790,7 +785,6 @@ def _medida_censo(ctx: Contexto, hipotese: str, quartil: str) -> None:
     categorias = "".join(f"<li>{_badge(str(c), 'text-bg-light')} {_esc(d)}</li>" for c, d in medida["categorias"])
     regra = ("% sem rede = 1 − (categoria abaixo ÷ Total)" if hipotese == "H1"
              else "% precário = (soma das categorias abaixo) ÷ Total")
-    _paragrafos([_texto(ctx, "hipoteses", hipotese, "como_medimos")])
     esquerda, direita = st.columns(2, gap="medium")
     with esquerda:
         _html(f'<div class="bs-card"><div class="card-header">Exposição {_badge("Censo 2022", "text-bg-primary")}</div>'
@@ -905,7 +899,7 @@ def _figura_dispersao_quartis(ctx: Contexto, exposicao: str, quartil: str, eixo_
             x=parte[exposicao], y=parte[eixo_y], mode="markers", name=f"Q{q}",
             marker={"size": _tamanhos(parte["nascidos_vivos"], maximo),
                     "color": cores[(int(q) - 1) % len(cores)], "opacity": 0.8,
-                    "line": {"color": "#FFFFFF", "width": 0.6}},
+                    "line": {"color": COR_FUNDO_CARTAO, "width": 0.6}},
             customdata=pd.DataFrame({"nome": parte["nome_municipio"], "nv": parte["nascidos_vivos"].map(data.fmt_int),
                                      "x": parte[exposicao].map(data.fmt_num),
                                      "y": parte[eixo_y].map(data.fmt_num)}),
@@ -939,7 +933,7 @@ def _estilo_quartis(tabela: pd.DataFrame) -> Any:
 
 
 def _bloco_leitura(ctx: Contexto, hipotese: str, criterio: data.Criterio, regra: str, detalhe_html: str) -> None:
-    """Cartão 5: parte descritiva do critério avaliada, nota, pontos de leitura, limitação e "Análise seguinte"."""
+    """Cartão 5: parte descritiva do critério avaliada e a "Análise seguinte" (a leitura em si é falada)."""
     with _cartao(f"{hipotese}_leitura", f"5 · {TITULOS_BLOCOS[4]}"):
         classe, rotulo = ESTADOS_CRITERIO[criterio.estado]
         if criterio.estado == data.INDISPONIVEL:
@@ -950,14 +944,6 @@ def _bloco_leitura(ctx: Contexto, hipotese: str, criterio: data.Criterio, regra:
         corpo = (f"{('Regra: ' + _md_html(regra) + '<br>') if regra else ''}{detalhe_html}<br>"
                  f'<span class="small">{_esc(escopo)}</span>')
         _alerta(classe, f"Parte descritiva do critério de {DOC_CRITERIO}: {rotulo}", corpo)
-        _paragrafos([_texto(ctx, "criterio", "nota")], "small text-muted")
-        pontos = _textos(ctx, "hipoteses", hipotese, "leitura")
-        if pontos:
-            _html('<div class="secao-kicker">Pontos de leitura — Pará inteiro, sem filtro</div>')
-            _lista(pontos)
-        limitacao = _texto(ctx, "hipoteses", hipotese, "limitacao")
-        if limitacao:
-            _alerta("alert-light", "Limitação específica", _md_html(limitacao))
         _analise_seguinte(hipotese, ctx.analises)
 
 
@@ -965,8 +951,8 @@ def _analise_seguinte(hipotese: str, analises: dict[str, str]) -> None:
     """Texto "Análise seguinte" da hipótese, extraído de `lauda/08_resultados_gold.md` (não executada aqui)."""
     texto = analises.get(hipotese)
     if texto:
-        st.info(f"**Análise seguinte ({hipotese})** — não executada aqui (o projeto termina na Gold): {texto}",
-                icon=":material/arrow_forward:")
+        with st.expander(f"Análise seguinte ({hipotese}) — não executada aqui", icon=":material/arrow_forward:"):
+            st.info(f"**Análise seguinte ({hipotese})** — não executada aqui (o projeto termina na Gold): {texto}")
     else:
         st.warning(f"Texto \"Análise seguinte ({hipotese})\" não encontrado em lauda/08_resultados_gold.md.")
 
@@ -1007,7 +993,6 @@ def _medida_prestador(ctx: Contexto, ids: tuple[int, ...]) -> None:
         papel = "hipótese" if grupo["id"] == ids[0] else ("comparação" if grupo["id"] in ids else "transparência")
         linhas.append({"Grupo": grupo["descricao"], "Regra (gold.grupos_prestador)": regra,
                        "Municípios (Pará)": contagem.get(grupo["id"], 0), "Papel no critério": papel})
-    _paragrafos([_texto(ctx, "hipoteses", "H3", "como_medimos")])
     _html(f'<div class="small text-muted">Fonte <code>{_esc(medida["fonte"])}</code>, coluna '
           f'<code>{_esc(medida["coluna_natureza"])}</code> (vários prestadores separados por '
           f'<code>{_esc(medida["separador"])}</code>). Acesso: mediana do % sem rede (Censo 2022) por grupo; '
@@ -1104,7 +1089,7 @@ def _dispersao_grupos(ctx: Contexto) -> go.Figure:
             x=parte["pct_dom_sem_rede_agua"], y=parte["tx_mort_pos_neonatal"], mode="markers",
             name=str(parte["grupo_prestador"].iloc[0]),
             marker={"size": _tamanhos(parte["nascidos_vivos"], maximo), "color": cor, "opacity": 0.8,
-                    "line": {"color": "#FFFFFF", "width": 0.6}},
+                    "line": {"color": COR_FUNDO_CARTAO, "width": 0.6}},
             customdata=pd.DataFrame({"nome": parte["nome_municipio"], "nv": parte["nascidos_vivos"].map(data.fmt_int),
                                      "x": parte["pct_dom_sem_rede_agua"].map(data.fmt_num),
                                      "y": parte["tx_mort_pos_neonatal"].map(data.fmt_num)}),
