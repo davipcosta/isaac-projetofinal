@@ -169,5 +169,6 @@ openspec/             especificações e changes (OpenSpec)
 | [`07_testes.md`](07_testes.md) | Estratégia de testes, o que cada grupo de testes garante e os resultados consolidados. |
 | [`08_resultados_gold.md`](08_resultados_gold.md) | Tabelas da Gold mapeadas às hipóteses e a análise que viria em seguida. |
 | [`09_registro_decisoes.md`](09_registro_decisoes.md) | Registro de decisões: hipótese de cada ação de limpeza/junção/agregação e o que verificamos. |
+| [`10_roteiro_apresentacao.md`](10_roteiro_apresentacao.md) | Roteiro da apresentação: falas de cada apresentador, seção por seção do dashboard, e respostas para perguntas prováveis. |
 | [`reproducao.json`](reproducao.json) | Referência de reprodução: hash global e por tabela da Gold e sha256 dos 11 arquivos da Bronze. |
 | [`auditoria/`](auditoria/) | Pareceres do reviewer por change (`AUDITORIA_<change>.md`) e auditoria final do projeto. |
